@@ -521,3 +521,21 @@ def test_a_request_to_preview_a_note_is_answered_with_the_card_not_chat_text():
     """The model once described the draft in chat when asked for a preview and only showed the card on a second ask."""
     assert "preview" in _tools()["propose_save"].description.lower()
     assert "the card is the preview" in api.read_skill("loci-save")
+
+
+def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():
+    """Claude Desktop skipped loci-save, called write_vault, and the review card never appeared."""
+    assert "propose_save" in server.INSTRUCTIONS and "write_vault" in server.INSTRUCTIONS
+    assert server.mcp.instructions == server.INSTRUCTIONS
+    description = _tools()["write_vault"].description
+    assert "propose_save" in description and "confirmed" in description
+
+
+def test_the_instructions_reach_the_client_in_the_handshake(tmp_vault):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return (await client.initialize()).instructions
+
+    assert "propose_save" in _run_async(run())

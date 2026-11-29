@@ -206,7 +206,20 @@ def requires_vault(fn: Callable) -> Callable:
     return wrapper
 
 
-mcp = FastMCP("loci")
+# Sent to the client when it connects, so a model that never loads the loci-save skill still
+# learns where a save starts. (Claude Desktop skipped the skill, called write_vault directly and the
+# review card never appeared.) The skill stays the full procedure; this is the one rule that must
+# not depend on it being read.
+INSTRUCTIONS = (
+    "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
+    "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
+    "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
+    "render one) and the save happens only once they confirm. Call write_vault directly only "
+    "after the user has confirmed the exact note in chat, or when propose_save says review is "
+    "unsupported and they have confirmed. Before drafting, read the ontology and check the vault "
+    "for existing nodes, as the skill says."
+)
+mcp = FastMCP("loci", instructions=INSTRUCTIONS)
 
 
 @mcp.tool()
@@ -284,7 +297,11 @@ def write_vault(
     allow_duplicate: bool = False,
 ) -> dict:
     """
-    Write a new item to the Loci vault. Returns {uid, path, type, title}, plus
+    Write a new item to the Loci vault. To save something on the user's behalf, call
+    propose_save first: it shows them the draft and they confirm (a card in clients that
+    can render one). Call this directly only once the user has confirmed this exact note.
+
+    Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
