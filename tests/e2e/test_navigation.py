@@ -152,3 +152,19 @@ def test_palette_result_opens_node(app_page):
 def test_skill_node_detail_shows_its_latin_name_and_type(app_page):
     detail = _open(app_page, vf.SKILL_UID)
     expect(detail).to_contain_text("ars · skill")
+
+
+def test_body_links_are_not_default_blue(app_page):
+    """Unstyled links rendered browser-default blue on the navy canvas."""
+    _open(app_page, OPEN_UID)
+    color = app_page.evaluate(
+        """() => {
+            const a = document.createElement('a');
+            a.href = 'https://example.com';
+            a.textContent = 'x';
+            document.querySelector("[data-testid='node-body']").appendChild(a);
+            return getComputedStyle(a).color;
+        }"""
+    )
+    # --t-bronze (#c9a86a); default link blue is rgb(0, 0, 238).
+    assert color == "rgb(201, 168, 106)"
