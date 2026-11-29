@@ -110,6 +110,10 @@ asks you which. To skip the question, add `--target claude`,
 
 Prefer the two halves? `loci skills` installs the skills and `loci register`
 registers the server; `loci setup` is those two with one question.
+
+Saving feels slow? `loci telemetry on` records timings locally, and
+`loci telemetry report` shows where the time went
+([details](https://github.com/gked/loci/blob/main/docs/development.md#timing-telemetry)).
 For other agents, see [Agent support](#agent-support).
 
 **3. Choose a vault folder**

@@ -1511,8 +1511,7 @@ def main() -> None:  # pragma: no cover
     # Opt-in timing, off unless `loci telemetry on`. Wrapped here, not at import,
     # so the test suite's in-process server is never timed.
     from loci import telemetry
-    telemetry.install(mcp._mcp_server)
-    telemetry.record_start(vault.app_version(), os.environ.get("LOCI_TRANSPORT", "stdio"))
+    telemetry.attach(mcp._mcp_server, vault.app_version(), os.environ.get("LOCI_TRANSPORT", "stdio"))
     # An upgrade from PyPI cannot run anything, so the first start of the new
     # version brings the installed stubs up to date. Never blocks the server.
     try:

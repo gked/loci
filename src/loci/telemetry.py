@@ -13,30 +13,40 @@ What it keeps, and does not:
 - One JSON line per MCP request: time, the tool's name, how long Loci took, the
   size of its answer, whether it failed, the agent's name and version, and the
   gap since the previous request on that connection.
-- Never arguments, titles, bodies, queries, paths, or results. Nothing in this
-  module reads them.
+- Never arguments, titles, bodies, queries, paths, or results. The only thing
+  taken from a result is its size. The tool's name and the agent's name come from
+  the other end of the connection, so both are cut down to a short safe string.
 - Nothing leaves the machine. There is no network code here.
 
 Off by default. `loci telemetry on` creates a marker file next to the config;
 LOCI_TELEMETRY=1 turns it on for one process (0 forces it off). Both are checked
-per call, not at import, so the switch takes effect for a server that is already
-running only on its next request, and tests can flip it.
+per call, not at import, so the switch reaches a server that is already running
+on its next request, and tests can flip it.
 
-Every public function is safe to call from a request path: a telemetry failure
-(read-only disk, full disk) is swallowed, because losing a measurement must never
-fail the user's save.
+Everything on the request path is total: a telemetry failure (unreadable config
+folder, read-only or full disk, an mcp upgrade that renames what this hooks) is
+swallowed, because losing a measurement must never fail the user's save.
 
-Cost of the fallbacks: the log is capped at LOG_LIMIT_BYTES; past that the file
-is moved to `telemetry.jsonl.1` (replacing any older one), so at most about
-twice the cap is ever on disk. Several agents can run a server at once and all
-append to the same file; each line is one `write` on an O_APPEND handle, which
-POSIX keeps whole. Windows is not tested here.
+Cost of the fallbacks:
+
+- The log is capped at LOG_LIMIT_BYTES. Past that the file moves to
+  `telemetry.jsonl.1`, replacing the older one, so at most about twice the cap is
+  on disk. Rotation takes a lock and re-checks the size under it, so two servers
+  do not rotate over each other.
+- Several agents can run a server at once and all append to one file. Each line
+  is one `os.write` on an O_APPEND descriptor, which POSIX keeps whole.
+- Windows (not tested): `os.replace` fails while another server has the log open.
+  That failure is swallowed, so the log can pass the cap until a later rotation
+  succeeds, and nothing says so. A Windows-specific fix would be its own change;
+  this module has no `sys.platform` branch.
 """
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
+import re
 import statistics
 import sys
 import time
@@ -44,6 +54,8 @@ import uuid
 import weakref
 from pathlib import Path
 from typing import Any, Callable
+
+from filelock import FileLock
 
 from loci.tools.vault_init import config_path
 
@@ -56,6 +68,8 @@ LOG_LIMIT_BYTES = 5 * 1024 * 1024
 # working between tool calls; the report leaves those gaps out of the "between
 # calls" figure.
 CONTINUOUS_GAP_MS = 120_000
+
+_TRUE = ("1", "true", "yes", "on")
 
 
 def _dir() -> Path:
@@ -72,11 +86,14 @@ def _marker_path() -> Path:
 
 
 def is_enabled() -> bool:
-    """LOCI_TELEMETRY wins when set ("1"/"true"/"on" = yes, anything else = no)."""
+    """LOCI_TELEMETRY wins when set ("1"/"true"/"yes"/"on" = yes, anything else = no)."""
     env = os.environ.get(ENV_VAR)
     if env is not None and env.strip() != "":
-        return env.strip().lower() in ("1", "true", "yes", "on")
-    return _marker_path().exists()
+        return env.strip().lower() in _TRUE
+    try:
+        return _marker_path().exists()
+    except Exception:  # noqa: BLE001 — an unreadable folder means "off", never an error
+        return False
 
 
 def set_enabled(on: bool) -> None:
@@ -94,22 +111,54 @@ def set_enabled(on: bool) -> None:
 
 _process_id = uuid.uuid4().hex[:8]
 _process_started = time.time()
-# Per connection: the client's name, and when the last request on it finished.
-# Weak, so a closed SSE connection does not leave its entry behind.
+_session_ids = itertools.count(1)
+# Per connection: its number, when its last request finished, how many it has
+# made. Weak, so a closed SSE connection does not leave its entry behind.
 _sessions: "weakref.WeakKeyDictionary[Any, dict]" = weakref.WeakKeyDictionary()
+
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
+_NAME_LIMIT = 64
+
+
+def _tool_name(raw: Any) -> str:
+    """A tool name from the wire, only if it looks like a tool name; else "?"."""
+    return raw if isinstance(raw, str) and _SAFE_NAME.fullmatch(raw) else "?"
+
+
+def _client_name(raw: str) -> str:
+    """The agent's name for itself: control characters out, length capped."""
+    cleaned = "".join(ch if ch.isprintable() else " " for ch in raw).strip()
+    return cleaned[:_NAME_LIMIT] or "unknown"
+
+
+def _rotate_if_needed(path: Path) -> None:
+    try:
+        if path.stat().st_size <= LOG_LIMIT_BYTES:
+            return
+    except FileNotFoundError:
+        return
+    with FileLock(str(path) + ".lock", timeout=2):
+        # Looked at again under the lock: another server may have rotated while
+        # this one waited, and moving its fresh file over `.1` would lose data.
+        try:
+            if path.stat().st_size > LOG_LIMIT_BYTES:
+                os.replace(path, path.with_name(path.name + ".1"))
+        except FileNotFoundError:
+            pass
 
 
 def _append(record: dict) -> None:
     path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
+    _rotate_if_needed(path)
+    line = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
+    # One os.write on an O_APPEND descriptor, so lines from several servers do not
+    # interleave. 0o600: the log says what the user did and when.
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
     try:
-        if path.stat().st_size > LOG_LIMIT_BYTES:
-            os.replace(path, path.with_name(path.name + ".1"))
-    except FileNotFoundError:
-        pass
-    line = json.dumps(record, separators=(",", ":")) + "\n"
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(line)
+        os.write(fd, line)
+    finally:
+        os.close(fd)
 
 
 def record(event: str, **fields: Any) -> None:
@@ -129,14 +178,15 @@ def record_start(version: str, transport: str) -> None:
 def _client_label(session: Any) -> str:
     try:
         info = session.client_params.clientInfo
-        return f"{info.name} {info.version}".strip()
+        return _client_name(f"{info.name} {info.version}")
     except Exception:  # noqa: BLE001 — a session with no handshake yet
         return "unknown"
 
 
 def _result_size(result: Any) -> int:
+    """Bytes of the answer. This is all that is taken from a result."""
     try:
-        return len(result.model_dump_json())
+        return len(result.model_dump_json().encode("utf-8"))
     except Exception:  # noqa: BLE001
         return 0
 
@@ -148,51 +198,66 @@ def _is_error(result: Any) -> bool:
     return bool(getattr(root, "isError", False))
 
 
+def _session_state(server: Any) -> tuple[Any, dict]:
+    """The connection in flight and its bookkeeping, or (None, {}) if unavailable."""
+    try:
+        session = server.request_context.session
+        state = _sessions.get(session)
+        if state is None:
+            state = {"n": next(_session_ids), "last_end": None, "requests": 0}
+            _sessions[session] = state
+        return session, state
+    except Exception:  # noqa: BLE001 — no request context, or a session that cannot be keyed
+        return None, {}
+
+
 def wrap_handler(server: Any, request_type: type, handler: Callable) -> Callable:
-    """Time one low-level request handler. Behaviour of the handler is unchanged."""
+    """Time one low-level request handler. What the handler does is unchanged.
+
+    The per-connection bookkeeping runs whether telemetry is on or not, so turning
+    it on mid-connection does not mistake the next request for the first. Only the
+    write is conditional.
+    """
 
     async def timed(req: Any):
-        if not is_enabled():
-            return await handler(req)
-
-        try:
-            session = server.request_context.session
-        except Exception:  # noqa: BLE001
-            session = None
         arrived = time.time()
-        state = _sessions.setdefault(session, {}) if session is not None else {}
-        last_end = state.get("last_end") or _process_started
-        first = "first" not in state
-        state["first"] = True
+        session, state = _session_state(server)
+        last_end = state.get("last_end")
+        first = state.get("requests", 0) == 0
+        # With no earlier request, the wait is measured from process start only for
+        # the process's first connection. On a later one (SSE) that span would
+        # include other people's time, so the gap is unknown.
+        if last_end is None and state.get("n") == 1:
+            last_end = _process_started
 
         started = time.perf_counter()
-        error = False
+        completed = False
         result = None
         try:
             result = await handler(req)
-            error = _is_error(result)
+            completed = True
             return result
-        except Exception:
-            error = True
-            raise
         finally:
+            # Runs for BaseException too: a cancelled request is not a success.
             try:
-                took_ms = round((time.perf_counter() - started) * 1000, 1)
-                state["last_end"] = time.time()
-                fields: dict[str, Any] = {
-                    "method": request_type.__name__,
-                    "ms": took_ms,
-                    "gap_ms": round(max(0.0, arrived - last_end) * 1000),
-                    "bytes": _result_size(result),
-                    "ok": not error,
-                    "client": _client_label(session) if session is not None else "unknown",
-                    "first": first,
-                }
-                params = getattr(req, "params", None)
-                if request_type.__name__ == "CallToolRequest":
-                    # The tool's name only. Its arguments are never read.
-                    fields["tool"] = getattr(params, "name", None)
-                record("request", **fields)
+                if state:
+                    state["last_end"] = time.time()
+                    state["requests"] = state.get("requests", 0) + 1
+                if is_enabled():
+                    fields: dict[str, Any] = {
+                        "method": request_type.__name__,
+                        "ms": round((time.perf_counter() - started) * 1000, 1),
+                        "gap_ms": None if last_end is None else round(max(0.0, arrived - last_end) * 1000),
+                        "bytes": _result_size(result) if completed else 0,
+                        "ok": completed and not _is_error(result),
+                        "client": _client_label(session) if session is not None else "unknown",
+                        "sess": state.get("n"),
+                        "first": first,
+                    }
+                    if request_type.__name__ == "CallToolRequest":
+                        # The tool's name only. Its arguments are never read.
+                        fields["tool"] = _tool_name(getattr(getattr(req, "params", None), "name", None))
+                    record("request", **fields)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -212,13 +277,23 @@ def install(server: Any) -> None:
     server._loci_telemetry = True
 
 
+def attach(server: Any, version: str, transport: str) -> None:
+    """What `loci-mcp` calls at start. Never raises: an opt-in diagnostic must not
+    stop the server, for instance after an mcp upgrade renames something it hooks."""
+    try:
+        install(server)
+        record_start(version, transport)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[loci] Telemetry unavailable (skipped): {exc}", file=sys.stderr)
+
+
 # ---------------------------------------------------------------------------
 # Reading
 # ---------------------------------------------------------------------------
 
 
 def read_events() -> list[dict]:
-    """Every event on disk, oldest first. Unreadable lines are skipped."""
+    """Every event on disk, oldest first. Lines that are not JSON objects are skipped."""
     events: list[dict] = []
     base = log_path()
     for path in (base.with_name(base.name + ".1"), base):
@@ -228,10 +303,16 @@ def read_events() -> list[dict]:
             continue
         for line in text.splitlines():
             try:
-                events.append(json.loads(line))
+                event = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(event, dict):
+                events.append(event)
     return events
+
+
+def _num(value: Any, default: float = 0.0) -> float:
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else default
 
 
 def _percentile(values: list[float], pct: float) -> float:
@@ -239,10 +320,15 @@ def _percentile(values: list[float], pct: float) -> float:
     return ordered[min(len(ordered) - 1, int(round(pct * (len(ordered) - 1))))]
 
 
+def _fmt(ms: float) -> str:
+    return f"{ms:,.1f}" if ms < 10 else f"{ms:,.0f}"
+
+
 def _summary(values: list[float]) -> str:
     if not values:
         return "-"
-    return f"n={len(values)}  median {statistics.median(values):,.0f}  p95 {_percentile(values, .95):,.0f}  max {max(values):,.0f}"
+    return (f"n={len(values)}  typical {_fmt(statistics.median(values))}  "
+            f"slowest 5% {_fmt(_percentile(values, .95))}  worst {_fmt(max(values))}")
 
 
 def summarize(events: list[dict]) -> dict:
@@ -250,38 +336,48 @@ def summarize(events: list[dict]) -> dict:
     requests = [e for e in events if e.get("event") == "request"]
     calls = [e for e in requests if e.get("method") == "CallToolRequest"]
     by_tool: dict[str, list[float]] = {}
+    failed_by_tool: dict[str, int] = {}
     for e in calls:
-        by_tool.setdefault(e.get("tool") or "?", []).append(e["ms"])
+        name = e.get("tool") or "?"
+        by_tool.setdefault(name, []).append(_num(e.get("ms")))
+        if not e.get("ok", True):
+            failed_by_tool[name] = failed_by_tool.get(name, 0) + 1
 
-    # The wait before a connection's first tool call: after it has listed the
-    # tools, how long until the agent asked for one. That is the delay that
-    # looks like "Loci is slow" and is not Loci's.
+    # The wait before a connection's first tool call: how long the agent sat
+    # between starting (or listing tools) and asking for one. That is the delay
+    # that looks like "Loci is slow" and is not Loci's.
     first_call_gap: list[float] = []
     between_calls: list[float] = []
-    seen_call: set[tuple] = set()
+    seen: set[tuple] = set()
     for e in requests:
-        key = (e.get("pid"), e.get("client"))
         if e.get("method") != "CallToolRequest":
             continue
-        if key not in seen_call:
-            seen_call.add(key)
-            first_call_gap.append(e["gap_ms"])
-        elif e["gap_ms"] <= CONTINUOUS_GAP_MS:
-            between_calls.append(e["gap_ms"])
+        gap = e.get("gap_ms")
+        if not isinstance(gap, (int, float)):
+            continue
+        key = (e.get("pid"), e.get("sess"), e.get("client"))
+        if key not in seen:
+            seen.add(key)
+            first_call_gap.append(float(gap))
+        elif gap <= CONTINUOUS_GAP_MS:
+            between_calls.append(float(gap))
 
+    times = [_num(e.get("t")) for e in events if "t" in e]
     return {
         "events": len(events),
         "requests": len(requests),
-        "clients": sorted({e.get("client", "unknown") for e in requests}),
-        "first": min((e["t"] for e in events), default=None),
-        "last": max((e["t"] for e in events), default=None),
-        "tool_ms": {name: vals for name, vals in by_tool.items()},
-        "list_tools_ms": [e["ms"] for e in requests if e.get("method") == "ListToolsRequest"],
-        "list_tools_bytes": [e["bytes"] for e in requests if e.get("method") == "ListToolsRequest"],
-        "failures": sum(1 for e in calls if not e.get("ok", True)),
+        "clients": sorted({str(e.get("client", "unknown")) for e in requests}),
+        "first": min(times, default=None),
+        "last": max(times, default=None),
+        "tool_ms": by_tool,
+        "failed_by_tool": failed_by_tool,
+        "list_tools_ms": [_num(e.get("ms")) for e in requests if e.get("method") == "ListToolsRequest"],
+        "list_tools_bytes": [int(_num(e.get("bytes"))) for e in requests if e.get("method") == "ListToolsRequest"],
+        "failures": sum(failed_by_tool.values()),
         "calls": len(calls),
         "first_call_gap_ms": first_call_gap,
         "between_calls_ms": between_calls,
+        "loci_ms_total": sum(sum(v) for v in by_tool.values()),
     }
 
 
@@ -293,23 +389,32 @@ def format_report(events: list[dict]) -> str:
     lines = [
         f"Loci telemetry — {s['requests']} requests, {s['calls']} tool calls, "
         f"{s['failures']} failed, {when(s['first'])} to {when(s['last'])}",
-        f"Agents: {', '.join(s['clients'])}",
+        f"Agents (as they name themselves): {', '.join(s['clients'])}",
+        "All times are milliseconds. typical = the middle value; slowest 5% = what the",
+        "slower calls cost; worst = the single slowest.",
         "",
-        "Time Loci took (ms)",
-        f"  tools/list        {_summary(s['list_tools_ms'])}",
+        "Time Loci took",
+        f"  tool list         {_summary(s['list_tools_ms'])}",
     ]
     if s["list_tools_bytes"]:
-        lines.append(f"                    answer size {max(s['list_tools_bytes']):,} bytes")
+        lines.append(f"                    tool list size: {max(s['list_tools_bytes']):,} bytes sent to the agent")
     for name, vals in sorted(s["tool_ms"].items(), key=lambda kv: -statistics.median(kv[1])):
-        lines.append(f"  {name:<17} {_summary(vals)}")
+        failed = s["failed_by_tool"].get(name, 0)
+        lines.append(f"  {name:<17} {_summary(vals)}" + (f"  ({failed} failed)" if failed else ""))
     lines += [
         "",
-        "Time Loci waited for the agent (ms) — not Loci's work",
+        "Time Loci waited for the agent (not Loci's work)",
         f"  before the first tool call on a connection   {_summary(s['first_call_gap_ms'])}",
         f"  between tool calls (under 2 min apart)       {_summary(s['between_calls_ms'])}",
-        "",
-        f"Log: {log_path()}",
     ]
+    waits = sum(s["first_call_gap_ms"]) + sum(s["between_calls_ms"])
+    if waits > 0:
+        lines += [
+            "",
+            f"In short: Loci spent {s['loci_ms_total'] / 1000:,.1f} s working and waited "
+            f"{waits / 1000:,.1f} s for the agent.",
+        ]
+    lines += ["", f"Log: {log_path()}"]
     return "\n".join(lines)
 
 
@@ -326,7 +431,15 @@ USAGE = """usage: loci telemetry [on|off|status|report|path|clear]
   path    print where the log is
   clear   delete the log
 
+LOCI_TELEMETRY=1 (or 0) overrides on/off for one process.
 Local only: names, timings and sizes, never what you saved or searched for."""
+
+
+def _env_note() -> str | None:
+    env = os.environ.get(ENV_VAR, "").strip()
+    if not env:
+        return None
+    return f"{ENV_VAR}={env} is set in this shell and overrides the saved setting."
 
 
 def run(argv: list[str]) -> int:
@@ -334,20 +447,34 @@ def run(argv: list[str]) -> int:
     if action in ("-h", "--help", "help"):
         print(USAGE)
         return 0
+    try:
+        return _run(action)
+    except OSError as exc:
+        print(f"loci telemetry: {exc}", file=sys.stderr)
+        return 1
+
+
+def _run(action: str) -> int:
     if action == "on":
         set_enabled(True)
         print(f"Telemetry on. Timings go to {log_path()}")
         print("It records tool names, durations and sizes only. Servers already running pick it up on their next request.")
+        note = _env_note()
+        if note and not is_enabled():
+            print(f"Note: {note}")
         return 0
     if action == "off":
         set_enabled(False)
         print("Telemetry off. The log is kept; `loci telemetry clear` deletes it.")
-        if os.environ.get(ENV_VAR, "").strip().lower() in ("1", "true", "yes", "on"):
-            print(f"Note: {ENV_VAR} is set in this shell and still turns it on.")
+        if is_enabled():
+            print(f"Note: {_env_note()}")
         return 0
     if action == "status":
         size = log_path().stat().st_size if log_path().exists() else 0
         print(f"Telemetry is {'on' if is_enabled() else 'off'}. Log: {log_path()} ({size:,} bytes)")
+        note = _env_note()
+        if note:
+            print(f"Note: {note}")
         return 0
     if action == "path":
         print(log_path())

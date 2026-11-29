@@ -322,7 +322,7 @@ it answers in milliseconds, and the time goes to the agent loading tools and the
 model thinking. `loci telemetry` records that, locally and only if you ask.
 
 ```
-loci telemetry on       # start recording (or LOCI_TELEMETRY=1 for one process)
+loci telemetry on       # start recording (LOCI_TELEMETRY=1 turns it on, =0 forces it off, for one process)
 loci telemetry report   # medians and p95 per tool; the wait before the first call
 loci telemetry off | status | path | clear
 ```
@@ -330,10 +330,13 @@ loci telemetry off | status | path | clear
 It writes one JSON line per MCP request to `telemetry.jsonl` beside `config.yml`:
 the tool's name, how long Loci took, the size of the answer, whether it failed,
 the agent's name and version, and the gap since the previous request on that
-connection. It never reads arguments, titles, bodies, queries, paths or results,
+connection (for a process's first connection, since the server started). It never reads arguments, titles, bodies, queries, paths or results,
 and nothing is sent anywhere. The log is capped at 5 MB, then rolled to
 `telemetry.jsonl.1`.
 
 The number to look at is "before the first tool call on a connection": the time
 Loci sat idle after listing its tools. It includes the agent's own work, so it
 shows where the time went, not why.
+
+On Windows (not tested) rotating the log can fail while another server holds it
+open; the log may then pass its cap until a later rotation succeeds.
