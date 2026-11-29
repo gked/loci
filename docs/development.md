@@ -27,6 +27,7 @@ loci/
     skill_assembly.py               ← read_skill: packaged procedure + the user's overlay
     skills_install.py               ← `loci skills`: writes the stubs into each agent's skills dir
     quick_setup.py                  ← `loci setup`: skills + MCP registration in one command
+    telemetry.py                    ← `loci telemetry`: opt-in local timing of MCP requests
     skills/
       loci-save/SKILL.md            ← saving content
       loci-query/SKILL.md           ← querying and traversal
@@ -313,3 +314,29 @@ report what the diff contains.
 ## Design Decisions
 
 The reasons behind the design are in [problem.md](problem.md) (why the vault is plain Markdown with a declared ontology), [ontology.md](ontology.md) (how the registries are versioned), and [CLAUDE.md](../CLAUDE.md) (packaging, the skill ↔ tool sync rule, and the stub-and-overlay skill design). Read those before you extend Loci.
+
+## Timing telemetry
+
+When saving through an agent feels slow, the server is usually not the slow part:
+it answers in milliseconds, and the time goes to the agent loading tools and the
+model thinking. `loci telemetry` records that, locally and only if you ask.
+
+```
+loci telemetry on       # start recording (LOCI_TELEMETRY=1 turns it on, =0 forces it off, for one process)
+loci telemetry report   # typical / slowest 5% / worst per tool; the wait before the first call
+loci telemetry off | status | path | clear
+```
+
+It writes one JSON line per MCP request to `telemetry.jsonl` beside `config.yml`:
+the tool's name, how long Loci took, the size of the answer, whether it failed,
+the agent's name and version, and the gap since the previous request on that
+connection (for a process's first connection, since the server started). It never reads arguments, titles, bodies, queries, paths or results,
+and nothing is sent anywhere. The log is capped at about 5 MB per file (two files at most: the live one and
+`telemetry.jsonl.1`).
+
+The number to look at is "before the first tool call on a connection": the time
+Loci sat idle after listing its tools. It includes the agent's own work, so it
+shows where the time went, not why.
+
+On Windows (not tested) rotating the log can fail while another server holds it
+open; the log may then pass its cap until a later rotation succeeds.

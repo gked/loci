@@ -780,7 +780,7 @@ def graph_data():
 # subparsers would have to redeclare every flag the subcommand owns, and
 # argparse.REMAINDER silently drops leading options, which is exactly the shape
 # `loci skills --yes` has.
-SUBCOMMANDS = frozenset({"skills", "register", "setup"})
+SUBCOMMANDS = frozenset({"skills", "register", "setup", "telemetry"})
 
 
 def split_command(argv: list[str]) -> tuple[str | None, list[str]]:
@@ -874,7 +874,8 @@ def build_cli():
         description="Serve the Loci API.",
         epilog=(
             "Subcommands: setup — install skills and register the MCP server; "
-            "skills — install or update the Loci skills; register — add the MCP server to your agent."
+            "skills — install or update the Loci skills; register — add the MCP server to your agent; "
+            "telemetry — opt-in local timing of MCP requests."
         ),
     )
     parser.add_argument("--host", default=os.environ.get("LOCI_UI_HOST", "127.0.0.1"))
@@ -907,6 +908,11 @@ def main() -> None:  # pragma: no cover
         from loci import quick_setup
 
         raise SystemExit(quick_setup.run(rest))
+
+    if command == "telemetry":
+        from loci import telemetry
+
+        raise SystemExit(telemetry.run(rest))
 
     if command == "register":
         from loci import clients
