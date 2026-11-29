@@ -515,3 +515,9 @@ def test_the_views_type_colours_are_the_apps():
         pytest.skip("the app is not part of this checkout")
     app = dict(re.findall(r'\["(\w+)", "(#[0-9a-f]{6})"\]', root.read_text(encoding="utf-8").split("export const TYPE_COLOR")[0]))
     assert view == app
+
+
+def test_a_request_to_preview_a_note_is_answered_with_the_card_not_chat_text():
+    """The model once described the draft in chat when asked for a preview and only showed the card on a second ask."""
+    assert "preview" in _tools()["propose_save"].description.lower()
+    assert "the card is the preview" in api.read_skill("loci-save")

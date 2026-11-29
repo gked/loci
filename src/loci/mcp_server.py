@@ -410,6 +410,9 @@ def propose_save(
     Show the user a draft node for review before it is saved. Writes no node
     (like every tool here, the first call in an unseeded vault seeds its meta files).
 
+    Call this whenever the user wants to see, preview or review a note before it is
+    saved: the card is the preview, so do not describe the draft in chat first.
+
     Takes the same fields as write_vault. Clients that can render it open a card
     showing the node as it will be stored, with Edit and Save buttons; the user
     saves (or edits, then saves) there, and a message normally tells you what happened (if the
