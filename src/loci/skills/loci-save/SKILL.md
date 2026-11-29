@@ -204,7 +204,7 @@ On `review: "unsupported"`, or if the tool is missing, confirm in chat: call `lo
 Save to: <vault_root>/<generated-filename>
 Proceed? [yes / no / change location]
 ```
-Do not write until the user confirms. Then call `loci__write_vault` with all assembled fields.
+Do not write until the user confirms. Then call `loci__write_vault` with the fields in `draft` and its `review_token`.
 
 `write_vault` checks for duplicates itself. On `duplicate: true` nothing was written and the
 result names the existing node; ask "A similar item already exists: <name> — save as a new item,

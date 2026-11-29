@@ -50,6 +50,19 @@ def vault_git_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def review_before_save_off(monkeypatch):
+    """The gate refuses a write_vault that did not come through propose_save. The rest of the suite
+    tests what write_vault does, not that gate, so it starts with the gate off; test_review_gate.py
+    and the review-card tests turn it on (and one test checks that on is the default)."""
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "0")
+    review_gate.reset()
+    yield
+    review_gate.reset()
+
+
+@pytest.fixture(autouse=True)
 def isolated_config(tmp_path_factory, monkeypatch):
     """
     Give each test its own throwaway config file.

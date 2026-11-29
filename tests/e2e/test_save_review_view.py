@@ -24,7 +24,7 @@ import json
 import pytest
 from playwright.sync_api import expect
 
-from loci import api, mcp_server as server
+from loci import api, mcp_server as server, review_gate
 from loci.mcp_apps import node_view_html
 from loci.tools.frontmatter import load_frontmatter
 
@@ -130,6 +130,8 @@ def page(browser):
 def card(page, tmp_vault, monkeypatch):
     """Open the card on a draft and return a function that reopens it on another."""
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")        # the gate is on: the card must carry its own token
+    review_gate.reset()
     _call_server("list_vault", {})                  # seed meta/ so file counts below mean the card's doing
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -1223,3 +1225,54 @@ def test_the_size_report_carries_a_width_too(card, page):
     card()
     page.wait_for_function("window.protocol.includes('ui/notifications/size-changed')")
     assert page.evaluate("window.sizes.every((p) => p.width > 0 && p.height > 0)")
+
+
+# ---------------------------------------------------------------------------
+# review before save, enforced by the server
+# ---------------------------------------------------------------------------
+
+def test_the_card_sends_the_token_it_was_given_and_nothing_else_can_save(card, tmp_vault, page):
+    """With the gate on, a save without the card's token is refused; the card's carries it."""
+    view = card()
+    token = page.evaluate("window.lastResult._meta['loci/review_token']")
+    assert token and token not in json.dumps(page.evaluate("window.lastResult.content"))
+    assert _call_server("write_vault", {"type": "document", "title": "Slipped past the card", "body": "x",
+                                        "extra_fields": {"subtype": "note", "status": "evergreen"}}).get("isError")
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+    assert [c for c in _writes(page)][0]["arguments"]["review_token"] == token
+    assert _nodes(tmp_vault, "Slipped past the card") == []
+
+
+def test_the_re_check_after_an_edit_reuses_the_cards_token(card, page):
+    view = card()
+    token = page.evaluate("window.lastResult._meta['loci/review_token']")
+    view.locator("[data-testid=nv-edit]").click()
+    view.locator("[data-testid=nv-tags-input]").fill("again")
+    view.locator("[data-testid=nv-title-input]").click()
+    page.wait_for_function("window.calls.some((c) => c.name === 'propose_save')")
+    _settled(page)
+    checks = [c for c in page.evaluate("window.calls") if c["name"] == "propose_save"]
+    assert checks and all(c["arguments"]["review_token"] == token for c in checks)
+
+
+def test_a_save_the_server_refuses_for_review_is_shown_to_the_user(card, tmp_vault, page):
+    """A server that restarted has forgotten the token: the card says so rather than hanging."""
+    view = card()
+    review_gate.reset()
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-problem]")).to_contain_text("review", timeout=5000)
+    expect(view.locator("[data-testid=nv-save]")).to_be_enabled()
+    assert _nodes(tmp_vault, DRAFT["title"]) == []
+
+
+def test_reset_keeps_the_cards_permission_to_save(card, tmp_vault, page):
+    """Reset reloads the original draft; with the gate on, losing the token there would make the
+    card unable to save afterwards."""
+    view = card()
+    view.locator("[data-testid=nv-edit]").click()
+    view.locator("[data-testid=nv-body-input]").fill("changed")
+    view.locator("[data-testid=nv-reset]").click()
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+    assert len(_nodes(tmp_vault, DRAFT["title"])) == 1

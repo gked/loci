@@ -31,6 +31,7 @@ Run setup.py to register automatically. Restart Claude Code / Claude Desktop aft
 import contextlib as _contextlib
 import functools
 import io as _io
+import json
 import os
 import sys
 from pathlib import Path
@@ -39,6 +40,7 @@ from typing import Any, Callable
 import yaml
 
 from loci import api as vault
+from loci import review_gate
 from loci.console import use_utf8_output
 from loci.mcp_apps import NODE_VIEW_URI, UI_EXTENSION, UI_MIME, node_view_html
 from loci.tools import nx_graph as graph
@@ -46,7 +48,7 @@ from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from loci.tools.vault_init import (
     VaultNotReady,
     ensure_ready,
@@ -214,10 +216,13 @@ INSTRUCTIONS = (
     "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
     "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
     "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
-    "render one) and the save happens only once they confirm. Call write_vault directly only "
-    "after the user has confirmed the exact note in chat, or when propose_save says review is "
-    "unsupported and they have confirmed. Before drafting, read the ontology and check the vault "
-    "for existing nodes, as the skill says."
+    "render one) and the save happens only once they confirm. With review before save on (the "
+    "default) write_vault enforces this: it refuses a save that did not come through "
+    "propose_save, with an error that says so. In a client that shows the card only the card can "
+    "save; in others pass the review_token propose_save returned, with the note unchanged, after "
+    "the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
+    "import) are the exception: see begin_batch. Before drafting, read the ontology and check "
+    "the vault for existing nodes, as the skill says."
 )
 mcp = FastMCP("loci", instructions=INSTRUCTIONS)
 
@@ -295,11 +300,14 @@ def write_vault(
     references: list[dict] = None,
     extra_fields: dict = None,
     allow_duplicate: bool = False,
+    review_token: str = None,
 ) -> dict:
     """
     Write a new item to the Loci vault. To save something on the user's behalf, call
     propose_save first: it shows them the draft and they confirm (a card in clients that
-    can render one). Call this directly only once the user has confirmed this exact note.
+    can render one). With review before save on (the default) this refuses a save that did
+    not come through propose_save; pass the review_token it returned, with the note
+    unchanged, once the user has confirmed.
 
     Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
@@ -333,9 +341,15 @@ def write_vault(
                       one generated.
         allow_duplicate: Write even though a similar node exists. Only after
                       the user has chosen "save as new".
+        review_token: The token propose_save returned for this note.
     """
+    review_gate.check(
+        dict(type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
+             author=author, relations=relations, references=references, extra_fields=extra_fields),
+        review_token,
+    )
     try:
-        return vault.save(
+        result = vault.save(
             type=type, title=title, body=body, tags=tags, domains=domains,
             summary=summary, author=author, relations=relations,
             references=references, extra_fields=extra_fields,
@@ -343,6 +357,9 @@ def write_vault(
         )
     except HistoryError as e:
         return {"error": str(e)}
+    if isinstance(result, dict) and result.get("uid") and not result.get("duplicate") and not result.get("errors"):
+        review_gate.consume(review_token)           # spent by a write, not by a refusal: "save anyway" still works
+    return result
 
 
 def _client_supports_apps(ctx) -> bool:
@@ -399,8 +416,8 @@ _REVIEW_SHOWN_WITH_ERRORS = (
 _REVIEW_UNSUPPORTED = (
     "This client cannot show the review card. Nothing has been written. Show the draft to the "
     "user in chat (title, type, summary, tags, relations, body), ask them to confirm, then call "
-    "write_vault with the fields in `draft` (allow_duplicate=true only if they chose to save a "
-    "duplicate). If `errors` is not empty, fix them once first; if any remain, show them to the "
+    "write_vault with the fields in `draft`, unchanged, and the `review_token` (allow_duplicate=true "
+    "only if they chose to save a duplicate). If `errors` is not empty, fix them once first; if any remain, show them to the "
     "user and ask what to change. Mention any `warnings` too."
 )
 
@@ -421,8 +438,9 @@ def propose_save(
     relations: list[dict] = None,
     references: list[dict] = None,
     extra_fields: dict = None,
+    review_token: str = None,
     ctx: Context = None,
-) -> dict[str, Any]:
+) -> CallToolResult:
     """
     Show the user a draft node for review before it is saved. Writes no node
     (like every tool here, the first call in an unseeded vault seeds its meta files).
@@ -444,12 +462,20 @@ def propose_save(
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with; `warnings` includes relation targets that are not in the
     vault. The check is advisory: write_vault runs its own gates on Save.
+    Where the card cannot be shown the result also carries a `review_token`:
+    pass it, with the note unchanged, to write_vault once the user confirms.
+    (`review_token` as an argument is for the card re-checking its own draft.)
     """
     out = vault.propose_save(
         type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
         author=author, relations=relations, references=references, extra_fields=extra_fields,
     )
+    meta = None
     if _client_supports_apps(ctx):
+        # The card's permission to save rides in `_meta`, which a host gives to the view and does
+        # not put in front of the model: in a client that renders the card, only the card can save.
+        token = review_token if review_gate.is_valid_card_token(review_token) else review_gate.issue(review_gate.CARD)
+        meta = {review_gate.META_KEY: token}
         out["review"] = "shown"
         out["message"] = (
             _REVIEW_SHOWN_WITH_ERRORS if out["errors"]
@@ -463,7 +489,28 @@ def propose_save(
     else:
         out["review"] = "unsupported"
         out["message"] = _REVIEW_UNSUPPORTED
-    return out
+        if not out["errors"]:
+            out["review_token"] = review_gate.issue(review_gate.CHAT, out["draft"])
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+        structuredContent=out,
+        _meta=meta,
+    )
+
+
+@mcp.tool()
+def begin_batch(reason: str) -> dict:
+    """
+    Open a two-hour window in which write_vault needs no per-note review. Call it ONCE, and
+    only after the user has approved a whole batch of saves (a directory import they confirmed;
+    approve_inbox_plan already does this for the inbox). Never call it to save a single note
+    for the user: that goes through propose_save.
+
+    Args:
+        reason: What the user approved, in a few words.
+    """
+    seconds = review_gate.begin_batch()
+    return {"window_minutes": seconds // 60, "reason": reason}
 
 
 @mcp.tool()
@@ -1404,9 +1451,11 @@ def approve_inbox_plan() -> dict:
     Returns the approved plan summary.
     """
     try:
-        return vault.approve_inbox_plan()
+        result = vault.approve_inbox_plan()
     except Exception as e:
         return {"error": str(e)}
+    review_gate.begin_batch()       # the plan is the user's approval of every note it will write
+    return result
 
 
 @mcp.tool()

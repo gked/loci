@@ -57,7 +57,8 @@ Verify that `local` requires `path` and that no unknown schemes are used.
 
 ## Step 4 — Create nodes (one per unregistered file)
 
-For each file in `unregistered`:
+Once the user has confirmed the list (Step 2), call `loci__begin_batch` once: it lets the writes below
+skip the per-note review. Then, for each file in `unregistered`:
 
 ### 4a — Derive metadata
 
