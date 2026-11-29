@@ -6,6 +6,7 @@ the request context and the client handshake are the real ones.
 """
 
 import asyncio
+import itertools
 import json
 import stat
 import sys
@@ -25,6 +26,7 @@ def clean_env(monkeypatch, tmp_path):
     monkeypatch.delenv(telemetry.ENV_VAR, raising=False)
     telemetry._sessions.clear()
     telemetry._known_tools.clear()
+    monkeypatch.setattr(telemetry, "_session_ids", itertools.count(1))
     monkeypatch.setattr(telemetry, "_stdio", True)
 
 
@@ -591,3 +593,39 @@ def test_attach_has_a_docstring_and_sets_the_transport(monkeypatch):
     telemetry.attach(_server()._mcp_server, "1", "sse")
     assert telemetry._stdio is False
     monkeypatch.setattr(telemetry, "_stdio", True)
+
+
+def test_a_bookkeeping_failure_never_fails_the_tool_call(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+
+    def boom(*a, **k):
+        raise RuntimeError("telemetry bug")
+
+    monkeypatch.setattr(telemetry, "_client_label", boom)
+    (result,) = run_session(_server(), [("hello", {"name": "x"})])
+    assert result.content[0].text == "hello x" and not result.isError
+
+
+def test_start_event_is_not_written_while_off():
+    telemetry.attach(_server()._mcp_server, "1", "stdio")
+    assert not telemetry.log_path().exists()
+
+
+def test_over_sse_the_first_request_has_an_unknown_gap_via_attach(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    srv = FastMCP("sse")
+
+    @srv.tool()
+    def hello() -> str:
+        """Hi."""
+        return "hi"
+
+    telemetry.attach(srv._mcp_server, "1", "sse")
+    anyio.run(_use, srv, [("hello", {})], [])
+    assert events()[0]["gap_ms"] is None
+
+
+def test_over_stdio_the_first_request_is_measured_from_process_start(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    run_session(_server(), [("hello", {"name": "x"})])
+    assert isinstance(events()[0]["gap_ms"], int)
