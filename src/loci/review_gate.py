@@ -161,6 +161,12 @@ def is_valid_card_token(token) -> bool:
     return bool(entry and entry[0] == CARD and entry[2] > time.monotonic())
 
 
+def batch_open() -> bool:
+    """True while a batch window (begin_batch, an approved inbox plan) is open."""
+    with _store.lock:
+        return _store.batch_until > time.monotonic()
+
+
 def begin_batch() -> int:
     with _store.lock:
         _store.batch_until = time.monotonic() + BATCH_WINDOW_SECONDS
@@ -171,7 +177,8 @@ _NEEDS_REVIEW = (
     "Saving needs a review first. Call propose_save with this note and follow its message: "
     "in a client that shows the review card the user saves it there, otherwise show them the "
     "draft, and once they confirm call write_vault again with the draft and the review_token "
-    "propose_save returned. (Many notes the user approved as one plan: call begin_batch.)"
+    "propose_save returned. If propose_save already answered review: shown, do not propose again: "
+    "the user is looking at the card, wait for their message."
 )
 
 

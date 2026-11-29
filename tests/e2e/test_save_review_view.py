@@ -1261,7 +1261,8 @@ def test_a_save_the_server_refuses_for_review_is_shown_to_the_user(card, tmp_vau
     view = card()
     review_gate.reset()
     view.locator("[data-testid=nv-save]").click()
-    expect(view.locator("[data-testid=nv-problem]")).to_contain_text("review", timeout=5000)
+    expect(view.locator("[data-testid=nv-problem]")).to_contain_text("no longer valid", timeout=5000)
+    expect(view.locator("[data-testid=nv-problem]")).not_to_contain_text("propose_save")   # written for the user, not the model
     expect(view.locator("[data-testid=nv-save]")).to_be_enabled()
     assert _nodes(tmp_vault, DRAFT["title"]) == []
 
@@ -1276,3 +1277,25 @@ def test_reset_keeps_the_cards_permission_to_save(card, tmp_vault, page):
     view.locator("[data-testid=nv-save]").click()
     expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
     assert len(_nodes(tmp_vault, DRAFT["title"])) == 1
+
+
+def test_the_same_proposal_delivered_again_with_a_new_token_updates_the_cards_token(card, tmp_vault, page):
+    view = card()
+    review_gate.reset()                                  # the first token is gone (restart, eviction)
+    fresh = review_gate.issue(review_gate.CARD)
+    page.evaluate("(t) => { const r = JSON.parse(JSON.stringify(window.lastResult)); r._meta['loci/review_token'] = t; window.deliver(r); }", fresh)
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+    assert len(_nodes(tmp_vault, DRAFT["title"])) == 1
+
+
+def test_a_re_check_that_mints_a_new_token_hands_it_to_the_card(card, tmp_vault, page):
+    view = card()
+    review_gate.reset()                                  # the card's token is dead: the re-check issues another
+    view.locator("[data-testid=nv-edit]").click()
+    view.locator("[data-testid=nv-tags-input]").fill("again")
+    view.locator("[data-testid=nv-title-input]").click()
+    page.wait_for_function("window.calls.some((c) => c.name === 'propose_save')")
+    _settled(page)
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()

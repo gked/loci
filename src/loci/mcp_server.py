@@ -356,6 +356,7 @@ def write_vault(
             allow_duplicate=allow_duplicate,
         )
     except HistoryError as e:
+        review_gate.consume(review_token)           # the file is written before history records it
         return {"error": str(e)}
     if isinstance(result, dict) and result.get("uid") and not result.get("duplicate") and not result.get("errors"):
         review_gate.consume(review_token)           # spent by a write, not by a refusal: "save anyway" still works
@@ -417,7 +418,8 @@ _REVIEW_UNSUPPORTED = (
     "This client cannot show the review card. Nothing has been written. Show the draft to the "
     "user in chat (title, type, summary, tags, relations, body), ask them to confirm, then call "
     "write_vault with the fields in `draft`, unchanged, and the `review_token` (allow_duplicate=true "
-    "only if they chose to save a duplicate). If `errors` is not empty, fix them once first; if any remain, show them to the "
+    "only if they chose to save a duplicate). A `review_token` is issued only when `errors` is empty: "
+    "if it is not, fix them once and call propose_save again; if any remain, show them to the "
     "user and ask what to change. Mention any `warnings` too."
 )
 
@@ -462,7 +464,7 @@ def propose_save(
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with; `warnings` includes relation targets that are not in the
     vault. The check is advisory: write_vault runs its own gates on Save.
-    Where the card cannot be shown the result also carries a `review_token`:
+    Where the card cannot be shown and `errors` is empty the result also carries a `review_token`:
     pass it, with the note unchanged, to write_vault once the user confirms.
     (`review_token` as an argument is for the card re-checking its own draft.)
     """
@@ -1371,6 +1373,11 @@ def save_asset(
                      after the user has chosen "save as new".
     """
     import base64 as _base64
+    if (node_type == "document" and content is not None and not is_base64
+            and review_gate.review_required() and not review_gate.batch_open()):
+        # A document written from text is a note: it takes the same review as write_vault.
+        return {"error": "A document written from text is a note. Use propose_save and write_vault so "
+                         "the user reviews it first; save_asset is for files and media."}
     try:
         if source_path is not None and content is not None:
             return {"error": "Provide either source_path or content, not both."}

@@ -363,7 +363,10 @@ an agent that cannot show the card, the agent previews the note in chat and save
 it with the token `propose_save` returned; the note it saves must be the note it
 showed. The server cannot see whether you said yes in chat, so only the card is a
 true confirmation. A batch you approve as one plan (the inbox, a directory
-import) is not reviewed note by note. Set it to `false` to turn the check off.
+import) is not reviewed note by note. The check covers `write_vault`, and `save_asset` when it
+would write a document from text; files and media, `patch_vault` and the inbox's file batch
+are not reviewed. A batch window stays open for two hours and covers any save from any
+client of the same server. Set it to `false` to turn the check off.
 
 ---
 

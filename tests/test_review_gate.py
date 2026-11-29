@@ -343,9 +343,117 @@ def test_the_model_is_told_about_the_token_everywhere_it_might_look():
     tools = _tools()
     assert "review_token" in tools["write_vault"].description
     assert "review_token" in tools["propose_save"].description
-    assert "propose_save" in gate._NEEDS_REVIEW and "begin_batch" in gate._NEEDS_REVIEW
+    assert "propose_save" in gate._NEEDS_REVIEW
+    assert "begin_batch" not in gate._NEEDS_REVIEW          # a refusal must not teach the way round it
+    assert "do not propose again" in gate._NEEDS_REVIEW     # in card mode the model waits
 
 
 def test_begin_batch_says_not_to_use_it_for_a_single_note():
     text = _tools()["begin_batch"].description
     assert "single note" in text and "approved" in text
+
+
+# ---------------------------------------------------------------------------
+# what the chat token is bound to (a model must not preview one note and save another)
+# ---------------------------------------------------------------------------
+
+_CHANGES = {
+    "type": "task", "title": "Another title", "body": "another body", "tags": ["other-tag"],
+    "domains": ["other-domain"], "summary": "Another summary.", "author": "Someone Else",
+    "relations": [{"uid": "aaaa1111", "type": "relates_to"}],
+    "references": [{"url": "https://example.org/x"}],
+    "extra_fields": {"subtype": "note", "status": "evergreen", "source_url": "https://example.org"},
+}
+
+
+@pytest.mark.parametrize("field", sorted(_CHANGES))
+def test_changing_any_field_after_the_preview_is_refused(field):
+    token = gate.issue(gate.CHAT, GOOD)
+    with pytest.raises(gate.ReviewRequired, match="differs from the draft"):
+        gate.check({**GOOD, field: _CHANGES[field]}, token)
+
+
+@pytest.mark.parametrize("a, b", [
+    ({"tags": None}, {"tags": []}), ({"domains": None}, {"domains": []}),
+    ({"relations": None}, {"relations": []}), ({"references": None}, {"references": []}),
+    ({"extra_fields": None}, {"extra_fields": {}}), ({"author": None}, {"author": "self"}),
+])
+def test_an_omitted_field_and_its_empty_default_are_the_same_note(a, b):
+    assert gate.digest({**GOOD, **a}) == gate.digest({**GOOD, **b})
+
+
+def test_a_title_that_differs_in_case_or_spacing_is_another_note():
+    token = gate.issue(gate.CHAT, GOOD)
+    for title in (GOOD["title"].lower(), " " + GOOD["title"] + " "):
+        with pytest.raises(gate.ReviewRequired):
+            gate.check({**GOOD, "title": title}, token)
+
+
+def test_a_token_that_is_not_a_string_is_refused_not_a_crash():
+    for token in (123, ["x"], {"a": 1}, True):
+        with pytest.raises(gate.ReviewRequired):
+            gate.check(GOOD, token)
+        assert gate.is_valid_card_token(token) is False
+        gate.consume(token)
+
+
+def test_a_token_is_long_and_unique():
+    tokens = {gate.issue(gate.CARD) for _ in range(200)}
+    assert len(tokens) == 200 and all(len(t) >= 32 for t in tokens)
+
+
+def test_the_windows_last_what_the_docs_say(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr(gate.time, "monotonic", lambda: now[0])
+    token = gate.issue(gate.CARD)
+    gate.begin_batch()
+    now[0] += 2 * 3600 - 60
+    gate.check(GOOD, None)
+    now[0] += 120
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, None)
+    now[0] = 1000.0 + 12 * 3600 - 60
+    gate.check(GOOD, token)
+    now[0] += 120
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+
+
+def test_the_refusal_for_a_wrong_token_and_for_no_token_differ(tmp_vault):
+    assert "needs a review first" in _write(GOOD).content[0].text
+    assert "not valid or has expired" in _write(GOOD, review_token="bogus").content[0].text
+
+
+def test_a_save_that_returns_errors_does_not_spend_the_token(tmp_vault, monkeypatch):
+    out = _structured(_call("propose_save", GOOD))
+    monkeypatch.setattr(server.vault, "save", lambda **kw: {"errors": ["uid taken"]})
+    assert _structured(_write(out["draft"], review_token=out["review_token"])).get("errors")
+    monkeypatch.undo()
+    assert not _write(out["draft"], review_token=out["review_token"]).isError
+
+
+def test_a_history_failure_after_the_file_was_written_spends_the_token(tmp_vault, monkeypatch):
+    from loci.tools.vault_history import HistoryError
+    out = _structured(_call("propose_save", GOOD))
+    monkeypatch.setattr(server.vault, "save", lambda **kw: (_ for _ in ()).throw(HistoryError("disk")))
+    _write(out["draft"], review_token=out["review_token"])
+    assert gate.is_valid_card_token(out["review_token"]) is False
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(out["draft"], out["review_token"])
+
+
+def test_save_asset_will_not_write_a_document_from_text_without_a_review(tmp_vault):
+    args = dict(format="md", mime_type="text/markdown", title="Asset bypass", content="# hi", node_type="document")
+    refused = _call("save_asset", args)
+    assert "propose_save" in json.dumps(_structured(refused))
+    assert not (tmp_vault / "asset-bypass.md").exists()
+    gate.begin_batch()
+    assert _structured(_call("save_asset", args)).get("uid")
+
+
+def test_save_asset_still_takes_media_with_the_gate_on(tmp_vault):
+    import base64
+    out = _structured(_call("save_asset", dict(format="png", mime_type="image/png", title="A picture",
+                                               content=base64.b64encode(b"\x89PNG").decode(), is_base64=True,
+                                               node_type="asset", subtype="visual")))
+    assert out.get("uid")

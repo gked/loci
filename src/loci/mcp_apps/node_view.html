@@ -138,7 +138,9 @@ async function callTool(name, args, onLate) {
   const read = (r) => {
     const data = dataOf(r);
     if (r.isError) throw new Error((data && data.error) || (r.content && r.content[0] && r.content[0].text) || "The tool failed.");
-    return data || {};
+    const out = { ...(data || {}) };
+    Object.defineProperty(out, "__token", { value: tokenOf(r) });   // not data: only the card reads it
+    return out;
   };
   return read(await request("tools/call", { name, arguments: args }, onLate && ((r) => { try { onLate(read(r)); } catch { /* a late failure changes nothing */ } })));
 }
@@ -151,7 +153,7 @@ window.addEventListener("message", (e) => {
     if (p) { pending.delete(d.id); d.error ? p.reject(new Error(d.error.message || "request failed")) : p.resolve(d.result); }
     return;
   }
-  if (d.method === "ui/notifications/tool-result") { const p = dataOf(d.params); if (p && p.draft && (!S.draft || (S.status === "draft" && !S.sending && !edited() && canon(p) !== canon(S.original)))) load(p, tokenOf(d.params)); }
+  if (d.method === "ui/notifications/tool-result") { const p = dataOf(d.params); if (p && p.draft && (!S.draft || (S.status === "draft" && !S.sending && !edited() && canon(p) !== canon(S.original)))) load(p, tokenOf(d.params)); else if (p && p.draft && S.status === "draft" && tokenOf(d.params)) S.token = tokenOf(d.params); }
   else if ((d.method === "ui/resource-teardown" || d.method === "ping") && d.id != null) send({ id: d.id, result: {} });
 });
 
@@ -562,7 +564,11 @@ async function save() {
   } catch (err) {
     if (snap.gen !== S.gen) return;
     // A timeout leaves it unknown whether the write happened. If the answer does turn up later it is adopted (lateSave).
-    S.problem = String(err.message || err) + (err.timeout ? " The node may or may not have been saved: check the vault before saving again." : "");
+    const said = String(err.message || err);
+    S.problem = /review_token|needs a review|review has expired/.test(said)
+      ? "This review is no longer valid (it expired, or the server restarted). Ask the assistant to show the note again."
+      : said;
+    S.problem += (err.timeout ? " The node may or may not have been saved: check the vault before saving again." : "");
     S.status = "draft";
     render();
   }
@@ -588,6 +594,7 @@ async function checkDraft() {
   try {
     const r = await callTool("propose_save", args);
     if (ticket !== S.vticket || S.status !== "draft") return;
+    if (r.__token) S.token = r.__token;
     S.errors = r.errors || []; S.warnings = r.warnings || []; S.tagWarnings = r.tag_warnings || [];
     S.duplicate = S.allowDup ? null : (r.duplicate || null);
     drawBanners(); saveBtnSync();
