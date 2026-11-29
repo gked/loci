@@ -191,22 +191,24 @@ title, present candidates grouped by type, and patch the topic with the confirme
 
 ### 🔒 Step 4 — Confirm and write
 
-Call `loci__read_meta(file="config")` for `vault_root` and show the intended location:
-
+**Always, when the tool exists: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). Follow its
+`message`. Use it for any "preview" or "show me first": the card is the preview, not chat text. On
+`review: "shown"` the card (Edit and Save) is the confirmation:
+- Say the draft is ready, then stop. Never call `loci__write_vault` yourself; leave a duplicate to the card.
+- The message that follows says what they changed: trust it over your draft (`loci__read_vault` for the
+  body). "A save that went through after all" means that node is written: report it.
+- A chat reply instead is feedback: revise and call `loci__propose_save` again (say the earlier card
+  is out of date and not to click it), or drop the draft. Fix `errors` once, then show what remains.
+On `review: "unsupported"`, or if the tool is missing, confirm in chat: call `loci__read_meta(file="config")` for `vault_root` and show the intended location:
 ```
 Save to: <vault_root>/<generated-filename>
 Proceed? [yes / no / change location]
 ```
-
 Do not write until the user confirms. Then call `loci__write_vault` with all assembled fields.
 
-`write_vault` checks for duplicates itself. If it returns `duplicate: true`, nothing was
-written — the result names the existing node. Ask:
-```
-A similar item already exists: <name>
-Save as a new item, or update the existing one?
-```
-"New" → call `loci__write_vault` again with `allow_duplicate=true`. "Update" → switch to the
+`write_vault` checks for duplicates itself. On `duplicate: true` nothing was written and the
+result names the existing node; ask "A similar item already exists: <name> — save as a new item,
+or update it?". "New" → `loci__write_vault` again with `allow_duplicate=true`. "Update" → the
 update workflow (below) for that node.
 
 ---
@@ -224,7 +226,6 @@ you from this source? Available fields: [list]". Confirm, then
 ### Wrap-up
 
 Every save ends here, whichever path it took.
-
 1. Report the result in this shape:
    ```
    Saved: <full_path>

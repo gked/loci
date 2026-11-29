@@ -50,6 +50,7 @@ also flagged where it is documented, so you don't have to remember this table.
 - [x] Browser e2e suite: Playwright driving the real app against a real backend and vault
 - [x] CI + git hooks: `main` protected locally and on GitHub, both suites run on every push
 - [x] Release pipeline: `make release` cuts the tag, CI builds the wheel (UI inside) and publishes it to PyPI (`loci-vault`) and a GitHub Release
+- [x] Save review card (MCP Apps): `propose_save` shows a draft node as a card with Edit and Save in Claude Desktop; nothing is written until Save. Other agents confirm in chat
 
 ### Next
 - [ ] Agent-neutral setup: install skills and register the MCP server for agents other than Claude (Codex and others) from `loci skills` and `setup.py`
