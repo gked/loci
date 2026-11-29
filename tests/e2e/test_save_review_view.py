@@ -314,6 +314,7 @@ def test_note_content_cannot_inject_markup_or_script(card, tmp_vault, page):
     assert body.locator("a[href^='javascript']").count() == 0
     assert body.locator("a", has_text="bad").count() == 0             # not a link at all, just text
     body.locator("a", has_text="good").click()
+    page.wait_for_function("window.links.length === 1")                # the host hears of the click asynchronously
     assert page.evaluate("window.links") == ["https://example.com/page"]
     assert "bad" in body.inner_text()
 
