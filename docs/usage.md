@@ -88,7 +88,8 @@ drop the "loci".
 
 ### Reviewing a save before it is written
 
-In a client that renders MCP Apps (Claude Desktop is the first target), the agent
+In a client that renders MCP Apps (Claude Desktop is the first target; this is new and still
+being tried in real hosts), the agent
 calls `propose_save` instead of asking you to confirm in chat. It shows the node
 as it will be stored — title, type, summary, tags, the relations it will link,
 the body rendered as markdown — with **Edit** and **Save** buttons. Nothing is

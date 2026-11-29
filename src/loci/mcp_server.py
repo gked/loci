@@ -388,7 +388,10 @@ _REVIEW_UNSUPPORTED = (
 )
 
 
-@mcp.tool(meta={"ui": {"resourceUri": NODE_VIEW_URI}}, annotations=ToolAnnotations(readOnlyHint=True))
+# Both forms of the view link: the nested one is current, the flat one is the deprecated spelling
+# that some hosts still read. A host that reads neither stays in text mode, with no error to show.
+@mcp.tool(meta={"ui": {"resourceUri": NODE_VIEW_URI}, "ui/resourceUri": NODE_VIEW_URI},
+          annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def propose_save(
     type: str,
@@ -404,7 +407,8 @@ def propose_save(
     ctx: Context = None,
 ) -> dict[str, Any]:
     """
-    Show the user a draft node for review before it is saved. Writes nothing.
+    Show the user a draft node for review before it is saved. Writes no node
+    (like every tool here, the first call in an unseeded vault seeds its meta files).
 
     Takes the same fields as write_vault. Clients that can render it open a card
     showing the node as it will be stored, with Edit and Save buttons; the user

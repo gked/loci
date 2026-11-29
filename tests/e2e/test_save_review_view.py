@@ -47,7 +47,7 @@ const VIEW = __VIEW__, ARGS = __ARGS__;
 // What the tests read and steer. `override[tool]` answers a tools/call instead of the real server
 // (return a promise that never settles to play a host that hangs). `refuse` is true to decline
 // every message from the view, or "message" to decline only ui/message and keep ui/update-model-context.
-window.messages = []; window.links = []; window.protocol = []; window.calls = []; window.responses = []; window.replied = [];
+window.messages = []; window.links = []; window.protocol = []; window.calls = []; window.responses = []; window.replied = []; window.sizes = [];
 window.override = {}; window.refuse = false; window.messageDelay = 0; window.lastResult = null;
 const f = document.getElementById("v"); f.srcdoc = VIEW;
 const reply = (id, result) => f.contentWindow.postMessage({jsonrpc: "2.0", id, result}, "*");
@@ -65,8 +65,10 @@ window.addEventListener("message", async (e) => {
   const d = e.data; window.protocol.push(d.method || "response");
   if (!d.method) { window.responses.push(d); return; }
   if (d.method === "ui/initialize") {
-    reply(d.id, {protocolVersion: "2026-01-26", hostCapabilities: {}, hostInfo: {name: "fake", version: "0"}, hostContext: {theme: "dark"}});
+    reply(d.id, {protocolVersion: "2026-01-26", hostCapabilities: {}, hostInfo: {name: "fake", version: "0"},
+      hostContext: {theme: "dark", displayMode: "inline", containerDimensions: {maxHeight: 600}, styles: {variables: {}}}});
   } else if (d.method === "ui/notifications/initialized") {
+    note("ui/notifications/tool-input", {arguments: ARGS});          // the spec sends the input first
     window.lastResult = await window.mcp_call("propose_save", ARGS);
     window.deliver(window.lastResult);
   } else if (d.method === "tools/call") {
@@ -84,6 +86,7 @@ window.addEventListener("message", async (e) => {
   } else if (d.method === "ui/open-link") {
     window.links.push(d.params.url); reply(d.id, {});
   } else if (d.method === "ui/notifications/size-changed") {
+    window.sizes.push(d.params);
     f.style.height = d.params.height + "px";
   }
 });
@@ -1042,21 +1045,6 @@ def test_a_late_refusal_does_not_undo_save_anyway(card, page):
     expect(view.locator("[data-testid=nv-duplicate]")).to_have_count(0)
 
 
-def test_a_late_save_shows_what_was_written_not_what_was_typed_since(card, tmp_vault, page):
-    view = card()
-    _shorten_timeout(page)
-    page.evaluate(_SLOW_FIRST_WRITE % {"late": 1000})
-    view.locator("[data-testid=nv-save]").click()
-    expect(view.locator("[data-testid=nv-problem]")).to_be_visible(timeout=5000)
-    view.locator("[data-testid=nv-edit]").click()
-    view.locator("[data-testid=nv-title-input]").fill("EDITED AFTER TIMEOUT")
-    _replied(page, "write_vault")
-    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
-    expect(view.locator("[data-testid=nv-title]")).to_have_text(DRAFT["title"])
-    assert len(_nodes(tmp_vault, DRAFT["title"])) == 1 and _nodes(tmp_vault, "EDITED AFTER TIMEOUT") == []
-    assert DRAFT["title"] in _messages(page)[0]["content"]["text"]
-
-
 def test_a_node_written_by_an_earlier_save_is_reported_when_a_second_save_wins(card, page):
     view = card()
     _shorten_timeout(page)
@@ -1165,3 +1153,72 @@ def test_long_lists_in_the_messages_are_counted(card, page):
         {draft: {type: "t", title: "T", tags: [], relations: Array.from({length: 100}, (_, i) => ({type: "about", uid: "u" + i}))},
          off: new Set(), original: {draft: {title: "T"}}, edited: true})""")
     assert "(+70 more)" in text and "(+15 more)" in text
+
+
+# ---------------------------------------------------------------------------
+# fifth review round
+# ---------------------------------------------------------------------------
+
+def test_a_saved_card_shows_no_error_from_before_the_save(card, tmp_vault, page):
+    view = card()
+    _shorten_timeout(page)
+    page.evaluate(_SLOW_FIRST_WRITE % {"late": 1000})
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-problem]")).to_be_visible(timeout=5000)
+    view.locator("[data-testid=nv-edit]").click()
+    view.locator("[data-testid=nv-title-input]").fill("")                       # an error appears...
+    expect(view.locator("[data-testid=nv-errors]")).to_be_visible()
+    view.locator("[data-testid=nv-title-input]").fill(DRAFT["title"])           # ...then the card is back as it was saved
+    _replied(page, "write_vault")
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+    expect(view.locator("[data-testid=nv-errors]")).to_have_count(0)
+
+
+def test_a_check_started_before_the_title_was_typed_cannot_blank_it_again(card, page):
+    view = card(title="")
+    page.evaluate("""window.override.propose_save = async () => {
+        await new Promise((r) => setTimeout(r, 900));
+        return {structuredContent: {errors: ["The title is empty."], warnings: [], duplicate: null}}; }""")
+    view.locator("[data-testid=nv-edit]").click()
+    title = view.locator("[data-testid=nv-title-input]")
+    view.locator("[data-testid=nv-tags-input]").fill("t")
+    title.click()                                                     # the tags change starts a check, title still blank
+    page.wait_for_function("window.calls.some((c) => c.name === 'propose_save')")
+    title.fill("Typed while it was out")
+    _replied(page, "propose_save")
+    expect(view.locator("[data-testid=nv-errors]")).to_have_count(0)
+    expect(view.locator("[data-testid=nv-save]")).to_be_enabled()
+
+
+def test_a_late_save_over_a_card_that_was_edited_since_is_not_adopted(card, tmp_vault, page):
+    view = card()
+    _shorten_timeout(page)
+    page.evaluate(_SLOW_FIRST_WRITE % {"late": 1000})
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-problem]")).to_be_visible(timeout=5000)
+    view.locator("[data-testid=nv-edit]").click()
+    view.locator("[data-testid=nv-body-input]").fill("typed after the timeout")
+    _replied(page, "write_vault")
+    expect(view.locator("[data-testid=nv-saved]")).to_have_count(0)
+    expect(view.locator("[data-testid=nv-body-input]")).to_have_value("typed after the timeout")      # kept
+    expect(view.locator("[data-testid=nv-problem]")).to_contain_text("changed the card since")
+    assert "went through after all" in _messages(page)[0]["content"]["text"]
+
+
+def test_a_late_save_the_host_will_not_pass_on_is_shown_to_the_user(card, page):
+    view = card()
+    _shorten_timeout(page)
+    page.evaluate(_SLOW_FIRST_WRITE % {"late": 1000})
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-problem]")).to_be_visible(timeout=5000)
+    view.locator("[data-testid=nv-edit]").click()
+    view.locator("[data-testid=nv-body-input]").fill("typed after the timeout")
+    page.evaluate("window.refuse = true")
+    _replied(page, "write_vault")
+    expect(view.locator("[data-testid=nv-late-unreported]")).to_be_visible()
+
+
+def test_the_size_report_carries_a_width_too(card, page):
+    card()
+    page.wait_for_function("window.protocol.includes('ui/notifications/size-changed')")
+    assert page.evaluate("window.sizes.every((p) => p.width > 0 && p.height > 0)")

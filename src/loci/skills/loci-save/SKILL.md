@@ -191,14 +191,14 @@ title, present candidates grouped by type, and patch the topic with the confirme
 
 ### 🔒 Step 4 — Confirm and write
 
-**Preferred: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). On
-`review: "shown"` the card (Edit and Save buttons) is the confirmation: say the draft is ready and
-stop. Never call `loci__write_vault` yourself, and leave a duplicate to the card. A message
-follows when the user saves or asks to update an existing node; it states what they changed, so
-trust it over your draft and `loci__read_vault` the node if you need its body. If they answer in
-chat instead, treat that as feedback: revise and call `loci__propose_save` again, or drop the
-draft. Fix any `errors` once; if they remain, show them in chat. If you propose again, say the earlier card is out of date and not to click it. A message about "a save that went through after all" means that node is already written: report it. On `review: "unsupported"`, or if the tool is missing, confirm in chat:
-
+**Preferred: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). Follow its
+`message`. On `review: "shown"` the card (Edit and Save) is the confirmation:
+- Say the draft is ready, then stop. Never call `loci__write_vault` yourself; leave a duplicate to the card.
+- The message that follows says what they changed: trust it over your draft (`loci__read_vault` the node
+  for its body). "A save that went through after all" means that node is written: report it.
+- A chat reply instead is feedback: revise and call `loci__propose_save` again (say the earlier card
+  is out of date and not to click it), or drop the draft. Fix `errors` once, then show what remains.
+On `review: "unsupported"`, or if the tool is missing, confirm in chat:
 Call `loci__read_meta(file="config")` for `vault_root` and show the intended location:
 ```
 Save to: <vault_root>/<generated-filename>

@@ -20,7 +20,10 @@ dependencies = [
     # of setting Loci up on another machine — resolves 2.x and dies at import.
     # test_mcp_is_pinned_below_2 fails if this bound is dropped while the code
     # still imports FastMCP.
-    "mcp[cli]>=1.0,<2",
+    # Lower bound: propose_save needs `meta=` on a tool (1.19) and a resource MIME type with
+    # parameters, `text/html;profile=mcp-app`, which the SDK rejected before 1.24. The resource is
+    # registered at import, so an older mcp would not lose one tool, it would lose the server.
+    "mcp[cli]>=1.24,<2",
     "httpx>=0.27",
     "networkx>=3.0",
     "uvicorn>=0.29",

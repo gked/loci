@@ -165,6 +165,7 @@ const S = {
   notified: null,         // whether the host took the "saved" message; null until known
   sending: false, handoffHow: null, vtimer: null,
   gen: 0,                 // which proposal is on the card; an answer for an earlier one is not this card's
+  lateUnreported: null,   // uid of a save that went through late and could not be reported to the assistant
   lateSaves: [],          // late write_vault answers that arrived while a second save was in flight
   vticket: 0,             // the newest revalidation; an older answer must not overwrite it
 };
@@ -173,7 +174,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const canon = (x) => JSON.stringify(x, (k, v) => (v && typeof v === "object" && !Array.isArray(v)) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 
 function load(p) {
-  S.vticket++; S.gen++; S.sending = false; clearTimeout(S.vtimer);
+  S.vticket++; S.gen++; S.sending = false; S.lateUnreported = null; clearTimeout(S.vtimer);
   const parked = S.lateSaves; S.lateSaves = [];                      // written nodes the new card will not show
   for (const l of parked) reportLate(l.r, l.snap);
   S.original = clone(p);
@@ -341,11 +342,13 @@ function relationsBlock() {
 
 function banners() {
   const out = [];
-  if (S.errors.length) {
+  if (S.errors.length && S.status === "draft") {
     out.push(el("div", { class: "banner error", testid: "nv-errors", role: "alert" },
       [el("strong", {}, "This draft cannot be saved yet"), el("ul", {}, S.errors.map((e) => el("li", {}, e))),
        el("div", { class: "hint" }, "An empty title can be fixed here, and a relation can be removed with its ×. For anything else, ask the assistant for a corrected draft.")]));
   }
+  if (S.lateUnreported) out.push(el("div", { class: "banner warn", testid: "nv-late-unreported", role: "status" },
+    "A save went through after all (uid " + S.lateUnreported + ") and the assistant could not be told. Tell it in the chat."));
   if (S.problem && S.status === "draft") out.push(el("div", { class: "banner error", testid: "nv-problem", role: "alert" }, S.problem));
   if (S.duplicate && S.status === "draft") {
     const d = S.duplicate;
@@ -387,6 +390,7 @@ function form() {
   const title = el("input", { class: "t", type: "text", value: d.title, testid: "nv-title-input", "aria-label": "Title",
     oninput: (e) => {
       d.title = e.target.value;
+      S.vticket++;                                       // a check already out was about another title
       const had = S.errors.some((x) => /title is empty/i.test(x));
       if (d.title.trim() && had) { S.errors = S.errors.filter((x) => !/title is empty/i.test(x)); drawBanners(); }
       else if (!d.title.trim() && !had) { S.errors = [...S.errors, "The title is empty."]; drawBanners(); }
@@ -506,7 +510,7 @@ function applySave(r) {
   if (r.duplicate) { S.duplicate = r; S.allowDup = false; S.status = "draft"; return false; }       // its own gate: nothing written
   if (r.errors && r.errors.length) { S.errors = r.errors; S.status = "draft"; return false; }
   if (r.error) { S.problem = r.error + " The node may already have been written: check the vault before saving again."; S.status = "draft"; return false; }
-  if (r.uid) { S.saved = r; S.status = "saved"; S.mode = "view"; S.notified = null; S.problem = null; return true; }
+  if (r.uid) { S.saved = r; S.status = "saved"; S.mode = "view"; S.notified = null; S.problem = null; S.errors = []; S.warnings = []; S.tagWarnings = []; S.duplicate = null; return true; }
   S.problem = "The vault gave an unexpected answer; check whether the node was saved."; S.status = "draft";
   return false;
 }
@@ -523,18 +527,24 @@ async function finishSave(r, snap) {
 // The host answered write_vault after the timeout. Only an answer that says a node was written counts:
 // a late duplicate refusal or error wrote nothing, and its uid is someone else's.
 const wasWritten = (r) => !!(r && r.uid && !r.duplicate && !(r.errors && r.errors.length) && !r.error);
-function reportLate(r, snap) {
+async function reportLate(r, snap) {
   if (!wasWritten(r)) return;
-  tellAssistant("A save I started on a review card went through after all: " + line(snap.draft.title) + " was written as " + line(r.uid, 60) +
+  const how = await tellAssistant("A save I started on a review card went through after all: " + line(snap.draft.title) + " was written as " + line(r.uid, 60) +
     ". Report it to the user and do the wrap-up for it; the card now on screen may show it as a similar node.");
+  if (!how) { S.lateUnreported = r.uid; drawBanners(); }
 }
 // Adopted by the card that asked, when that card is idle and still the same one, showing what was
 // written. In any other state it is reported to the assistant instead, so a written node is never silent.
+const sameCard = (snap) => canon(S.draft) === canon(snap.draft) && canon([...S.off]) === canon([...snap.off]);
 function adopt(r, snap) { S.draft = clone(snap.draft); S.off = new Set(snap.off); S.original = snap.original; return finishSave(r, snap); }
 function lateSave(r, snap) {
   if (!wasWritten(r)) return;
   if (snap.gen === S.gen && S.status === "saving") { S.lateSaves.push({ r, snap }); return; }       // settled when the save in flight does
-  if (snap.gen === S.gen && S.status === "draft" && !S.sending) { adopt(r, snap); return; }
+  if (snap.gen === S.gen && S.status === "draft" && !S.sending) {
+    if (sameCard(snap)) { adopt(r, snap); return; }
+    S.problem = "A save went through after all (uid " + r.uid + "), but you have changed the card since. The saved node is the earlier version: check the vault before saving again.";
+    render();
+  }
   reportLate(r, snap);
 }
 async function save() {
@@ -555,7 +565,7 @@ async function save() {
   const parked = S.lateSaves; S.lateSaves = [];
   let adopted = false;
   for (const l of parked) {
-    if (!adopted && l.snap.gen === S.gen && S.status === "draft" && !S.sending) { adopted = true; await adopt(l.r, l.snap); }
+    if (!adopted && l.snap.gen === S.gen && S.status === "draft" && !S.sending && sameCard(l.snap)) { adopted = true; await adopt(l.r, l.snap); }
     else reportLate(l.r, l.snap);
   }
 }
@@ -643,7 +653,7 @@ function reportHeight() {
   // The body's own box, not documentElement.scrollHeight: that is never smaller than the frame,
   // so the frame could grow but never shrink back after a re-render.
   const h = Math.ceil(document.body.getBoundingClientRect().height);
-  if (h && h !== lastHeight) { lastHeight = h; send({ method: "ui/notifications/size-changed", params: { height: h } }); }
+  if (h && h !== lastHeight) { lastHeight = h; send({ method: "ui/notifications/size-changed", params: { width: Math.ceil(document.body.getBoundingClientRect().width), height: h } }); }
 }
 new ResizeObserver(reportHeight).observe(document.body);
 

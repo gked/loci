@@ -467,7 +467,7 @@ def test_the_messages_tell_the_model_what_to_say_about_a_stale_card_and_how_ofte
 def test_the_save_skill_tells_the_model_to_stop_at_the_card_and_what_to_do_after():
     text = api.read_skill("loci-save")
     step = text[text.index("loci__propose_save"):]
-    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "once;", "out of date and not to click it", "went through after all"):
+    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all"):
         assert phrase in step, phrase
 
 
@@ -497,3 +497,21 @@ def test_the_errors_message_tells_the_model_what_the_card_can_and_cannot_fix():
     text = server._REVIEW_SHOWN_WITH_ERRORS
     assert "empty title" in text and "remove a relation" in text and "supply one" in text
     assert "Mention any `warnings`" in server._REVIEW_UNSUPPORTED
+
+
+def test_the_view_is_linked_by_both_spellings_of_the_resource_key():
+    meta = _tools()["propose_save"].meta
+    assert meta["ui"]["resourceUri"] == meta["ui/resourceUri"] == server.NODE_VIEW_URI
+
+
+def test_the_views_type_colours_are_the_apps():
+    """The card copies the React app's palette. A colour changed in one place must fail here."""
+    import re
+    from pathlib import Path
+    from loci.mcp_apps import node_view_html
+    view = dict(re.findall(r'(\w+): "(#[0-9a-f]{6})"', re.search(r"const TYPE_COLOR = \{(.*?)\};", node_view_html(), re.S).group(1)))
+    root = Path(__file__).resolve().parent.parent / "app" / "src" / "constants.js"
+    if not root.exists():
+        pytest.skip("the app is not part of this checkout")
+    app = dict(re.findall(r'\["(\w+)", "(#[0-9a-f]{6})"\]', root.read_text(encoding="utf-8").split("export const TYPE_COLOR")[0]))
+    assert view == app

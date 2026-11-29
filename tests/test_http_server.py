@@ -633,7 +633,14 @@ class TestPackagingConstraints:
         if "mcp.server.fastmcp" not in source:
             pytest.skip("server no longer imports FastMCP — the bound can be revisited")
 
-        assert 'mcp[cli]>=1.0,<2' in self._pyproject()
+        assert 'mcp[cli]>=1.24,<2' in self._pyproject()
+
+    def test_mcp_floor_is_the_first_version_that_accepts_an_mcp_app_resource(self):
+        # Registering `text/html;profile=mcp-app` fails pydantic validation before 1.24, and the
+        # resource is registered at import. uv.lock pins a newer mcp, so CI cannot notice a lower bound.
+        import re
+        floor = re.search(r'mcp\[cli\]>=(\d+)\.(\d+)', self._pyproject())
+        assert (int(floor[1]), int(floor[2])) >= (1, 24)
 
     def test_console_scripts_are_declared(self):
         # The two entry points are the whole install story; losing one turns a
