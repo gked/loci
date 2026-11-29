@@ -323,7 +323,7 @@ model thinking. `loci telemetry` records that, locally and only if you ask.
 
 ```
 loci telemetry on       # start recording (LOCI_TELEMETRY=1 turns it on, =0 forces it off, for one process)
-loci telemetry report   # medians and p95 per tool; the wait before the first call
+loci telemetry report   # typical / slowest 5% / worst per tool; the wait before the first call
 loci telemetry off | status | path | clear
 ```
 
@@ -331,8 +331,8 @@ It writes one JSON line per MCP request to `telemetry.jsonl` beside `config.yml`
 the tool's name, how long Loci took, the size of the answer, whether it failed,
 the agent's name and version, and the gap since the previous request on that
 connection (for a process's first connection, since the server started). It never reads arguments, titles, bodies, queries, paths or results,
-and nothing is sent anywhere. The log is capped at 5 MB, then rolled to
-`telemetry.jsonl.1`.
+and nothing is sent anywhere. The log is capped at about 5 MB per file (two files at most: the live one and
+`telemetry.jsonl.1`).
 
 The number to look at is "before the first tool call on a connection": the time
 Loci sat idle after listing its tools. It includes the agent's own work, so it

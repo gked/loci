@@ -573,3 +573,21 @@ def test_clear_also_removes_the_lock_file(capsys):
     lock.write_text("")
     telemetry.run(["clear"])
     assert not lock.exists()
+
+
+def test_a_failing_rotation_still_appends_the_line(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+
+    def broken(path):
+        raise PermissionError("cannot create the lock")
+
+    monkeypatch.setattr(telemetry, "_rotate_if_needed", broken)
+    telemetry.record("start", version="1", transport="stdio")
+    assert '"event":"start"' in telemetry.log_path().read_text()
+
+
+def test_attach_has_a_docstring_and_sets_the_transport(monkeypatch):
+    assert telemetry.attach.__doc__ and "Never raises" in telemetry.attach.__doc__
+    telemetry.attach(_server()._mcp_server, "1", "sse")
+    assert telemetry._stdio is False
+    monkeypatch.setattr(telemetry, "_stdio", True)

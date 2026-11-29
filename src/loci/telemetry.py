@@ -35,6 +35,9 @@ Cost of the fallbacks:
   so two servers do not rotate over each other; if the lock is busy this one just
   appends and the next request tries again. The write runs on the event loop and
   is one small append, so it is not moved to a thread.
+- With telemetry on, each answer is serialised once to count its bytes. That is a
+  few milliseconds for the 54 KB tool list and more for a very large result; turn
+  telemetry off if that matters.
 - Several agents can run a server at once and all append to one file. Each line
   is one `os.write` on an O_APPEND descriptor, which POSIX keeps whole.
 - Windows (not tested): `os.replace` fails while another server has the log open.
@@ -172,7 +175,10 @@ def _rotate_if_needed(path: Path) -> None:
 def _append(record: dict) -> None:
     path = log_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    _rotate_if_needed(path)
+    try:
+        _rotate_if_needed(path)
+    except Exception:  # noqa: BLE001 — an unusable lock must not cost the line itself
+        pass
     line = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
     # One os.write on an O_APPEND descriptor, so lines from several servers do not
     # interleave. 0o600: the log says what the user did and when.
@@ -315,10 +321,10 @@ def install(server: Any) -> None:
 
 
 def attach(server: Any, version: str, transport: str) -> None:
-    global _stdio
-    _stdio = transport == "stdio"
     """What `loci-mcp` calls at start. Never raises: an opt-in diagnostic must not
     stop the server, for instance after an mcp upgrade renames something it hooks."""
+    global _stdio
+    _stdio = transport == "stdio"
     try:
         install(server)
         record_start(version, transport)
