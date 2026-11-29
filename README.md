@@ -50,6 +50,9 @@ remember.
   is: on your disk, in Google Drive, at a URL, in Gmail, and more.
 - **Records each change.** Loci keeps a history of every write, also of edits
   that you make by hand.
+- **Shows you a note before it is saved.** In Claude Desktop, a save opens a
+  card with the note as it will be stored. You edit it if you want, and
+  nothing is written until you click Save. Other agents confirm in chat.
 
 **Who it is for.** You use an AI agent every day (Claude Code is fully
 supported). You want one place for what you read, write, and decide, in a

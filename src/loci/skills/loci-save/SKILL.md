@@ -191,7 +191,7 @@ title, present candidates grouped by type, and patch the topic with the confirme
 
 ### 🔒 Step 4 — Confirm and write
 
-**Preferred: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). Follow its
+**Always, when the tool exists: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). Follow its
 `message`. Use it for any "preview" or "show me first": the card is the preview, not chat text. On
 `review: "shown"` the card (Edit and Save) is the confirmation:
 - Say the draft is ready, then stop. Never call `loci__write_vault` yourself; leave a duplicate to the card.
