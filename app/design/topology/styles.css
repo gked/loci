@@ -17,6 +17,7 @@
   --t-bronze:    #c9a86a;
   --t-bronze-d:  #7a5a2e;
   --t-lapis:     #2f6fc4;
+  --t-lapis-d:   #1f3a68;
   --t-warn:      #d97757;
   --t-paper:     #f5efe2;
   --t-paper-2:   #ebe2cf;
@@ -625,5 +626,5 @@ button { font-family: inherit; }
   text-underline-offset: 3px;
 }
 .canvas [data-testid="node-body"] a:hover { color: var(--t-fg); }
-.canvas.paper [data-testid="node-body"] a { color: #1f3a68; }
-.canvas.paper [data-testid="node-body"] a:hover { color: var(--t-bronze-d); }
+.canvas.paper [data-testid="node-body"] a { color: var(--t-lapis-d); }
+.canvas.paper [data-testid="node-body"] a:hover { color: var(--t-ink); }

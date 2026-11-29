@@ -154,17 +154,40 @@ def test_skill_node_detail_shows_its_latin_name_and_type(app_page):
     expect(detail).to_contain_text("ars · skill")
 
 
+_ADD_LINK = """() => {
+    const a = document.createElement('a');
+    a.href = 'https://example.com';
+    a.textContent = 'x';
+    a.dataset.testid = 'probe-link';
+    document.querySelector("[data-testid='node-body']").appendChild(a);
+}"""
+
+
+def _probe(page):
+    return page.locator("[data-testid='probe-link']")
+
+
+def _color(link):
+    return link.evaluate("el => getComputedStyle(el).color")
+
+
 def test_body_links_are_not_default_blue(app_page):
-    """Unstyled links rendered browser-default blue on the navy canvas."""
+    """Unstyled links rendered browser-default blue (0, 0, 238) on the navy canvas."""
     _open(app_page, OPEN_UID)
-    color = app_page.evaluate(
-        """() => {
-            const a = document.createElement('a');
-            a.href = 'https://example.com';
-            a.textContent = 'x';
-            document.querySelector("[data-testid='node-body']").appendChild(a);
-            return getComputedStyle(a).color;
-        }"""
+    app_page.evaluate(_ADD_LINK)
+    link = _probe(app_page)
+    assert _color(link) == "rgb(201, 168, 106)"  # --t-bronze
+    link.hover()
+    assert _color(link) == "rgb(233, 226, 207)"  # --t-fg
+
+
+def test_body_links_on_the_paper_variant_are_lapis(app_page):
+    _open(app_page, OPEN_UID)
+    app_page.evaluate(_ADD_LINK)
+    app_page.evaluate(
+        "document.querySelector(\"[data-testid='node-detail']\").classList.add('paper')"
     )
-    # --t-bronze (#c9a86a); default link blue is rgb(0, 0, 238).
-    assert color == "rgb(201, 168, 106)"
+    link = _probe(app_page)
+    assert _color(link) == "rgb(31, 58, 104)"  # --t-lapis-d
+    link.hover()
+    assert _color(link) == "rgb(26, 22, 18)"  # --t-ink
