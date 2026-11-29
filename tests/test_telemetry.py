@@ -24,6 +24,8 @@ def clean_env(monkeypatch, tmp_path):
     monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "config.yml"))
     monkeypatch.delenv(telemetry.ENV_VAR, raising=False)
     telemetry._sessions.clear()
+    telemetry._known_tools.clear()
+    monkeypatch.setattr(telemetry, "_stdio", True)
 
 
 def _server() -> FastMCP:
@@ -209,7 +211,9 @@ def test_an_unknown_or_hostile_tool_name_is_not_logged(monkeypatch):
 
 
 def test_tool_name_and_client_name_are_cleaned():
+    telemetry._known_tools.add("write_vault")
     assert telemetry._tool_name("write_vault") == "write_vault"
+    assert telemetry._tool_name("sk-abc123") == "?"  # well-formed, but not one the server listed
     assert telemetry._tool_name("a b") == "?"
     assert telemetry._tool_name(None) == "?"
     assert telemetry._tool_name("x" * 65) == "?"
@@ -332,12 +336,11 @@ def test_rotation_rechecks_under_the_lock(monkeypatch):
         def __init__(self, *a, **k):
             self.inner = real(*a, **k)
 
-        def __enter__(self):
+        def acquire(self):
             self.inner.acquire()
-            path.write_text("fresh\n")  # another server rotated while we waited
-            return self
+            path.write_text("fresh\n")  # another server rotated just before we got the lock
 
-        def __exit__(self, *a):
+        def release(self):
             self.inner.release()
 
     monkeypatch.setattr(telemetry, "FileLock", Racing)
@@ -492,3 +495,81 @@ def test_loci_command_reaches_telemetry(monkeypatch, capsys):
     assert "telemetry.jsonl" in capsys.readouterr().out
     assert "telemetry" in http_server.build_cli().format_help()
     assert http_server.split_command(["telemetry", "on"]) == ("telemetry", ["on"])
+
+
+def test_mcps_own_nested_tool_list_call_is_not_logged(monkeypatch):
+    """mcp refreshes its tool cache by calling the list handler with no request."""
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    from mcp import types
+
+    async def handler(req):
+        return types.ServerResult(types.ListToolsResult(tools=[types.Tool(name="hello", inputSchema={})]))
+
+    server = type("S", (), {"request_context": None})()
+    wrapped = telemetry.wrap_handler(server, types.ListToolsRequest, handler)
+    asyncio.run(wrapped(None))
+    assert events() == []  # nothing logged
+    telemetry._known_tools.add("hello")
+    assert telemetry._tool_name("hello") == "hello"
+
+
+def test_a_list_teaches_the_names_that_may_be_logged(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    run_session(_server(), [("hello", {"name": "x"})])
+    assert events()[-1]["tool"] == "hello"
+
+
+def test_a_busy_rotation_lock_does_not_block_or_lose_the_line(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    monkeypatch.setattr(telemetry, "LOG_LIMIT_BYTES", 50)
+    path = telemetry.log_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x" * 100 + "\n")
+    held = telemetry.FileLock(str(path) + ".lock")
+    held.acquire()
+    try:
+        started = telemetry.time.perf_counter()
+        telemetry.record("start", version="1", transport="stdio")
+        assert telemetry.time.perf_counter() - started < 1.0
+    finally:
+        held.release()
+    assert '"event":"start"' in path.read_text()  # appended even though it could not rotate
+
+
+def test_first_call_with_unknown_gap_is_not_replaced_by_the_second():
+    s = telemetry.summarize([
+        _req("CallToolRequest", 1, None, "a", sess=2),
+        _req("CallToolRequest", 1, 700, "a", sess=2),
+    ])
+    assert s["first_call_gap_ms"] == [] and s["between_calls_ms"] == [700]
+
+
+def test_over_sse_the_first_gap_is_not_measured_from_process_start(monkeypatch):
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    monkeypatch.setattr(telemetry, "_stdio", False)
+    run_session(_server(), [("hello", {"name": "x"})])
+    assert events()[0]["gap_ms"] is None
+
+
+def test_the_log_is_opened_in_binary_mode_flag_where_it_exists(monkeypatch):
+    """Windows would translate newlines without O_BINARY; the flag is OR-ed in when present."""
+    seen = {}
+    real = telemetry.os.open
+
+    def spy(path, flags, mode=0o777):
+        seen["flags"] = flags
+        return real(path, flags, mode)
+
+    monkeypatch.setattr(telemetry.os, "open", spy)
+    monkeypatch.setattr(telemetry.os, "O_BINARY", 0x8000, raising=False)
+    monkeypatch.setenv(telemetry.ENV_VAR, "1")
+    telemetry.record("start")
+    assert seen["flags"] & 0x8000
+
+
+def test_clear_also_removes_the_lock_file(capsys):
+    telemetry.log_path().parent.mkdir(parents=True, exist_ok=True)
+    lock = telemetry.log_path().with_name(telemetry.LOG_NAME + ".lock")
+    lock.write_text("")
+    telemetry.run(["clear"])
+    assert not lock.exists()

@@ -31,8 +31,10 @@ Cost of the fallbacks:
 
 - The log is capped at LOG_LIMIT_BYTES. Past that the file moves to
   `telemetry.jsonl.1`, replacing the older one, so at most about twice the cap is
-  on disk. Rotation takes a lock and re-checks the size under it, so two servers
-  do not rotate over each other.
+  on disk. Rotation takes a lock without waiting and re-checks the size under it,
+  so two servers do not rotate over each other; if the lock is busy this one just
+  appends and the next request tries again. The write runs on the event loop and
+  is one small append, so it is not moved to a thread.
 - Several agents can run a server at once and all append to one file. Each line
   is one `os.write` on an O_APPEND descriptor, which POSIX keeps whole.
 - Windows (not tested): `os.replace` fails while another server has the log open.
@@ -55,7 +57,7 @@ import weakref
 from pathlib import Path
 from typing import Any, Callable
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from loci.tools.vault_init import config_path
 
@@ -116,13 +118,26 @@ _session_ids = itertools.count(1)
 # made. Weak, so a closed SSE connection does not leave its entry behind.
 _sessions: "weakref.WeakKeyDictionary[Any, dict]" = weakref.WeakKeyDictionary()
 
+# What the server itself listed. A tool name from the wire is logged only if it
+# is one of these, so a client cannot put its own text in the log.
+_known_tools: set[str] = set()
+_stdio = True  # set by attach(); decides what "since the server started" means
+
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_.\-]{1,64}")
 _NAME_LIMIT = 64
 
 
 def _tool_name(raw: Any) -> str:
-    """A tool name from the wire, only if it looks like a tool name; else "?"."""
-    return raw if isinstance(raw, str) and _SAFE_NAME.fullmatch(raw) else "?"
+    """A tool name from the wire, only if the server listed it; else "?"."""
+    return raw if isinstance(raw, str) and _SAFE_NAME.fullmatch(raw) and raw in _known_tools else "?"
+
+
+def _learn_tools(result: Any) -> None:
+    try:
+        root = getattr(result, "root", result)
+        _known_tools.update(t.name for t in root.tools)
+    except Exception:  # noqa: BLE001 — not a tool list
+        pass
 
 
 def _client_name(raw: str) -> str:
@@ -137,14 +152,21 @@ def _rotate_if_needed(path: Path) -> None:
             return
     except FileNotFoundError:
         return
-    with FileLock(str(path) + ".lock", timeout=2):
-        # Looked at again under the lock: another server may have rotated while
-        # this one waited, and moving its fresh file over `.1` would lose data.
+    try:
+        lock = FileLock(str(path) + ".lock", timeout=0)
+        lock.acquire()
+    except Timeout:
+        return  # another server is rotating right now; append and let it finish
+    try:
+        # Looked at again under the lock: another server may have rotated just
+        # before this one took it, and moving its fresh file over `.1` would lose data.
         try:
             if path.stat().st_size > LOG_LIMIT_BYTES:
                 os.replace(path, path.with_name(path.name + ".1"))
         except FileNotFoundError:
             pass
+    finally:
+        lock.release()
 
 
 def _append(record: dict) -> None:
@@ -154,21 +176,24 @@ def _append(record: dict) -> None:
     line = (json.dumps(record, separators=(",", ":")) + "\n").encode("utf-8")
     # One os.write on an O_APPEND descriptor, so lines from several servers do not
     # interleave. 0o600: the log says what the user did and when.
-    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o600)
     try:
         os.write(fd, line)
     finally:
         os.close(fd)
 
 
-def record(event: str, **fields: Any) -> None:
-    """Append one event. Silent when telemetry is off or the write fails."""
+def _write(event: str, fields: dict) -> None:
     try:
-        if not is_enabled():
-            return
         _append({"t": round(time.time(), 3), "pid": _process_id, "event": event, **fields})
     except Exception:  # noqa: BLE001 — see module docstring
         pass
+
+
+def record(event: str, **fields: Any) -> None:
+    """Append one event. Silent when telemetry is off or the write fails."""
+    if is_enabled():
+        _write(event, fields)
 
 
 def record_start(version: str, transport: str) -> None:
@@ -220,6 +245,14 @@ def wrap_handler(server: Any, request_type: type, handler: Callable) -> Callable
     """
 
     async def timed(req: Any):
+        if req is None:
+            # mcp calls the tool-list handler itself, with no request, to fill its
+            # cache from inside a tool call. That is not a request from the agent.
+            out = await handler(req)
+            if request_type.__name__ == "ListToolsRequest":
+                _learn_tools(out)
+            return out
+
         arrived = time.time()
         session, state = _session_state(server)
         last_end = state.get("last_end")
@@ -227,8 +260,11 @@ def wrap_handler(server: Any, request_type: type, handler: Callable) -> Callable
         # With no earlier request, the wait is measured from process start only for
         # the process's first connection. On a later one (SSE) that span would
         # include other people's time, so the gap is unknown.
-        if last_end is None and state.get("n") == 1:
+        if last_end is None and state.get("n") == 1 and _stdio:
             last_end = _process_started
+        if state:
+            # Counted on arrival, so a request that overlaps this one is not "first" too.
+            state["requests"] = state.get("requests", 0) + 1
 
         started = time.perf_counter()
         completed = False
@@ -242,7 +278,8 @@ def wrap_handler(server: Any, request_type: type, handler: Callable) -> Callable
             try:
                 if state:
                     state["last_end"] = time.time()
-                    state["requests"] = state.get("requests", 0) + 1
+                if request_type.__name__ == "ListToolsRequest" and completed:
+                    _learn_tools(result)
                 if is_enabled():
                     fields: dict[str, Any] = {
                         "method": request_type.__name__,
@@ -257,7 +294,7 @@ def wrap_handler(server: Any, request_type: type, handler: Callable) -> Callable
                     if request_type.__name__ == "CallToolRequest":
                         # The tool's name only. Its arguments are never read.
                         fields["tool"] = _tool_name(getattr(getattr(req, "params", None), "name", None))
-                    record("request", **fields)
+                    _write("request", fields)
             except Exception:  # noqa: BLE001
                 pass
 
@@ -278,6 +315,8 @@ def install(server: Any) -> None:
 
 
 def attach(server: Any, version: str, transport: str) -> None:
+    global _stdio
+    _stdio = transport == "stdio"
     """What `loci-mcp` calls at start. Never raises: an opt-in diagnostic must not
     stop the server, for instance after an mcp upgrade renames something it hooks."""
     try:
@@ -353,13 +392,13 @@ def summarize(events: list[dict]) -> dict:
         if e.get("method") != "CallToolRequest":
             continue
         gap = e.get("gap_ms")
-        if not isinstance(gap, (int, float)):
-            continue
+        known = isinstance(gap, (int, float)) and not isinstance(gap, bool)
         key = (e.get("pid"), e.get("sess"), e.get("client"))
         if key not in seen:
-            seen.add(key)
-            first_call_gap.append(float(gap))
-        elif gap <= CONTINUOUS_GAP_MS:
+            seen.add(key)  # even with an unknown gap, so the next call is not mistaken for the first
+            if known:
+                first_call_gap.append(float(gap))
+        elif known and gap <= CONTINUOUS_GAP_MS:
             between_calls.append(float(gap))
 
     times = [_num(e.get("t")) for e in events if "t" in e]
@@ -481,7 +520,7 @@ def _run(action: str) -> int:
         return 0
     if action == "clear":
         base = log_path()
-        for path in (base, base.with_name(base.name + ".1")):
+        for path in (base, base.with_name(base.name + ".1"), base.with_name(base.name + ".lock")):
             path.unlink(missing_ok=True)
         print("Telemetry log deleted.")
         return 0
