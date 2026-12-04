@@ -186,9 +186,11 @@ def test_write_vault_does_not_carry_the_view():
     assert not (_tools()["write_vault"].meta or {}).get("ui")
 
 
-def _ctx(extensions):
+def _ctx(extensions, client_name="probe"):
     caps = SimpleNamespace(model_extra={"extensions": extensions} if extensions is not None else {})
-    return SimpleNamespace(session=SimpleNamespace(client_params=SimpleNamespace(capabilities=caps)))
+    client_info = SimpleNamespace(name=client_name, title=None)
+    return SimpleNamespace(session=SimpleNamespace(client_params=SimpleNamespace(
+        capabilities=caps, clientInfo=client_info)))
 
 
 def test_client_support_needs_the_extension_and_the_mime_type():
@@ -198,6 +200,17 @@ def test_client_support_needs_the_extension_and_the_mime_type():
     assert server._client_supports_apps(_ctx({})) is False
     assert server._client_supports_apps(_ctx({"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html"]}})) is False
     assert server._client_supports_apps(_ctx({"io.modelcontextprotocol/ui": {}})) is False
+
+
+def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_render():
+    """Dispatch declares the UI extension but its phone app and desktop relay
+    render no card. A "shown" result there would promise buttons the user never sees."""
+    ok = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
+    assert server._client_supports_apps(_ctx(ok, client_name="Dispatch")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="dispatch-relay")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="Agent Native")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="AgentNative")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="Claude Desktop")) is True
 
 
 def test_client_support_is_false_when_the_session_cannot_be_read():
@@ -215,8 +228,9 @@ def _call(name, args):
     return _run_async(run())
 
 
-def _review_seen_by(extensions):
-    """`review` as a client sees it after a real initialize handshake declaring `extensions`.
+def _review_seen_by(extensions, client_name="probe"):
+    """The whole result as a client sees it after a real initialize handshake declaring
+    `extensions`.
 
     The other tests fake the request context; this is the one that proves the whole chain: the
     declaration crosses the wire, FastMCP hands the tool its Context, and the tool reads it."""
@@ -236,9 +250,9 @@ def _review_seen_by(extensions):
                     await session.send_request(types.ClientRequest(types.InitializeRequest(
                         params=types.InitializeRequestParams(
                             protocolVersion=types.LATEST_PROTOCOL_VERSION, capabilities=caps,
-                            clientInfo=types.Implementation(name="probe", version="0")))), types.InitializeResult)
+                            clientInfo=types.Implementation(name=client_name, version="0")))), types.InitializeResult)
                     await session.send_notification(types.ClientNotification(types.InitializedNotification()))
-                    out.append((await session.call_tool("propose_save", GOOD)).structuredContent["review"])
+                    out.append((await session.call_tool("propose_save", GOOD)).structuredContent)
                     tg.cancel_scope.cancel()
         return out[0]
     return _run_async(run())
@@ -251,7 +265,36 @@ def _review_seen_by(extensions):
     ({"some.other/extension": {}}, "unsupported"),
 ])
 def test_the_card_is_offered_only_to_a_client_that_declared_it_in_the_handshake(tmp_vault, extensions, expected):
-    assert _review_seen_by(extensions) == expected
+    assert _review_seen_by(extensions)["review"] == expected
+
+
+def test_a_client_that_declares_the_but_does_not_render_gets_the_chat_flow(tmp_vault):
+    """Dispatch declares the MCP Apps extension, but its phone app and desktop relay
+    render no card. The server must not say 'shown'; it must offer the chat flow with
+    a review_token the model can use."""
+    out = _review_seen_by(
+        {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}},
+        client_name="Dispatch",
+    )
+    assert out["review"] == "unsupported"
+    assert out["review_token"]
+    assert "write_vault" in out["message"]
+
+
+def test_a_dispatch_like_client_gets_a_token_that_can_write(tmp_vault, monkeypatch):
+    """The unsupported path is not just a different message: its token is bound to
+    the draft and spends once, so the chat flow actually saves the note."""
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    review_gate.reset()
+    out = _review_seen_by(
+        {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}},
+        client_name="Dispatch",
+    )
+    written = _call("write_vault", {**out["draft"], "review_token": out["review_token"]})
+    assert not written.isError, written.content
+    assert json_of(written).get("uid")
 
 
 def test_a_host_that_cannot_render_is_told_to_confirm_in_chat(tmp_vault):

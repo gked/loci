@@ -363,16 +363,42 @@ def write_vault(
     return result
 
 
+# Clients that declare the MCP Apps extension but do not render the card in every
+# surface. The Dispatch/Agent-Native connector's phone app and desktop relay are
+# such: the user would get a "shown" result and no Edit/Save buttons, which is
+# worse than the chat flow. Add a name here when another client proves the same.
+_CLIENTS_WITHOUT_REVIEW_CARD = (
+    "dispatch",
+    "agent-native",
+    "agent native",
+    "agentnative",
+    "agent_native",
+)
+
+
+def _client_name(ctx) -> str:
+    """The client's self-reported name and title, lower-cased; '' if unreadable."""
+    try:
+        info = ctx.session.client_params.clientInfo
+        return " ".join(part for part in (info.name, info.title) if part).strip().lower()
+    except Exception:
+        return ""
+
+
 def _client_supports_apps(ctx) -> bool:
     """
     True when the connected client declared the MCP Apps extension and can render
-    `text/html;profile=mcp-app`. Anything unreadable is False: a host that cannot
-    be shown to render must get the text flow, never a card it cannot display.
+    `text/html;profile=mcp-app`. A client that declares the extension but is a
+    known non-rendering surface (`_CLIENTS_WITHOUT_REVIEW_CARD`) is False, so the
+    server never promises a card the client cannot show. Anything unreadable is
+    False: a host that cannot be shown to render must get the text flow.
 
     The 1.x SDK has no helper for this and its ClientCapabilities has no
     `extensions` field, but it keeps unknown fields (`extra="allow"`), which is
     where a host's declaration lands.
     """
+    if any(name in _client_name(ctx) for name in _CLIENTS_WITHOUT_REVIEW_CARD):
+        return False
     try:
         extensions = (ctx.session.client_params.capabilities.model_extra or {}).get("extensions") or {}
         return UI_MIME in ((extensions.get(UI_EXTENSION) or {}).get("mimeTypes") or [])
@@ -455,8 +481,11 @@ def propose_save(
     saves (or edits, then saves) there, and a message normally tells you what happened (if the
     user says they saved and none arrived, read the node back to check).
     Other clients get `review: "unsupported"` and the draft, and the save goes
-    through chat and write_vault as before. When review is "shown", do not call
-    write_vault yourself: stop and wait for the message that follows the click.
+    through chat and write_vault as before. A client that declares the extension
+    but does not render the card (Dispatch's phone or relay, for example) is
+    treated as unsupported; the server checks the client, not only its
+    declaration. When review is "shown", do not call write_vault yourself: stop
+    and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
     duplicate, errors, warnings, tag_warnings?}. `message` says what to do next.
