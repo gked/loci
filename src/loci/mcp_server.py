@@ -367,22 +367,22 @@ def write_vault(
 # surface. The Dispatch/Agent-Native connector's phone app and desktop relay are
 # such: the user would get a "shown" result and no Edit/Save buttons, which is
 # worse than the chat flow. Add a name here when another client proves the same.
-_CLIENTS_WITHOUT_REVIEW_CARD = (
-    "dispatch",
-    "agent-native",
-    "agent native",
-    "agentnative",
-    "agent_native",
-)
+# Matched against the client's name and title with case, spaces and punctuation
+# removed, so "Agent Native", "agent-native" and "Agent.Native" are one entry.
+# This is a list of known clients, not a general test: a client that declares the
+# extension, renders no card and is not listed still gets "shown".
+_CLIENTS_WITHOUT_REVIEW_CARD = ("dispatch", "agentnative")
 
 
 def _client_name(ctx) -> str:
-    """The client's self-reported name and title, lower-cased; '' if unreadable."""
+    """The client's self-reported name and title, lower-cased letters and digits only;
+    '' if unreadable."""
     try:
         info = ctx.session.client_params.clientInfo
-        return " ".join(part for part in (info.name, info.title) if part).strip().lower()
+        text = " ".join(part for part in (info.name, info.title) if part)
     except Exception:
         return ""
+    return "".join(ch for ch in text.lower() if ch.isalnum())
 
 
 def _client_supports_apps(ctx) -> bool:
@@ -390,8 +390,8 @@ def _client_supports_apps(ctx) -> bool:
     True when the connected client declared the MCP Apps extension and can render
     `text/html;profile=mcp-app`. A client that declares the extension but is a
     known non-rendering surface (`_CLIENTS_WITHOUT_REVIEW_CARD`) is False, so the
-    server never promises a card the client cannot show. Anything unreadable is
-    False: a host that cannot be shown to render must get the text flow.
+    server does not promise a card to a client known not to show it. Anything
+    unreadable is False: a host that cannot be shown to render must get the text flow.
 
     The 1.x SDK has no helper for this and its ClientCapabilities has no
     `extensions` field, but it keeps unknown fields (`extra="allow"`), which is
@@ -481,14 +481,14 @@ def propose_save(
     saves (or edits, then saves) there, and a message normally tells you what happened (if the
     user says they saved and none arrived, read the node back to check).
     Other clients get `review: "unsupported"` and the draft, and the save goes
-    through chat and write_vault as before. A client that declares the extension
+    through chat and write_vault with the `review_token` it returns. A client that declares the extension
     but does not render the card (Dispatch's phone or relay, for example) is
     treated as unsupported; the server checks the client, not only its
     declaration. When review is "shown", do not call write_vault yourself: stop
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
-    duplicate, errors, warnings, tag_warnings?}. `message` says what to do next.
+    duplicate, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with; `warnings` includes relation targets that are not in the
@@ -1370,6 +1370,10 @@ def save_asset(
 
     Provide either source_path OR content — not both.
 
+    Not for notes: with review before save on, a `document` whose inline content is
+    text (plain, or base64 that decodes to text) is refused outside an approved
+    batch; write it with propose_save and write_vault so the user reviews it.
+
     Choosing the right mode:
     - Use source_path whenever the file exists on disk. The server reads it
       directly; no file data passes through MCP. Works for any file size.
@@ -1405,8 +1409,7 @@ def save_asset(
     if (node_type == "document" and content is not None and not is_base64
             and review_gate.review_required() and not review_gate.batch_open()):
         # A document written from text is a note: it takes the same review as write_vault.
-        return {"error": "A document written from text is a note. Use propose_save and write_vault so "
-                         "the user reviews it first; save_asset is for files and media."}
+        return dict(_DOCUMENT_FROM_TEXT)
     try:
         if source_path is not None and content is not None:
             return {"error": "Provide either source_path or content, not both."}
@@ -1420,6 +1423,10 @@ def save_asset(
             if is_base64:
                 normalized = content.replace('-', '+').replace('_', '/')
                 content_bytes = _base64.b64decode(normalized, validate=True)
+                # Base64 is no proof of binary: encoded text is still a note written from text.
+                if (node_type == "document" and _is_text(content_bytes, mime_type, format)
+                        and review_gate.review_required() and not review_gate.batch_open()):
+                    return dict(_DOCUMENT_FROM_TEXT)
             else:
                 content_bytes = content.encode("utf-8")
         else:
@@ -1443,6 +1450,29 @@ def save_asset(
         )
     except Exception as e:
         return {"error": str(e)}
+
+
+_DOCUMENT_FROM_TEXT = {"error": "A document written from text is a note. Use propose_save and write_vault so "
+                                "the user reviews it first; save_asset is for files and media."}
+
+_TEXT_FORMATS = {"md", "markdown", "txt", "text", "html", "htm", "rst", "org", "csv", "json", "yaml", "yml", "xml"}
+
+
+def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
+    """True when decoded content is text rather than a binary file (PDF, image, media).
+
+    Declared text types count; so does any payload that decodes as UTF-8 with no NUL byte,
+    whatever it claims to be, since that is what a note encoded to dodge the review looks like.
+    """
+    if (mime_type or "").lower().startswith("text/") or (format or "").lower().lstrip(".") in _TEXT_FORMATS:
+        return True
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return not data.startswith(b"%PDF")
 
 
 @mcp.tool()

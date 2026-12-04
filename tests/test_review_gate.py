@@ -435,8 +435,14 @@ def test_a_save_that_returns_errors_does_not_spend_the_token(tmp_vault, monkeypa
 def test_a_history_failure_after_the_file_was_written_spends_the_token(tmp_vault, monkeypatch):
     from loci.tools.vault_history import HistoryError
     out = _structured(_call("propose_save", GOOD))
-    monkeypatch.setattr(server.vault, "save", lambda **kw: (_ for _ in ()).throw(HistoryError("disk")))
+    real_save = server.vault.save
+
+    def save_then_fail_history(**kw):
+        real_save(**kw)                     # the node is on disk, as it is when history fails for real
+        raise HistoryError("disk")
+    monkeypatch.setattr(server.vault, "save", save_then_fail_history)
     _write(out["draft"], review_token=out["review_token"])
+    assert any(p.read_text(encoding="utf-8").count(GOOD["title"]) for p in tmp_vault.rglob("*.md"))
     assert gate.is_valid_card_token(out["review_token"]) is False
     with pytest.raises(gate.ReviewRequired):
         gate.check(out["draft"], out["review_token"])
@@ -449,6 +455,28 @@ def test_save_asset_will_not_write_a_document_from_text_without_a_review(tmp_vau
     assert not (tmp_vault / "asset-bypass.md").exists()
     gate.begin_batch()
     assert _structured(_call("save_asset", args)).get("uid")
+
+
+@pytest.mark.parametrize("fmt, mime", [("md", "text/markdown"), ("bin", "application/octet-stream"), ("pdf", "application/pdf")])
+def test_save_asset_will_not_take_a_note_encoded_as_base64(tmp_vault, fmt, mime):
+    """Base64 is no proof of binary: text encoded to dodge the review is still a note,
+    whatever format it claims."""
+    import base64
+    args = dict(format=fmt, mime_type=mime, title="Encoded note", node_type="document",
+                content=base64.b64encode("# a note\n\nwritten as text".encode()).decode(), is_base64=True)
+    refused = _structured(_call("save_asset", args))
+    assert "propose_save" in json.dumps(refused) and not refused.get("uid")
+    gate.begin_batch()
+    assert _structured(_call("save_asset", args)).get("uid")
+
+
+def test_save_asset_still_takes_a_binary_document_as_base64(tmp_vault):
+    import base64
+    pdf = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<<>>\nendobj\n"
+    out = _structured(_call("save_asset", dict(format="pdf", mime_type="application/pdf", title="A report",
+                                               content=base64.b64encode(pdf).decode(), is_base64=True,
+                                               node_type="document", subtype="report")))
+    assert out.get("uid"), out
 
 
 def test_save_asset_still_takes_media_with_the_gate_on(tmp_vault):

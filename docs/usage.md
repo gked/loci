@@ -108,9 +108,9 @@ The preview is not left to the agent's good will. With `review_before_save` on (
 default, see [setup](setup.md#review-before-save)), the server refuses a
 `write_vault` that did not come through `propose_save`, so an agent that skips the
 preview gets an error that sends it back to it. In Claude Desktop only the card can
-save. Set the option to `false` if you want saves without a preview.
+save, outside a batch you approved (the inbox, a directory import). Set the option to `false` if you want saves without a preview.
 
-Other agents, and any client that does not render MCP Apps, get the draft as
+Other agents, and any client that does not render MCP Apps (Dispatch among them), get the draft as
 text and the confirmation happens in chat, as before. They save with a token from
 `propose_save`, and the note they save has to match the draft they showed; the server
 cannot see your "yes" in chat, so only the card is a hard confirmation. The card is a thin

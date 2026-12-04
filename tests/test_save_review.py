@@ -210,6 +210,8 @@ def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_ren
     assert server._client_supports_apps(_ctx(ok, client_name="dispatch-relay")) is False
     assert server._client_supports_apps(_ctx(ok, client_name="Agent Native")) is False
     assert server._client_supports_apps(_ctx(ok, client_name="AgentNative")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="Agent.Native")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="  DISPATCH  ")) is False
     assert server._client_supports_apps(_ctx(ok, client_name="Claude Desktop")) is True
 
 
@@ -507,10 +509,18 @@ def test_the_messages_tell_the_model_what_to_say_about_a_stale_card_and_how_ofte
     assert "out of date" in server._REVIEW_SHOWN_WITH_ERRORS
 
 
+def test_the_russian_save_skill_also_passes_the_review_token_and_keeps_text_out_of_save_asset():
+    from loci.skill_assembly import SKILLS_DIR
+    for name in ("SKILL.md", "SKILL.ru-RU.md"):
+        text = (SKILLS_DIR / "loci-save" / name).read_text(encoding="utf-8")
+        assert "review_token" in text, name
+        assert "is_base64=<bool>" not in text, name     # text goes through propose_save, not save_asset
+
+
 def test_the_save_skill_tells_the_model_to_stop_at_the_card_and_what_to_do_after():
     text = api.read_skill("loci-save")
     step = text[text.index("loci__propose_save"):]
-    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all"):
+    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all", "review_token"):
         assert phrase in step, phrase
 
 
