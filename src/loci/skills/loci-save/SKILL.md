@@ -76,8 +76,8 @@ crash-safe sequence. Pick the path by where the bytes are:
 
 1. **File on disk** — `loci__save_asset(source_path=<absolute path>, ...)`. No size limit; always
    the most reliable path.
-2. **Dropped into the conversation and small** (images, PDFs up to a few hundred KB, text Claude
-   generated) — `loci__save_asset(content=<content>, is_base64=<bool>, ...)`.
+2. **Dropped into the conversation and small** (images, PDFs up to a few hundred KB) —
+   `loci__save_asset(content=<content>, is_base64=true, ...)`. Text you write is a note: Step 4.
 3. **Dropped into the conversation and large** (video, audio, raw images, anything truncated or
    said to be large) — don't attempt inline. Tell the user: "This file is too large to save
    directly from the conversation. Please drop it into your `loci-stage/` folder, then ask me to
@@ -204,7 +204,7 @@ On `review: "unsupported"`, or if the tool is missing, confirm in chat: call `lo
 Save to: <vault_root>/<generated-filename>
 Proceed? [yes / no / change location]
 ```
-Do not write until the user confirms. Then call `loci__write_vault` with all assembled fields.
+Do not write until the user confirms. Then call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token` (the same one for `allow_duplicate`).
 
 `write_vault` checks for duplicates itself. On `duplicate: true` nothing was written and the
 result names the existing node; ask "A similar item already exists: <name> — save as a new item,

@@ -352,6 +352,27 @@ a language switch in its header, and the browser remembers your choice.
 
 ---
 
+## Review before save
+
+An optional `review_before_save` key in `config.yml` (or the environment variable
+`LOCI_REVIEW_BEFORE_SAVE`) takes `true` (the default) or `false`. With it on, the
+agent must show you a note before it is saved, and the server enforces this: a
+`write_vault` call that did not come through `propose_save` is refused with an
+error that says what to do. In Claude Desktop only the review card can save, outside an
+approved batch. In an agent that cannot show the card (including Dispatch, which declares
+the card but does not show it), the agent previews the note in chat and saves
+it with the token `propose_save` returned; the note it saves must be the note it
+showed. The server cannot see whether you said yes in chat, so only the card is a
+true confirmation. A batch you approve as one plan (the inbox, a directory
+import) is not reviewed note by note. The check covers `write_vault`, and `save_asset` when it
+would write a document from text (plain or base64); files and media, `patch_vault` and the inbox's file batch
+are not reviewed. A batch window stays open for two hours and covers any save from any
+client of the same server. The agent opens it with `begin_batch`, and the server cannot tell
+whether you approved a batch, so the check stops an agent that forgets the preview, not one
+that sets out to skip it. Set it to `false` to turn the check off.
+
+---
+
 ## Server environment variables
 
 Read by `src/loci/mcp_server.py`:
@@ -362,6 +383,7 @@ Read by `src/loci/mcp_server.py`:
 | `LOCI_VAULT_ROOT` | Path to the knowledge vault, overriding the config file |
 | `LOCI_CONFIG` | Path to the config file, overriding `~/.config/loci/config.yml` |
 | `LOCI_LANGUAGE` | `en` (default) or `ru-RU`, overriding `language` in the config file |
+| `LOCI_REVIEW_BEFORE_SAVE` | `true` (default) or `false`, overriding `review_before_save` in the config file |
 | `LOCI_PORT` | SSE only, default `8000` |
 | `LOCI_TOKEN` | SSE only, optional bearer auth |
 

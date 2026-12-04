@@ -1,0 +1,213 @@
+"""
+Review before save, enforced by the server instead of asked of the model.
+
+A rule in a skill is advice: a model that never loads the skill never sees it
+(Claude Desktop saved straight through `write_vault` and the review card never
+appeared). So with `review_before_save` on, `write_vault` itself refuses a save
+that did not come through `propose_save`. The refusal says what to do, so a model
+that skipped the step is steered back to it instead of being blocked for good.
+
+How a save proves it was reviewed, by `review_token`:
+
+- **card** token: issued to the review card only. It travels in the tool result's
+  `_meta`, which a host shows to the view and does not put in front of the model, so
+  in a client that renders the card the model has no token and only the card can
+  save. The content is not bound: the user may have edited the draft on the card,
+  and that is theirs to do.
+- **chat** token: for a client that cannot show the card. The model gets it in the
+  result and passes it back. It is bound to the draft it was issued for, so a note
+  that differs from the one proposed is refused. The server cannot see whether the
+  user said yes in chat; what it guarantees is that the preview step happened and
+  that the note saved is the note previewed.
+
+Tokens live in memory, are single use (spent when a node is written, not when a
+duplicate is refused, so "save anyway" still works) and expire. A server restart
+drops them, which just means proposing again.
+
+`begin_batch` opens a time-limited window for the skills that write many notes
+after the user approved a whole plan (inbox, directory import). That is a door a
+model can open on purpose, no more; it exists so batches are not blocked.
+
+Setting: `review_before_save` in config.yml or LOCI_REVIEW_BEFORE_SAVE, default on.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import secrets
+import threading
+import time
+from collections import OrderedDict
+
+import yaml
+
+ENV_VAR = "LOCI_REVIEW_BEFORE_SAVE"
+CONFIG_KEY = "review_before_save"
+TOKEN_TTL_SECONDS = 12 * 60 * 60
+BATCH_WINDOW_SECONDS = 2 * 60 * 60
+MAX_TOKENS = 1024           # oldest dropped first; a card re-checking its draft reuses its token
+
+_TRUE = {"1", "true", "on", "yes"}
+_FALSE = {"0", "false", "off", "no"}
+
+CARD = "card"
+META_KEY = "loci/review_token"      # in a tool result's `_meta`; read by the card, see node_view.html
+CHAT = "chat"
+
+
+class ReviewRequired(ValueError):
+    """Raised by write_vault; becomes a tool error whose text tells the model what to do."""
+
+
+def _parse(value) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        v = value.strip().lower()
+        if v in _TRUE:
+            return True
+        if v in _FALSE:
+            return False
+    return None
+
+
+def _from_config_file() -> bool | None:
+    # Read directly, as language.py does: load_config() hides keys when LOCI_VAULT_ROOT is set.
+    from loci.tools.vault_init import config_path
+
+    try:
+        path = config_path()
+        if not path.exists():
+            return None
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError):
+        return None
+    return _parse(data.get(CONFIG_KEY)) if isinstance(data, dict) else None
+
+
+def review_required() -> bool:
+    """Env var, then config.yml, then on. An unreadable value falls through to the next source."""
+    for source in (_parse(os.environ.get(ENV_VAR)), _from_config_file()):
+        if source is not None:
+            return source
+    return True
+
+
+def _normalize(fields: dict) -> dict:
+    """The note as write_vault would store it, so a proposed draft and the arguments it was
+    made from hash the same (propose_save reroutes a 'body' inside extra_fields, drops empties)."""
+    extra = dict(fields.get("extra_fields") or {})
+    body = fields.get("body") or ""
+    if "body" in extra:
+        misrouted = extra.pop("body")
+        body = body or misrouted or ""
+    return {
+        "type": fields.get("type"),
+        "title": fields.get("title"),
+        "body": body,
+        "tags": list(fields.get("tags") or []),
+        "domains": list(fields.get("domains") or []),
+        "summary": fields.get("summary") or "",
+        "author": fields.get("author") or "self",
+        "relations": list(fields.get("relations") or []),
+        "references": list(fields.get("references") or []),
+        "extra_fields": extra,
+    }
+
+
+def digest(fields: dict) -> str:
+    blob = json.dumps(_normalize(fields), sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+class _Store:
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.tokens: "OrderedDict[str, tuple[str, str | None, float]]" = OrderedDict()
+        self.batch_until = 0.0
+
+    def clear(self) -> None:
+        with self.lock:
+            self.tokens.clear()
+            self.batch_until = 0.0
+
+
+_store = _Store()
+
+
+def reset() -> None:
+    """For tests."""
+    _store.clear()
+
+
+def issue(kind: str, fields: dict | None = None) -> str:
+    token = secrets.token_urlsafe(24)
+    bound = digest(fields) if kind == CHAT and fields is not None else None
+    with _store.lock:
+        _store.tokens[token] = (kind, bound, time.monotonic() + TOKEN_TTL_SECONDS)
+        while len(_store.tokens) > MAX_TOKENS:
+            _store.tokens.popitem(last=False)
+    return token
+
+
+def is_valid_card_token(token) -> bool:
+    if not isinstance(token, str):
+        return False
+    with _store.lock:
+        entry = _store.tokens.get(token)
+    return bool(entry and entry[0] == CARD and entry[2] > time.monotonic())
+
+
+def batch_open() -> bool:
+    """True while a batch window (begin_batch, an approved inbox plan) is open."""
+    with _store.lock:
+        return _store.batch_until > time.monotonic()
+
+
+def begin_batch() -> int:
+    with _store.lock:
+        _store.batch_until = time.monotonic() + BATCH_WINDOW_SECONDS
+    return BATCH_WINDOW_SECONDS
+
+
+_NEEDS_REVIEW = (
+    "Saving needs a review first. Call propose_save with this note and follow its message: "
+    "in a client that shows the review card the user saves it there, otherwise show them the "
+    "draft, and once they confirm call write_vault again with the draft and the review_token "
+    "propose_save returned. If propose_save already answered review: shown, do not propose again: "
+    "the user is looking at the card, wait for their message."
+)
+
+
+def check(fields: dict, token) -> None:
+    """Raise ReviewRequired unless this save may go ahead. Does nothing when the setting is off."""
+    if not review_required():
+        return
+    with _store.lock:
+        if _store.batch_until > time.monotonic():
+            return
+        entry = _store.tokens.get(token) if isinstance(token, str) else None
+    if entry is None:
+        raise ReviewRequired(
+            _NEEDS_REVIEW if not token else
+            "That review_token is not valid or has expired (a restart of the server drops them). "
+            "Call propose_save again with this note."
+        )
+    kind, bound, expires = entry
+    if expires <= time.monotonic():
+        raise ReviewRequired("That review has expired. Call propose_save again with this note.")
+    if kind == CHAT and bound != digest(fields):
+        raise ReviewRequired(
+            "This note differs from the draft propose_save showed. Save exactly the fields in "
+            "`draft`; to change the note, call propose_save again and have the user review it."
+        )
+
+
+def consume(token) -> None:
+    """Spend the token once a node was written."""
+    if isinstance(token, str):
+        with _store.lock:
+            _store.tokens.pop(token, None)

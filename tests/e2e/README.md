@@ -203,6 +203,11 @@ session, against a temp copy of the fixture vault (`tmp_vault`). So a save here
 writes a file, and a refusal is `write_vault`'s own. The iframe has the same
 restrictive CSP a host applies (`connect-src 'none'`).
 
+What the fake host cannot prove: that a real host renders the card at all (Dispatch
+declares the extension and does not, which is why `propose_save` checks the client
+name), and that a real host delivers the result's `_meta` (the card's review token)
+to the view while keeping it from the model. Both need a manual check in the host.
+
 What it cannot prove: whether Claude Desktop asks permission for each
 `tools/call` the view makes, whether it shows `ui/message` text to the user, and
 how the card looks in the real iframe. Check those by hand when the view or the

@@ -104,8 +104,16 @@ anyway* or *update the existing node instead*. If the draft would be refused
 Save stays off. A save is a recorded change in [vault history](#vault-history),
 so it can be undone like any other.
 
-Other agents, and any client that does not render MCP Apps, get the draft as
-text and the confirmation happens in chat, as before. The card is a thin
+The preview is not left to the agent's good will. With `review_before_save` on (the
+default, see [setup](setup.md#review-before-save)), the server refuses a
+`write_vault` that did not come through `propose_save`, so an agent that skips the
+preview gets an error that sends it back to it. In Claude Desktop only the card can
+save, outside a batch you approved (the inbox, a directory import). Set the option to `false` if you want saves without a preview.
+
+Other agents, and any client that does not render MCP Apps (Dispatch among them), get the draft as
+text and the confirmation happens in chat, as before. They save with a token from
+`propose_save`, and the note they save has to match the draft they showed; the server
+cannot see your "yes" in chat, so only the card is a hard confirmation. The card is a thin
 layer over `write_vault`: it runs the same checks as a save through chat. If the
 assistant does not react after you click Save, tell it in the chat that you saved.
 
