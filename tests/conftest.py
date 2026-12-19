@@ -57,6 +57,7 @@ def review_before_save_off(monkeypatch):
     from loci import review_gate
 
     monkeypatch.setenv(review_gate.ENV_VAR, "0")
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)   # the developer's own setting must not leak in
     review_gate.reset()
     yield
     review_gate.reset()

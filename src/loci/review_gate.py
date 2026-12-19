@@ -29,6 +29,12 @@ after the user approved a whole plan (inbox, directory import). That is a door a
 model can open on purpose, no more; it exists so batches are not blocked.
 
 Setting: `review_before_save` in config.yml or LOCI_REVIEW_BEFORE_SAVE, default on.
+
+A second setting, `review_card` (LOCI_REVIEW_CARD), says whether the card may be used
+at all: `auto` (the default) shows it to a client that declares MCP Apps support,
+`off` sends every client through the chat review. It exists because a client's
+declaration can be wrong (Dispatch declares the card and does not show it): the user,
+not the model, switches such a client to chat, usually in that client's own MCP entry.
 """
 
 from __future__ import annotations
@@ -45,6 +51,8 @@ import yaml
 
 ENV_VAR = "LOCI_REVIEW_BEFORE_SAVE"
 CONFIG_KEY = "review_before_save"
+CARD_ENV_VAR = "LOCI_REVIEW_CARD"
+CARD_CONFIG_KEY = "review_card"
 TOKEN_TTL_SECONDS = 12 * 60 * 60
 BATCH_WINDOW_SECONDS = 2 * 60 * 60
 MAX_TOKENS = 1024           # oldest dropped first; a card re-checking its draft reuses its token
@@ -73,7 +81,7 @@ def _parse(value) -> bool | None:
     return None
 
 
-def _from_config_file() -> bool | None:
+def _config_value(key: str):
     # Read directly, as language.py does: load_config() hides keys when LOCI_VAULT_ROOT is set.
     from loci.tools.vault_init import config_path
 
@@ -85,7 +93,11 @@ def _from_config_file() -> bool | None:
             data = yaml.safe_load(f) or {}
     except (OSError, yaml.YAMLError):
         return None
-    return _parse(data.get(CONFIG_KEY)) if isinstance(data, dict) else None
+    return data.get(key) if isinstance(data, dict) else None
+
+
+def _from_config_file() -> bool | None:
+    return _parse(_config_value(CONFIG_KEY))
 
 
 def review_required() -> bool:
@@ -93,6 +105,21 @@ def review_required() -> bool:
     for source in (_parse(os.environ.get(ENV_VAR)), _from_config_file()):
         if source is not None:
             return source
+    return True
+
+
+def card_allowed() -> bool:
+    """False when `review_card` is `off` (env var first, then config.yml). Anything else,
+    including an unreadable value, is `auto`: the client's declaration decides. `off` only ever
+    moves a client to the chat review, which still needs a token, so a typo cannot open a door."""
+    for raw in (os.environ.get(CARD_ENV_VAR), _config_value(CARD_CONFIG_KEY)):
+        if raw is None:
+            continue
+        value = raw.strip().lower() if isinstance(raw, str) else raw
+        if value in ("off", "false", "no", "0", False):
+            return False
+        if value in ("auto", "on", "true", "yes", "1", True):
+            return True
     return True
 
 

@@ -111,7 +111,8 @@ preview gets an error that sends it back to it. In Claude Desktop only the card 
 save, outside a batch you approved (the inbox, a directory import). Set the option to `false` if you want saves without a preview.
 
 Other agents, and any client that does not render MCP Apps (Dispatch among them), get the draft as
-text and the confirmation happens in chat, as before. They save with a token from
+text (if a client claims the card but shows none, see
+[setup](setup.md#when-an-agent-says-a-card-is-shown-and-you-see-none)) and the confirmation happens in chat, as before. They save with a token from
 `propose_save`, and the note they save has to match the draft they showed; the server
 cannot see your "yes" in chat, so only the card is a hard confirmation. The card is a thin
 layer over `write_vault`: it runs the same checks as a save through chat. If the

@@ -369,8 +369,9 @@ def write_vault(
 # worse than the chat flow. Add a name here when another client proves the same.
 # Matched against the client's name and title with case, spaces and punctuation
 # removed, so "Agent Native", "agent-native" and "Agent.Native" are one entry.
-# This is a list of known clients, not a general test: a client that declares the
-# extension, renders no card and is not listed still gets "shown".
+# This is a list of known clients, not a general test. For any other client that
+# declares the extension and shows no card, the user sets `review_card: off`
+# (LOCI_REVIEW_CARD=off in that client's MCP entry): see review_gate.card_allowed.
 _CLIENTS_WITHOUT_REVIEW_CARD = ("dispatch", "agentnative")
 
 
@@ -389,7 +390,8 @@ def _client_supports_apps(ctx) -> bool:
     """
     True when the connected client declared the MCP Apps extension and can render
     `text/html;profile=mcp-app`. A client that declares the extension but is a
-    known non-rendering surface (`_CLIENTS_WITHOUT_REVIEW_CARD`) is False, so the
+    known non-rendering surface (`_CLIENTS_WITHOUT_REVIEW_CARD`), or any client when the
+    user set `review_card: off`, is False, so the
     server does not promise a card to a client known not to show it. Anything
     unreadable is False: a host that cannot be shown to render must get the text flow.
 
@@ -397,6 +399,8 @@ def _client_supports_apps(ctx) -> bool:
     `extensions` field, but it keeps unknown fields (`extra="allow"`), which is
     where a host's declaration lands.
     """
+    if not review_gate.card_allowed():
+        return False
     if any(name in _client_name(ctx) for name in _CLIENTS_WITHOUT_REVIEW_CARD):
         return False
     try:
@@ -421,7 +425,9 @@ _REVIEW_SHOWN = (
     "Nothing has been written. Do not call write_vault: the user saves, or edits first, with "
     "the button, and a message will arrive when they do. Say in one line that the draft is "
     "ready to review, then stop and wait. If they reply in chat instead, treat it as feedback; "
-    "if you then propose again, tell them the earlier card is out of date and not to click it."
+    "if you then propose again, tell them the earlier card is out of date and not to click it. "
+    "If the user says no card appeared, do not save around it: tell them to set review_card: off "
+    "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_SHOWN_DUPLICATE = (
     "The user is looking at this draft in a review card, and the card says a similar node "
@@ -429,7 +435,9 @@ _REVIEW_SHOWN_DUPLICATE = (
     "update the existing one. Nothing has been written. Do not ask about the duplicate in chat "
     "and do not call write_vault. Say the draft is ready to review, then stop and wait; a "
     "message will arrive with their choice. If they reply in chat instead and you propose again, "
-    "tell them the earlier card is out of date and not to click it."
+    "tell them the earlier card is out of date and not to click it. "
+    "If the user says no card appeared, do not save around it: tell them to set review_card: off "
+    "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_SHOWN_WITH_ERRORS = (
     "The draft has problems, listed in `errors` and shown on the card, so Save is disabled. "
@@ -482,8 +490,8 @@ def propose_save(
     user says they saved and none arrived, read the node back to check).
     Other clients get `review: "unsupported"` and the draft, and the save goes
     through chat and write_vault with the `review_token` it returns. A client that declares the extension
-    but does not render the card (Dispatch's phone or relay, for example) is
-    treated as unsupported; the server checks the client, not only its
+    but does not render the card (Dispatch's phone or relay, for example), or any
+    client when the user set `review_card: off`, is treated as unsupported; the server checks the client, not only its
     declaration. When review is "shown", do not call write_vault yourself: stop
     and wait for the message that follows the click.
 

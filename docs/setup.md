@@ -371,6 +371,15 @@ client of the same server. The agent opens it with `begin_batch`, and the server
 whether you approved a batch, so the check stops an agent that forgets the preview, not one
 that sets out to skip it. Set it to `false` to turn the check off.
 
+### When an agent says a card is shown and you see none
+
+The server shows the card to any client that says it can render one. Some say so and
+don't: Dispatch is known and handled already, but another client can do the same. Set
+`review_card: off` in `config.yml`, or `LOCI_REVIEW_CARD=off` in the `env` of that
+client's Loci MCP entry to change only that client, and restart it. The agent then
+shows the draft in chat, and the save still needs the token from `propose_save`.
+`auto` (the default) leaves the choice to the client; any other value counts as `auto`.
+
 ---
 
 ## Server environment variables
@@ -384,6 +393,7 @@ Read by `src/loci/mcp_server.py`:
 | `LOCI_CONFIG` | Path to the config file, overriding `~/.config/loci/config.yml` |
 | `LOCI_LANGUAGE` | `en` (default) or `ru-RU`, overriding `language` in the config file |
 | `LOCI_REVIEW_BEFORE_SAVE` | `true` (default) or `false`, overriding `review_before_save` in the config file |
+| `LOCI_REVIEW_CARD` | `auto` (default) or `off`, overriding `review_card` in the config file |
 | `LOCI_PORT` | SSE only, default `8000` |
 | `LOCI_TOKEN` | SSE only, optional bearer auth |
 

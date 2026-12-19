@@ -299,6 +299,66 @@ def test_a_dispatch_like_client_gets_a_token_that_can_write(tmp_vault, monkeypat
     assert json_of(written).get("uid")
 
 
+CARD = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
+
+
+@pytest.mark.parametrize("value", ["off", "OFF", " off ", "false", "no", "0"])
+def test_review_card_off_sends_any_declaring_client_to_the_chat_review(tmp_vault, monkeypatch, value):
+    """The general escape: a client that declares the card, shows none and is on no list.
+    The user, not the model, switches it to chat; the chat review still needs its token."""
+    from loci import review_gate
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    out = _review_seen_by(CARD, client_name="Some Future Host")
+    assert out["review"] == "unsupported" and out["review_token"]
+
+
+@pytest.mark.parametrize("value", ["auto", "on", "maybe", ""])
+def test_review_card_auto_or_unreadable_leaves_the_declaration_in_charge(tmp_vault, monkeypatch, value):
+    from loci import review_gate
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    assert _review_seen_by(CARD, client_name="Claude Desktop")["review"] == "shown"
+
+
+def test_review_card_is_read_from_the_config_file_and_the_env_var_wins(tmp_vault, monkeypatch, tmp_path):
+    from loci import review_gate
+    cfg = tmp_path / "config.yml"
+    monkeypatch.setenv("LOCI_CONFIG", str(cfg))
+    cfg.write_text("review_card: off\n", encoding="utf-8")       # YAML reads a bare off as False
+    assert review_gate.card_allowed() is False
+    assert _review_seen_by(CARD, client_name="Claude Desktop")["review"] == "unsupported"
+    cfg.write_text('review_card: "off"\n', encoding="utf-8")
+    assert review_gate.card_allowed() is False
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "auto")
+    assert review_gate.card_allowed() is True
+    cfg.write_text("review_card: auto\n", encoding="utf-8")
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR)
+    assert review_gate.card_allowed() is True
+
+
+def test_review_card_is_auto_when_nothing_sets_it(monkeypatch, tmp_path):
+    from loci import review_gate
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "none.yml"))
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    assert review_gate.card_allowed() is True
+
+
+def test_review_card_off_still_needs_the_token_to_save(tmp_vault, monkeypatch):
+    """off moves a client to the chat review; it is not a way around the review."""
+    from loci import review_gate
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "off")
+    review_gate.reset()
+    assert _call("write_vault", GOOD).isError
+    out = _review_seen_by(CARD, client_name="Claude Desktop")
+    assert not _call("write_vault", {**out["draft"], "review_token": out["review_token"]}).isError
+
+
+def test_a_shown_card_tells_the_model_what_the_user_does_when_no_card_appears():
+    for text in (server._REVIEW_SHOWN, server._REVIEW_SHOWN_DUPLICATE):
+        assert "review_card: off" in text and "LOCI_REVIEW_CARD" in text
+        assert "do not save around it" in text
+
+
 def test_a_host_that_cannot_render_is_told_to_confirm_in_chat(tmp_vault):
     """The in-memory client declares no UI extension, like Hermes or any text-only host."""
     result = _call("propose_save", GOOD)
