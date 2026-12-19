@@ -356,13 +356,15 @@ def write_vault(
             references=references, extra_fields=extra_fields,
             allow_duplicate=allow_duplicate,
         )
+        if isinstance(result, dict) and result.get("uid") and not result.get("duplicate") and not result.get("errors"):
+            review_gate.consume(review_token)       # spent by a write, not by a refusal: "save anyway" still works
     except HistoryError as e:
         review_gate.consume(review_token)           # the file is written before history records it
         return {"error": str(e)}
     finally:
-        review_gate.release(review_token)           # check() reserved it; a refusal leaves it usable
-    if isinstance(result, dict) and result.get("uid") and not result.get("duplicate") and not result.get("errors"):
-        review_gate.consume(review_token)           # spent by a write, not by a refusal: "save anyway" still works
+        # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
+        # there is no moment where a written note's token is valid and unreserved.
+        review_gate.release(review_token)
     return result
 
 

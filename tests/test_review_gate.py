@@ -356,6 +356,16 @@ def test_spending_or_resetting_ends_a_reservation():
     assert not gate._store.inflight
 
 
+def test_a_written_note_spends_its_token_before_the_reservation_ends(tmp_vault, monkeypatch):
+    """Otherwise a second save racing on the same token could slip in between."""
+    out = _structured(_call("propose_save", GOOD))
+    seen = []
+    real_release = gate.release
+    monkeypatch.setattr(gate, "release", lambda t: (seen.append(t in gate._store.tokens), real_release(t)))
+    assert not _write(out["draft"], review_token=out["review_token"]).isError
+    assert seen == [False]
+
+
 def test_a_failed_inbox_approval_opens_nothing(tmp_vault, monkeypatch):
     def boom():
         raise RuntimeError("no plan")
