@@ -270,6 +270,8 @@ def test_a_card_for_a_client_sent_to_the_chat_review_cannot_save(card, tmp_vault
     view = card()
     expect(view.locator("[data-testid=nv-chat-only]")).to_contain_text("chat")
     expect(view.locator("[data-testid=nv-save]")).to_be_disabled()
+    expect(view.locator("[data-testid=nv-edit]")).to_have_count(0)     # edits here could never be saved
+    expect(view.locator("[data-testid=nv-reset]")).to_have_count(0)
     assert _md_count(tmp_vault) == before
 
 

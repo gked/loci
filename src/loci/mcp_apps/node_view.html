@@ -446,8 +446,8 @@ function render() {
       el("span", {}, words(d.body) + " words"),
     ]),
     el("div", { class: "actions" }, [
-      S.status === "draft" ? el("button", { class: "btn", testid: editing ? "nv-preview" : "nv-edit", onclick: () => { S.mode = editing ? "view" : "edit"; render(); } }, editing ? "Preview" : "Edit") : null,
-      S.status === "draft" ? el("button", { class: "btn", testid: "nv-reset", disabled: !edited(), onclick: () => load(S.original) }, "Reset") : null,
+      S.status === "draft" && !S.chatOnly ? el("button", { class: "btn", testid: editing ? "nv-preview" : "nv-edit", onclick: () => { S.mode = editing ? "view" : "edit"; render(); } }, editing ? "Preview" : "Edit") : null,
+      S.status === "draft" && !S.chatOnly ? el("button", { class: "btn", testid: "nv-reset", disabled: !edited(), onclick: () => load(S.original) }, "Reset") : null,
       S.status === "draft" || S.status === "saving"
         ? el("button", { class: "btn primary", testid: "nv-save", disabled: !canSave(), onclick: save,
             title: S.errors.length ? "Fix the problems first" : needsChoice() ? "Choose what to do about the similar node first" : "" },
@@ -591,7 +591,7 @@ function revalidate() {
   S.vtimer = setTimeout(checkDraft, 350);       // one call per pause in editing, not one per keystroke or click
 }
 async function checkDraft() {
-  if (S.status !== "draft") return;
+  if (S.status !== "draft" || S.chatOnly) return;     // chat review: nothing to re-check, no token to mint
   const ticket = ++S.vticket, args = payload();
   delete args.allow_duplicate;
   try {

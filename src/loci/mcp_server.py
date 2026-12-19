@@ -454,7 +454,7 @@ _REVIEW_SHOWN_WITH_ERRORS = (
     "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_UNSUPPORTED = (
-    "This client cannot show the review card. Nothing has been written. Show the draft to the "
+    "For this client the review happens in chat (a card, if one is shown, cannot save). Nothing has been written. Show the draft to the "
     "user in chat (title, type, summary, tags, relations, body), ask them to confirm, then call "
     "write_vault with the fields in `draft`, unchanged, and the `review_token` (allow_duplicate=true "
     "only if they chose to save a duplicate). A `review_token` is issued only when `errors` is empty: "
@@ -1466,7 +1466,8 @@ def save_asset(
 
 
 _DOCUMENT_FROM_TEXT = {"error": "A document written from text is a note. Use propose_save and write_vault so "
-                                "the user reviews it first; save_asset is for files and media."}
+                                "the user reviews it first; save_asset is for files and media. If this is a real "
+                                "file whose bytes read as text, save it from disk with source_path."}
 
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 _TEXT_FORMATS = {"md", "markdown", "txt", "text", "html", "htm", "rst", "org", "csv", "json", "yaml", "yml", "xml"}

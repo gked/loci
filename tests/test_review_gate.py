@@ -338,6 +338,24 @@ def test_a_content_batch_of_an_unapproved_plan_opens_nothing(tmp_vault, monkeypa
     assert _write(GOOD).isError
 
 
+def test_a_content_batch_that_answers_with_an_error_opens_nothing(tmp_vault, monkeypatch):
+    monkeypatch.setattr(server.vault, "get_inbox_content_batch", lambda: {"error": "Plan is not approved."})
+    _call("get_inbox_content_batch", {})
+    assert gate.batch_open() is False
+    assert _write(GOOD).isError
+
+
+def test_spending_or_resetting_ends_a_reservation():
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    gate.consume(token)
+    assert token not in gate._store.inflight
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    gate.reset()
+    assert not gate._store.inflight
+
+
 def test_a_failed_inbox_approval_opens_nothing(tmp_vault, monkeypatch):
     def boom():
         raise RuntimeError("no plan")
