@@ -223,6 +223,7 @@ host changes.
 | `nv-edit`, `nv-preview`, `nv-reset`, `nv-save` | `node_view.html` | toolbar buttons; `nv-save` is disabled while the draft has errors or an unanswered duplicate |
 | `nv-title-input`, `nv-summary-input`, `nv-tags-input`, `nv-body-input` | `node_view.html` | the edit form |
 | `nv-errors`, `nv-warnings`, `nv-problem` | `node_view.html` | what `propose_save` or `write_vault` reported |
+| `nv-chat-only` | `node_view.html` | the server sent this client to the chat review (`review: unsupported`); Save stays disabled |
 | `nv-duplicate`, `nv-dup-new`, `nv-dup-update` | `node_view.html` | the similar-node choice |
 | `nv-saved`, `nv-not-notified`, `nv-unconfirmed`, `nv-quiet`, `nv-handoff` | `node_view.html` | the outcome: written; written but the host refused the message; written but the host has not confirmed the message arrived; written and only the quiet context fallback took the message (the assistant will not react until the user writes); handed back to the assistant |
 

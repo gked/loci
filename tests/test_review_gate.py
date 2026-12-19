@@ -320,6 +320,24 @@ def test_approving_an_inbox_plan_opens_the_window(tmp_vault, monkeypatch):
     assert not _write(GOOD).isError
 
 
+def test_a_batch_of_an_approved_plan_reopens_the_window_after_a_restart(tmp_vault, monkeypatch):
+    """The window lives in memory: a plan approved before a restart, or one that outlasts two
+    hours, is still the user's approval, so each content batch reopens it."""
+    monkeypatch.setattr(server.vault, "get_inbox_content_batch", lambda: {"items": [], "remaining": 0})
+    gate.reset()                                         # the restart
+    assert _write(GOOD).isError
+    _call("get_inbox_content_batch", {})
+    assert not _write(GOOD).isError
+
+
+def test_a_content_batch_of_an_unapproved_plan_opens_nothing(tmp_vault, monkeypatch):
+    def refused():
+        raise ValueError("Plan is not approved.")
+    monkeypatch.setattr(server.vault, "get_inbox_content_batch", refused)
+    _call("get_inbox_content_batch", {})
+    assert _write(GOOD).isError
+
+
 def test_a_failed_inbox_approval_opens_nothing(tmp_vault, monkeypatch):
     def boom():
         raise RuntimeError("no plan")
@@ -468,6 +486,57 @@ def test_save_asset_will_not_take_a_note_encoded_as_base64(tmp_vault, fmt, mime)
     assert "propose_save" in json.dumps(refused) and not refused.get("uid")
     gate.begin_batch()
     assert _structured(_call("save_asset", args)).get("uid")
+
+
+def test_save_asset_will_not_take_a_note_disguised_with_a_pdf_header(tmp_vault):
+    import base64
+    args = dict(format="pdf", mime_type="application/pdf", title="Disguised note", node_type="document",
+                content=base64.b64encode(b"%PDF-1.4\n# a note\nwritten as text").decode(), is_base64=True)
+    out = _structured(_call("save_asset", args))
+    assert "propose_save" in json.dumps(out) and not out.get("uid")
+
+
+def test_save_asset_will_not_take_a_utf16_note(tmp_vault):
+    import base64
+    args = dict(format="bin", mime_type="application/octet-stream", title="Wide note", node_type="document",
+                content=base64.b64encode("# a note".encode("utf-16")).decode(), is_base64=True)
+    assert not _structured(_call("save_asset", args)).get("uid")
+
+
+def test_save_asset_still_takes_a_text_asset_as_base64(tmp_vault):
+    """The check is for notes (documents). An SVG is text and an asset; it is not reviewed."""
+    import base64
+    svg = b'<svg xmlns="http://www.w3.org/2000/svg"/>'
+    out = _structured(_call("save_asset", dict(format="svg", mime_type="image/svg+xml", title="A drawing",
+                                               content=base64.b64encode(svg).decode(), is_base64=True,
+                                               node_type="asset", subtype="visual")))
+    assert out.get("uid"), out
+
+
+@pytest.mark.parametrize("data, mime, fmt, expected", [
+    (b"%PDF-1.4\n%\xe2\xe3\xcf\xd3", "application/pdf", "pdf", False),   # binary bytes: not UTF-8
+    (b"abc\x00def", "application/octet-stream", "bin", False),            # a NUL byte
+    (b"\xff\xfa\xfb", None, "bin", False),                                  # not UTF-8, no BOM
+    (b"plain", None, "bin", True),                                         # sniffed as text
+    (b"%PDF-1.4 but text", "application/pdf", "pdf", True),                # no %PDF exemption
+    (b"caf\xe9 note", "text/plain", "bin", True),                          # declared text type wins
+    (b"caf\xe9 note", None, "md", True),                                   # declared text format wins
+    ("# note".encode("utf-16"), None, "bin", True),                        # UTF-16 with a BOM
+])
+def test_is_text_decides_on_each_signal(data, mime, fmt, expected):
+    assert server._is_text(data, mime, fmt) is expected
+
+
+def test_a_token_in_use_is_not_accepted_by_a_second_save_until_released():
+    token = gate.issue(gate.CHAT, GOOD)
+    gate.check(GOOD, token)
+    with pytest.raises(gate.ReviewRequired, match="in progress"):
+        gate.check(GOOD, token)
+    gate.release(token)
+    gate.check(GOOD, token)
+    gate.consume(token)
+    with pytest.raises(gate.ReviewRequired, match="not valid"):
+        gate.check(GOOD, token)
 
 
 def test_save_asset_still_takes_a_binary_document_as_base64(tmp_vault):

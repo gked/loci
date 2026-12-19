@@ -358,14 +358,15 @@ An optional `review_before_save` key in `config.yml` (or the environment variabl
 `LOCI_REVIEW_BEFORE_SAVE`) takes `true` (the default) or `false`. With it on, the
 agent must show you a note before it is saved, and the server enforces this: a
 `write_vault` call that did not come through `propose_save` is refused with an
-error that says what to do. In Claude Desktop only the review card can save, outside an
-approved batch. In an agent that cannot show the card (including Dispatch, which declares
+error that says what to do. In Claude Desktop the review card holds the save token and the
+agent is not given one, outside a batch window. In an agent that cannot show the card (including Dispatch, which declares
 the card but does not show it), the agent previews the note in chat and saves
 it with the token `propose_save` returned; the note it saves must be the note it
-showed. The server cannot see whether you said yes in chat, so only the card is a
-true confirmation. A batch you approve as one plan (the inbox, a directory
+showed. The server cannot see whether you said yes in chat, so the card is the stronger
+confirmation. A batch you approve as one plan (the inbox, a directory
 import) is not reviewed note by note. The check covers `write_vault`, and `save_asset` when it
-would write a document from text (plain or base64); files and media, `patch_vault` and the inbox's file batch
+would write a document from text (plain or base64; text sent with another `node_type`, such as
+an `asset`, is not checked); files and media, `patch_vault` and the inbox's file batch
 are not reviewed. A batch window stays open for two hours and covers any save from any
 client of the same server. The agent opens it with `begin_batch`, and the server cannot tell
 whether you approved a batch, so the check stops an agent that forgets the preview, not one
@@ -375,10 +376,12 @@ that sets out to skip it. Set it to `false` to turn the check off.
 
 The server shows the card to any client that says it can render one. Some say so and
 don't: Dispatch is known and handled already, but another client can do the same. Set
-`review_card: off` in `config.yml`, or `LOCI_REVIEW_CARD=off` in the `env` of that
-client's Loci MCP entry to change only that client, and restart it. The agent then
-shows the draft in chat, and the save still needs the token from `propose_save`.
-`auto` (the default) leaves the choice to the client; any other value counts as `auto`.
+`LOCI_REVIEW_CARD=off` in the `env` of that client's Loci MCP entry and restart it;
+that changes only that client. (`review_card: off` in `config.yml` changes every client,
+including Claude Desktop, whose card then says to confirm in the chat.) The agent shows
+the draft in chat, and the save still needs the token from `propose_save`. `auto` (the
+default) leaves the choice to the client. A blank environment variable is ignored; any
+value other than `off` (or `false`, `no`, `0`) counts as `auto`.
 
 ---
 

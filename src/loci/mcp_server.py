@@ -217,11 +217,12 @@ INSTRUCTIONS = (
     "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
     "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
     "render one) and the save happens only once they confirm. With review before save on (the "
-    "default) write_vault enforces this: it refuses a save that did not come through "
-    "propose_save, with an error that says so. In a client that shows the card only the card can "
-    "save; in others pass the review_token propose_save returned, with the note unchanged, after "
-    "the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
-    "import) are the exception: see begin_batch. Before drafting, read the ontology and check "
+    "default) write_vault refuses a save that did not come through propose_save, with an error "
+    "that says so. In a client that shows the card, the card holds the save token and you are not "
+    "given one; in others pass the review_token propose_save returned, with the note unchanged, "
+    "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
+    "import) are the exception: a batch window (begin_batch) lets them through without a token. "
+    "Opening one for anything else bypasses the user's review. Before drafting, read the ontology and check "
     "the vault for existing nodes, as the skill says."
 )
 mcp = FastMCP("loci", instructions=INSTRUCTIONS)
@@ -358,6 +359,8 @@ def write_vault(
     except HistoryError as e:
         review_gate.consume(review_token)           # the file is written before history records it
         return {"error": str(e)}
+    finally:
+        review_gate.release(review_token)           # check() reserved it; a refusal leaves it usable
     if isinstance(result, dict) and result.get("uid") and not result.get("duplicate") and not result.get("errors"):
         review_gate.consume(review_token)           # spent by a write, not by a refusal: "save anyway" still works
     return result
@@ -446,7 +449,9 @@ _REVIEW_SHOWN_WITH_ERRORS = (
     "(type, subtype, a relation's type, uid, has_asset) correct the fields yourself and call "
     "propose_save once more. Retry at most once: if errors remain, show them to the user in chat "
     "and ask what to change; never invent a value for a required field. If you propose again, "
-    "tell the user the earlier card is out of date and not to click it."
+    "tell the user the earlier card is out of date and not to click it. "
+    "If the user says no card appeared, do not save around it: tell them to set review_card: off "
+    "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_UNSUPPORTED = (
     "This client cannot show the review card. Nothing has been written. Show the draft to the "
@@ -1463,16 +1468,23 @@ def save_asset(
 _DOCUMENT_FROM_TEXT = {"error": "A document written from text is a note. Use propose_save and write_vault so "
                                 "the user reviews it first; save_asset is for files and media."}
 
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
 _TEXT_FORMATS = {"md", "markdown", "txt", "text", "html", "htm", "rst", "org", "csv", "json", "yaml", "yml", "xml"}
 
 
 def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
     """True when decoded content is text rather than a binary file (PDF, image, media).
 
-    Declared text types count; so does any payload that decodes as UTF-8 with no NUL byte,
-    whatever it claims to be, since that is what a note encoded to dodge the review looks like.
+    Declared text types count; so does UTF-16 with a byte-order mark, and any payload that
+    decodes as UTF-8 with no NUL byte, whatever it claims to be: that is what a note encoded to
+    dodge the review looks like. There is no exception for a "%PDF" header, which costs nothing
+    to prepend; a real PDF carries binary bytes. A pure-ASCII PDF is refused too and can be saved
+    from disk with source_path. A deliberately disguised note (Latin-1, a stray NUL) still passes:
+    this stops an agent that forgets the review, not one that sets out to skip it.
     """
     if (mime_type or "").lower().startswith("text/") or (format or "").lower().lstrip(".") in _TEXT_FORMATS:
+        return True
+    if data.startswith(_UTF16_BOMS):
         return True
     if b"\x00" in data:
         return False
@@ -1480,7 +1492,7 @@ def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
         data.decode("utf-8")
     except UnicodeDecodeError:
         return False
-    return not data.startswith(b"%PDF")
+    return True
 
 
 @mcp.tool()
@@ -1572,9 +1584,14 @@ def get_inbox_content_batch() -> dict:
     Plan must be approved before calling.
     """
     try:
-        return vault.get_inbox_content_batch()
+        result = vault.get_inbox_content_batch()
     except Exception as e:
         return {"error": str(e)}
+    # The batch window lives in memory for two hours. A plan approved before a restart, or one
+    # that outlasts the window, is still the user's approval: reopen it with each batch.
+    if isinstance(result, dict) and "error" not in result:
+        review_gate.begin_batch()
+    return result
 
 
 @mcp.tool()

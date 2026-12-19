@@ -126,6 +126,9 @@ def page(browser):
     pg.close()
 
 
+_real_supports = server._client_supports_apps
+
+
 @pytest.fixture
 def card(page, tmp_vault, monkeypatch):
     """Open the card on a draft and return a function that reopens it on another."""
@@ -256,6 +259,18 @@ def test_cmd_enter_saves(card, tmp_vault):
     view.locator("body").press("Control+Enter")
     expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
     assert len(_nodes(tmp_vault, DRAFT["title"])) == 1
+
+
+def test_a_card_for_a_client_sent_to_the_chat_review_cannot_save(card, tmp_vault, monkeypatch):
+    """With review_card off, a host that renders the card anyway gets a draft with no token.
+    The card says to confirm in the chat and keeps Save disabled instead of failing on click."""
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "off")
+    monkeypatch.setattr(server, "_client_supports_apps", _real_supports)      # the fixture forced True
+    before = _md_count(tmp_vault)
+    view = card()
+    expect(view.locator("[data-testid=nv-chat-only]")).to_contain_text("chat")
+    expect(view.locator("[data-testid=nv-save]")).to_be_disabled()
+    assert _md_count(tmp_vault) == before
 
 
 def test_a_draft_with_errors_cannot_be_saved(card, tmp_vault):

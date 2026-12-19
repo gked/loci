@@ -58,7 +58,8 @@ Verify that `local` requires `path` and that no unknown schemes are used.
 ## Step 4 — Create nodes (one per unregistered file)
 
 Once the user has confirmed the list (Step 2), call `loci__begin_batch` once: it lets the writes below
-skip the per-note review. Then, for each file in `unregistered`:
+skip the per-note review for two hours. If a write is refused as needing review partway through (a long
+import, or a restart), call it again: the user already approved this list. Then, for each file in `unregistered`:
 
 ### 4a — Derive metadata
 

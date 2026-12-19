@@ -212,7 +212,16 @@ def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_ren
     assert server._client_supports_apps(_ctx(ok, client_name="AgentNative")) is False
     assert server._client_supports_apps(_ctx(ok, client_name="Agent.Native")) is False
     assert server._client_supports_apps(_ctx(ok, client_name="  DISPATCH  ")) is False
+    titled = _ctx(ok, client_name="mcp-client")
+    titled.session.client_params.clientInfo.title = "Dispatch"
+    assert server._client_supports_apps(titled) is False
     assert server._client_supports_apps(_ctx(ok, client_name="Claude Desktop")) is True
+
+
+def test_a_client_name_that_cannot_be_read_is_blank_and_the_declaration_decides(tmp_vault):
+    assert server._client_name(object()) == ""
+    assert server._client_name(None) == ""
+    assert _review_seen_by(CARD, client_name="")["review"] == "shown"
 
 
 def test_client_support_is_false_when_the_session_cannot_be_read():
@@ -297,6 +306,8 @@ def test_a_dispatch_like_client_gets_a_token_that_can_write(tmp_vault, monkeypat
     written = _call("write_vault", {**out["draft"], "review_token": out["review_token"]})
     assert not written.isError, written.content
     assert json_of(written).get("uid")
+    again = _call("write_vault", {**out["draft"], "review_token": out["review_token"], "allow_duplicate": True})
+    assert again.isError                       # single use
 
 
 CARD = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
@@ -354,9 +365,41 @@ def test_review_card_off_still_needs_the_token_to_save(tmp_vault, monkeypatch):
 
 
 def test_a_shown_card_tells_the_model_what_the_user_does_when_no_card_appears():
-    for text in (server._REVIEW_SHOWN, server._REVIEW_SHOWN_DUPLICATE):
+    for text in (server._REVIEW_SHOWN, server._REVIEW_SHOWN_DUPLICATE, server._REVIEW_SHOWN_WITH_ERRORS):
         assert "review_card: off" in text and "LOCI_REVIEW_CARD" in text
-        assert "do not save around it" in text
+        assert "do not save around it" in text and "restart" in text
+
+
+@pytest.mark.parametrize("env, config, allowed", [
+    ("maybe", "off", True),        # a set env var decides, even when it is a typo
+    ("", "off", False),            # a blank one is ignored
+    ("   ", "off", False),
+    (None, "[off]", True),         # a list is not off
+    (None, "{a: off}", True),
+    (None, "0", False),
+    (None, "no", False),
+])
+def test_review_card_env_and_config_combinations(monkeypatch, tmp_path, env, config, allowed):
+    from loci import review_gate
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(f"review_card: {config}\n", encoding="utf-8")
+    monkeypatch.setenv("LOCI_CONFIG", str(cfg))
+    if env is None:
+        monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(review_gate.CARD_ENV_VAR, env)
+    assert review_gate.card_allowed() is allowed
+
+
+def test_a_config_file_that_is_not_utf8_reads_as_unset(monkeypatch, tmp_path):
+    from loci import review_gate
+    cfg = tmp_path / "config.yml"
+    cfg.write_bytes(b"review_card: off\nreview_before_save: false\n\xff\xfe")
+    monkeypatch.setenv("LOCI_CONFIG", str(cfg))
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
+    assert review_gate.card_allowed() is True
+    assert review_gate.review_required() is True
 
 
 def test_a_host_that_cannot_render_is_told_to_confirm_in_chat(tmp_vault):

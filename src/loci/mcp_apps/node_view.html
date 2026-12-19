@@ -190,6 +190,7 @@ function load(p, token) {
   S.errors = p.errors || [];
   S.warnings = p.warnings || [];
   S.tagWarnings = p.tag_warnings || [];
+  S.chatOnly = p.review === "unsupported";       // the server sent this client to the chat review: no token here
   S.mode = "view"; S.status = "draft"; S.allowDup = false; S.problem = null; S.saved = null; S.handoffTo = null;
   render();
 }
@@ -201,7 +202,7 @@ const edited = () => {
 };
 const needsChoice = () => S.duplicate && !S.allowDup;
 const canSave = () =>
-  S.status === "draft" && !S.sending && !S.errors.length && !needsChoice() && (S.draft.title || "").trim().length > 0;
+  S.status === "draft" && !S.chatOnly && !S.sending && !S.errors.length && !needsChoice() && (S.draft.title || "").trim().length > 0;
 
 // ---------- DOM helpers (note content only ever goes in through textContent) ----------
 function el(tag, props = {}, kids = []) {
@@ -352,6 +353,8 @@ function banners() {
       [el("strong", {}, "This draft cannot be saved yet"), el("ul", {}, S.errors.map((e) => el("li", {}, e))),
        el("div", { class: "hint" }, "An empty title can be fixed here, and a relation can be removed with its ×. For anything else, ask the assistant for a corrected draft.")]));
   }
+  if (S.chatOnly && S.status === "draft") out.push(el("div", { class: "banner warn", testid: "nv-chat-only", role: "status" },
+    "This note is reviewed in the chat, not on this card. Confirm it with the assistant there."));
   if (S.lateUnreported) out.push(el("div", { class: "banner warn", testid: "nv-late-unreported", role: "status" },
     "A save went through after all (uid " + S.lateUnreported + ") and the assistant could not be told. Tell it in the chat."));
   if (S.problem && S.status === "draft") out.push(el("div", { class: "banner error", testid: "nv-problem", role: "alert" }, S.problem));

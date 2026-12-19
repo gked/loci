@@ -91,7 +91,7 @@ def _config_value(key: str):
             return None
         with open(path, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
-    except (OSError, yaml.YAMLError):
+    except (OSError, ValueError, yaml.YAMLError):     # ValueError: a file that is not UTF-8
         return None
     return data.get(key) if isinstance(data, dict) else None
 
@@ -109,17 +109,15 @@ def review_required() -> bool:
 
 
 def card_allowed() -> bool:
-    """False when `review_card` is `off` (env var first, then config.yml). Anything else,
-    including an unreadable value, is `auto`: the client's declaration decides. `off` only ever
-    moves a client to the chat review, which still needs a token, so a typo cannot open a door."""
+    """False when `review_card` is `off`. The env var decides if it is set to anything but blank,
+    else config.yml, else `auto`. A value that is neither off nor blank (a typo, a list) is `auto`:
+    the client's declaration decides. `off` only ever moves a client to the chat review, which
+    still needs a token, so no value can open a door."""
     for raw in (os.environ.get(CARD_ENV_VAR), _config_value(CARD_CONFIG_KEY)):
-        if raw is None:
+        if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue
         value = raw.strip().lower() if isinstance(raw, str) else raw
-        if value in ("off", "false", "no", "0", False):
-            return False
-        if value in ("auto", "on", "true", "yes", "1", True):
-            return True
+        return not (isinstance(value, (str, bool, int, float)) and value in ("off", "false", "no", "0", False))
     return True
 
 
@@ -155,10 +153,12 @@ class _Store:
         self.lock = threading.Lock()
         self.tokens: "OrderedDict[str, tuple[str, str | None, float]]" = OrderedDict()
         self.batch_until = 0.0
+        self.inflight: set[str] = set()     # tokens a save is using right now (check -> release)
 
     def clear(self) -> None:
         with self.lock:
             self.tokens.clear()
+            self.inflight.clear()
             self.batch_until = 0.0
 
 
@@ -210,13 +210,22 @@ _NEEDS_REVIEW = (
 
 
 def check(fields: dict, token) -> None:
-    """Raise ReviewRequired unless this save may go ahead. Does nothing when the setting is off."""
+    """Raise ReviewRequired unless this save may go ahead. Does nothing when the setting is off.
+
+    A token that passes is reserved until release(): a second save racing on the same token is
+    refused instead of both passing before either spends it."""
     if not review_required():
         return
     with _store.lock:
         if _store.batch_until > time.monotonic():
             return
         entry = _store.tokens.get(token) if isinstance(token, str) else None
+        busy = entry is not None and _passes(entry, fields) and token in _store.inflight
+        if entry is not None and not busy and _passes(entry, fields):
+            _store.inflight.add(token)
+            return
+    if busy:
+        raise ReviewRequired("Another save with that review_token is in progress. Wait for its result.")
     if entry is None:
         raise ReviewRequired(
             _NEEDS_REVIEW if not token else
@@ -233,8 +242,21 @@ def check(fields: dict, token) -> None:
         )
 
 
+def _passes(entry, fields) -> bool:
+    kind, bound, expires = entry
+    return expires > time.monotonic() and not (kind == CHAT and bound != digest(fields))
+
+
 def consume(token) -> None:
     """Spend the token once a node was written."""
     if isinstance(token, str):
         with _store.lock:
             _store.tokens.pop(token, None)
+            _store.inflight.discard(token)
+
+
+def release(token) -> None:
+    """End check()'s reservation without spending the token (a refused or duplicate save)."""
+    if isinstance(token, str):
+        with _store.lock:
+            _store.inflight.discard(token)
