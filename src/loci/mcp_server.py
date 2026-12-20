@@ -31,6 +31,7 @@ Run setup.py to register automatically. Restart Claude Code / Claude Desktop aft
 import contextlib as _contextlib
 import functools
 import io as _io
+import json
 import os
 import sys
 from pathlib import Path
@@ -39,6 +40,7 @@ from typing import Any, Callable
 import yaml
 
 from loci import api as vault
+from loci import review_gate
 from loci.console import use_utf8_output
 from loci.mcp_apps import NODE_VIEW_URI, UI_EXTENSION, UI_MIME, node_view_html
 from loci.tools import nx_graph as graph
@@ -46,7 +48,7 @@ from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
 from mcp.server.fastmcp import Context, FastMCP
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from loci.tools.vault_init import (
     VaultNotReady,
     ensure_ready,
@@ -206,7 +208,24 @@ def requires_vault(fn: Callable) -> Callable:
     return wrapper
 
 
-mcp = FastMCP("loci")
+# Sent to the client when it connects, so a model that never loads the loci-save skill still
+# learns where a save starts. (Claude Desktop skipped the skill, called write_vault directly and the
+# review card never appeared.) The skill stays the full procedure; this is the one rule that must
+# not depend on it being read.
+INSTRUCTIONS = (
+    "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
+    "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
+    "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
+    "render one) and the save happens only once they confirm. With review before save on (the "
+    "default) write_vault refuses a save that did not come through propose_save, with an error "
+    "that says so. In a client that shows the card, the card holds the save token and you are not "
+    "given one; in others pass the review_token propose_save returned, with the note unchanged, "
+    "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
+    "import) are the exception: a batch window (begin_batch) lets them through without a token. "
+    "Opening one for anything else bypasses the user's review. Before drafting, read the ontology and check "
+    "the vault for existing nodes, as the skill says."
+)
+mcp = FastMCP("loci", instructions=INSTRUCTIONS)
 
 
 @mcp.tool()
@@ -282,9 +301,16 @@ def write_vault(
     references: list[dict] = None,
     extra_fields: dict = None,
     allow_duplicate: bool = False,
+    review_token: str = None,
 ) -> dict:
     """
-    Write a new item to the Loci vault. Returns {uid, path, type, title}, plus
+    Write a new item to the Loci vault. To save something on the user's behalf, call
+    propose_save first: it shows them the draft and they confirm (a card in clients that
+    can render one). With review before save on (the default) this refuses a save that did
+    not come through propose_save; pass the review_token it returned, with the note
+    unchanged, once the user has confirmed.
+
+    Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
@@ -316,28 +342,72 @@ def write_vault(
                       one generated.
         allow_duplicate: Write even though a similar node exists. Only after
                       the user has chosen "save as new".
+        review_token: The token propose_save returned for this note.
     """
+    review_gate.check(
+        dict(type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
+             author=author, relations=relations, references=references, extra_fields=extra_fields),
+        review_token,
+    )
     try:
-        return vault.save(
+        result = vault.save(
             type=type, title=title, body=body, tags=tags, domains=domains,
             summary=summary, author=author, relations=relations,
             references=references, extra_fields=extra_fields,
             allow_duplicate=allow_duplicate,
         )
+        if isinstance(result, dict) and result.get("uid") and not result.get("duplicate") and not result.get("errors"):
+            review_gate.consume(review_token)       # spent by a write, not by a refusal: "save anyway" still works
     except HistoryError as e:
+        review_gate.consume(review_token)           # the file is written before history records it
         return {"error": str(e)}
+    finally:
+        # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
+        # there is no moment where a written note's token is valid and unreserved.
+        review_gate.release(review_token)
+    return result
+
+
+# Clients that declare the MCP Apps extension but do not render the card in every
+# surface. The Dispatch/Agent-Native connector's phone app and desktop relay are
+# such: the user would get a "shown" result and no Edit/Save buttons, which is
+# worse than the chat flow. Add a name here when another client proves the same.
+# Matched against the client's name and title with case, spaces and punctuation
+# removed, so "Agent Native", "agent-native" and "Agent.Native" are one entry.
+# This is a list of known clients, not a general test. For any other client that
+# declares the extension and shows no card, the user sets `review_card: off`
+# (LOCI_REVIEW_CARD=off in that client's MCP entry): see review_gate.card_allowed.
+_CLIENTS_WITHOUT_REVIEW_CARD = ("dispatch", "agentnative")
+
+
+def _client_name(ctx) -> str:
+    """The client's self-reported name and title, lower-cased letters and digits only;
+    '' if unreadable."""
+    try:
+        info = ctx.session.client_params.clientInfo
+        text = " ".join(part for part in (info.name, info.title) if part)
+    except Exception:
+        return ""
+    return "".join(ch for ch in text.lower() if ch.isalnum())
 
 
 def _client_supports_apps(ctx) -> bool:
     """
     True when the connected client declared the MCP Apps extension and can render
-    `text/html;profile=mcp-app`. Anything unreadable is False: a host that cannot
-    be shown to render must get the text flow, never a card it cannot display.
+    `text/html;profile=mcp-app`. A client that declares the extension but is a
+    known non-rendering surface (`_CLIENTS_WITHOUT_REVIEW_CARD`), or any client when the
+    user set `review_card: off`, is False, so the
+    server does not promise a card to a client known not to show it. Anything
+    unreadable is False: a host that cannot be shown to render must get the text flow.
 
     The 1.x SDK has no helper for this and its ClientCapabilities has no
     `extensions` field, but it keeps unknown fields (`extra="allow"`), which is
     where a host's declaration lands.
     """
+    if not review_gate.card_allowed():
+        return False
+    if any(name in _client_name(ctx) for name in _CLIENTS_WITHOUT_REVIEW_CARD):
+        return False
     try:
         extensions = (ctx.session.client_params.capabilities.model_extra or {}).get("extensions") or {}
         return UI_MIME in ((extensions.get(UI_EXTENSION) or {}).get("mimeTypes") or [])
@@ -360,7 +430,9 @@ _REVIEW_SHOWN = (
     "Nothing has been written. Do not call write_vault: the user saves, or edits first, with "
     "the button, and a message will arrive when they do. Say in one line that the draft is "
     "ready to review, then stop and wait. If they reply in chat instead, treat it as feedback; "
-    "if you then propose again, tell them the earlier card is out of date and not to click it."
+    "if you then propose again, tell them the earlier card is out of date and not to click it. "
+    "If the user says no card appeared, do not save around it: tell them to set review_card: off "
+    "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_SHOWN_DUPLICATE = (
     "The user is looking at this draft in a review card, and the card says a similar node "
@@ -368,7 +440,9 @@ _REVIEW_SHOWN_DUPLICATE = (
     "update the existing one. Nothing has been written. Do not ask about the duplicate in chat "
     "and do not call write_vault. Say the draft is ready to review, then stop and wait; a "
     "message will arrive with their choice. If they reply in chat instead and you propose again, "
-    "tell them the earlier card is out of date and not to click it."
+    "tell them the earlier card is out of date and not to click it. "
+    "If the user says no card appeared, do not save around it: tell them to set review_card: off "
+    "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_SHOWN_WITH_ERRORS = (
     "The draft has problems, listed in `errors` and shown on the card, so Save is disabled. "
@@ -377,13 +451,16 @@ _REVIEW_SHOWN_WITH_ERRORS = (
     "(type, subtype, a relation's type, uid, has_asset) correct the fields yourself and call "
     "propose_save once more. Retry at most once: if errors remain, show them to the user in chat "
     "and ask what to change; never invent a value for a required field. If you propose again, "
-    "tell the user the earlier card is out of date and not to click it."
+    "tell the user the earlier card is out of date and not to click it. "
+    "If the user says no card appeared, do not save around it: tell them to set review_card: off "
+    "(LOCI_REVIEW_CARD=off in this client's Loci MCP entry) and restart the client, then propose again."
 )
 _REVIEW_UNSUPPORTED = (
-    "This client cannot show the review card. Nothing has been written. Show the draft to the "
+    "For this client the review happens in chat (a card, if one is shown, cannot save). Nothing has been written. Show the draft to the "
     "user in chat (title, type, summary, tags, relations, body), ask them to confirm, then call "
-    "write_vault with the fields in `draft` (allow_duplicate=true only if they chose to save a "
-    "duplicate). If `errors` is not empty, fix them once first; if any remain, show them to the "
+    "write_vault with the fields in `draft`, unchanged, and the `review_token` (allow_duplicate=true "
+    "only if they chose to save a duplicate). A `review_token` is issued only when `errors` is empty: "
+    "if it is not, fix them once and call propose_save again; if any remain, show them to the "
     "user and ask what to change. Mention any `warnings` too."
 )
 
@@ -404,8 +481,9 @@ def propose_save(
     relations: list[dict] = None,
     references: list[dict] = None,
     extra_fields: dict = None,
+    review_token: str = None,
     ctx: Context = None,
-) -> dict[str, Any]:
+) -> CallToolResult:
     """
     Show the user a draft node for review before it is saved. Writes no node
     (like every tool here, the first call in an unseeded vault seeds its meta files).
@@ -418,21 +496,32 @@ def propose_save(
     saves (or edits, then saves) there, and a message normally tells you what happened (if the
     user says they saved and none arrived, read the node back to check).
     Other clients get `review: "unsupported"` and the draft, and the save goes
-    through chat and write_vault as before. When review is "shown", do not call
-    write_vault yourself: stop and wait for the message that follows the click.
+    through chat and write_vault with the `review_token` it returns. A client that declares the extension
+    but does not render the card (Dispatch's phone or relay, for example), or any
+    client when the user set `review_card: off`, is treated as unsupported; the server checks the client, not only its
+    declaration. When review is "shown", do not call write_vault yourself: stop
+    and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
-    duplicate, errors, warnings, tag_warnings?}. `message` says what to do next.
+    duplicate, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with; `warnings` includes relation targets that are not in the
     vault. The check is advisory: write_vault runs its own gates on Save.
+    Where the card cannot be shown and `errors` is empty the result also carries a `review_token`:
+    pass it, with the note unchanged, to write_vault once the user confirms.
+    (`review_token` as an argument is for the card re-checking its own draft.)
     """
     out = vault.propose_save(
         type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
         author=author, relations=relations, references=references, extra_fields=extra_fields,
     )
+    meta = None
     if _client_supports_apps(ctx):
+        # The card's permission to save rides in `_meta`, which a host gives to the view and does
+        # not put in front of the model: in a client that renders the card, only the card can save.
+        token = review_token if review_gate.is_valid_card_token(review_token) else review_gate.issue(review_gate.CARD)
+        meta = {review_gate.META_KEY: token}
         out["review"] = "shown"
         out["message"] = (
             _REVIEW_SHOWN_WITH_ERRORS if out["errors"]
@@ -446,7 +535,28 @@ def propose_save(
     else:
         out["review"] = "unsupported"
         out["message"] = _REVIEW_UNSUPPORTED
-    return out
+        if not out["errors"]:
+            out["review_token"] = review_gate.issue(review_gate.CHAT, out["draft"])
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+        structuredContent=out,
+        _meta=meta,
+    )
+
+
+@mcp.tool()
+def begin_batch(reason: str) -> dict:
+    """
+    Open a two-hour window in which write_vault needs no per-note review. Call it ONCE, and
+    only after the user has approved a whole batch of saves (a directory import they confirmed;
+    approve_inbox_plan already does this for the inbox). Never call it to save a single note
+    for the user: that goes through propose_save.
+
+    Args:
+        reason: What the user approved, in a few words.
+    """
+    seconds = review_gate.begin_batch()
+    return {"window_minutes": seconds // 60, "reason": reason}
 
 
 @mcp.tool()
@@ -1275,6 +1385,10 @@ def save_asset(
 
     Provide either source_path OR content — not both.
 
+    Not for notes: with review before save on, a `document` whose inline content is
+    text (plain, or base64 that decodes to text) is refused outside an approved
+    batch; write it with propose_save and write_vault so the user reviews it.
+
     Choosing the right mode:
     - Use source_path whenever the file exists on disk. The server reads it
       directly; no file data passes through MCP. Works for any file size.
@@ -1307,6 +1421,10 @@ def save_asset(
                      after the user has chosen "save as new".
     """
     import base64 as _base64
+    if (node_type == "document" and content is not None and not is_base64
+            and review_gate.review_required() and not review_gate.batch_open()):
+        # A document written from text is a note: it takes the same review as write_vault.
+        return dict(_DOCUMENT_FROM_TEXT)
     try:
         if source_path is not None and content is not None:
             return {"error": "Provide either source_path or content, not both."}
@@ -1320,6 +1438,10 @@ def save_asset(
             if is_base64:
                 normalized = content.replace('-', '+').replace('_', '/')
                 content_bytes = _base64.b64decode(normalized, validate=True)
+                # Base64 is no proof of binary: encoded text is still a note written from text.
+                if (node_type == "document" and _is_text(content_bytes, mime_type, format)
+                        and review_gate.review_required() and not review_gate.batch_open()):
+                    return dict(_DOCUMENT_FROM_TEXT)
             else:
                 content_bytes = content.encode("utf-8")
         else:
@@ -1343,6 +1465,37 @@ def save_asset(
         )
     except Exception as e:
         return {"error": str(e)}
+
+
+_DOCUMENT_FROM_TEXT = {"error": "A document written from text is a note. Use propose_save and write_vault so "
+                                "the user reviews it first; save_asset is for files and media. If this is a real "
+                                "file whose bytes read as text, save it from disk with source_path."}
+
+_UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+_TEXT_FORMATS = {"md", "markdown", "txt", "text", "html", "htm", "rst", "org", "csv", "json", "yaml", "yml", "xml"}
+
+
+def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
+    """True when decoded content is text rather than a binary file (PDF, image, media).
+
+    Declared text types count; so does UTF-16 with a byte-order mark, and any payload that
+    decodes as UTF-8 with no NUL byte, whatever it claims to be: that is what a note encoded to
+    dodge the review looks like. There is no exception for a "%PDF" header, which costs nothing
+    to prepend; a real PDF carries binary bytes. A pure-ASCII PDF is refused too and can be saved
+    from disk with source_path. A deliberately disguised note (Latin-1, a stray NUL) still passes:
+    this stops an agent that forgets the review, not one that sets out to skip it.
+    """
+    if (mime_type or "").lower().startswith("text/") or (format or "").lower().lstrip(".") in _TEXT_FORMATS:
+        return True
+    if data.startswith(_UTF16_BOMS):
+        return True
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    return True
 
 
 @mcp.tool()
@@ -1387,9 +1540,11 @@ def approve_inbox_plan() -> dict:
     Returns the approved plan summary.
     """
     try:
-        return vault.approve_inbox_plan()
+        result = vault.approve_inbox_plan()
     except Exception as e:
         return {"error": str(e)}
+    review_gate.begin_batch()       # the plan is the user's approval of every note it will write
+    return result
 
 
 @mcp.tool()
@@ -1432,9 +1587,14 @@ def get_inbox_content_batch() -> dict:
     Plan must be approved before calling.
     """
     try:
-        return vault.get_inbox_content_batch()
+        result = vault.get_inbox_content_batch()
     except Exception as e:
         return {"error": str(e)}
+    # The batch window lives in memory for two hours. A plan approved before a restart, or one
+    # that outlasts the window, is still the user's approval: reopen it with each batch.
+    if isinstance(result, dict) and "error" not in result:
+        review_gate.begin_batch()
+    return result
 
 
 @mcp.tool()

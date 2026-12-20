@@ -138,7 +138,9 @@ async function callTool(name, args, onLate) {
   const read = (r) => {
     const data = dataOf(r);
     if (r.isError) throw new Error((data && data.error) || (r.content && r.content[0] && r.content[0].text) || "The tool failed.");
-    return data || {};
+    const out = { ...(data || {}) };
+    Object.defineProperty(out, "__token", { value: tokenOf(r) });   // not data: only the card reads it
+    return out;
   };
   return read(await request("tools/call", { name, arguments: args }, onLate && ((r) => { try { onLate(read(r)); } catch { /* a late failure changes nothing */ } })));
 }
@@ -151,7 +153,7 @@ window.addEventListener("message", (e) => {
     if (p) { pending.delete(d.id); d.error ? p.reject(new Error(d.error.message || "request failed")) : p.resolve(d.result); }
     return;
   }
-  if (d.method === "ui/notifications/tool-result") { const p = dataOf(d.params); if (p && p.draft && (!S.draft || (S.status === "draft" && !S.sending && !edited() && canon(p) !== canon(S.original)))) load(p); }
+  if (d.method === "ui/notifications/tool-result") { const p = dataOf(d.params); if (p && p.draft && (!S.draft || (S.status === "draft" && !S.sending && !edited() && canon(p) !== canon(S.original)))) load(p, tokenOf(d.params)); else if (p && p.draft && S.status === "draft" && tokenOf(d.params)) S.token = tokenOf(d.params); }
   else if ((d.method === "ui/resource-teardown" || d.method === "ping") && d.id != null) send({ id: d.id, result: {} });
 });
 
@@ -167,16 +169,19 @@ const S = {
   gen: 0,                 // which proposal is on the card; an answer for an earlier one is not this card's
   lateUnreported: null,   // uid of a save that went through late and could not be reported to the assistant
   lateSaves: [],          // late write_vault answers that arrived while a second save was in flight
+  token: null,            // the card's permission to save: arrives in the result's _meta, never in the text
   vticket: 0,             // the newest revalidation; an older answer must not overwrite it
 };
 const clone = (x) => JSON.parse(JSON.stringify(x));
 // Key order is not meaning: a host may re-serialise the same proposal.
 const canon = (x) => JSON.stringify(x, (k, v) => (v && typeof v === "object" && !Array.isArray(v)) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
 
-function load(p) {
+const tokenOf = (result) => (result && result._meta && result._meta["loci/review_token"]) || null;
+function load(p, token) {
   S.vticket++; S.gen++; S.sending = false; S.lateUnreported = null; clearTimeout(S.vtimer);
   const parked = S.lateSaves; S.lateSaves = [];                      // written nodes the new card will not show
   for (const l of parked) reportLate(l.r, l.snap);
+  if (token !== undefined) S.token = token || null;      // Reset passes none: the same card keeps its permission to save
   S.original = clone(p);
   S.draft = clone(p.draft);
   S.relations = clone(p.relations || []);
@@ -185,6 +190,7 @@ function load(p) {
   S.errors = p.errors || [];
   S.warnings = p.warnings || [];
   S.tagWarnings = p.tag_warnings || [];
+  S.chatOnly = p.review === "unsupported";       // the server sent this client to the chat review: no token here
   S.mode = "view"; S.status = "draft"; S.allowDup = false; S.problem = null; S.saved = null; S.handoffTo = null;
   render();
 }
@@ -196,7 +202,7 @@ const edited = () => {
 };
 const needsChoice = () => S.duplicate && !S.allowDup;
 const canSave = () =>
-  S.status === "draft" && !S.sending && !S.errors.length && !needsChoice() && (S.draft.title || "").trim().length > 0;
+  S.status === "draft" && !S.chatOnly && !S.sending && !S.errors.length && !needsChoice() && (S.draft.title || "").trim().length > 0;
 
 // ---------- DOM helpers (note content only ever goes in through textContent) ----------
 function el(tag, props = {}, kids = []) {
@@ -347,6 +353,8 @@ function banners() {
       [el("strong", {}, "This draft cannot be saved yet"), el("ul", {}, S.errors.map((e) => el("li", {}, e))),
        el("div", { class: "hint" }, "An empty title can be fixed here, and a relation can be removed with its ×. For anything else, ask the assistant for a corrected draft.")]));
   }
+  if (S.chatOnly && S.status === "draft") out.push(el("div", { class: "banner warn", testid: "nv-chat-only", role: "status" },
+    "This note is reviewed in the chat, not on this card. Confirm it with the assistant there."));
   if (S.lateUnreported) out.push(el("div", { class: "banner warn", testid: "nv-late-unreported", role: "status" },
     "A save went through after all (uid " + S.lateUnreported + ") and the assistant could not be told. Tell it in the chat."));
   if (S.problem && S.status === "draft") out.push(el("div", { class: "banner error", testid: "nv-problem", role: "alert" }, S.problem));
@@ -438,8 +446,8 @@ function render() {
       el("span", {}, words(d.body) + " words"),
     ]),
     el("div", { class: "actions" }, [
-      S.status === "draft" ? el("button", { class: "btn", testid: editing ? "nv-preview" : "nv-edit", onclick: () => { S.mode = editing ? "view" : "edit"; render(); } }, editing ? "Preview" : "Edit") : null,
-      S.status === "draft" ? el("button", { class: "btn", testid: "nv-reset", disabled: !edited(), onclick: () => load(S.original) }, "Reset") : null,
+      S.status === "draft" && !S.chatOnly ? el("button", { class: "btn", testid: editing ? "nv-preview" : "nv-edit", onclick: () => { S.mode = editing ? "view" : "edit"; render(); } }, editing ? "Preview" : "Edit") : null,
+      S.status === "draft" && !S.chatOnly ? el("button", { class: "btn", testid: "nv-reset", disabled: !edited(), onclick: () => load(S.original) }, "Reset") : null,
       S.status === "draft" || S.status === "saving"
         ? el("button", { class: "btn primary", testid: "nv-save", disabled: !canSave(), onclick: save,
             title: S.errors.length ? "Fix the problems first" : needsChoice() ? "Choose what to do about the similar node first" : "" },
@@ -488,6 +496,7 @@ function payload() {
   if ((d.references || []).length) a.references = d.references;
   if (Object.keys(d.extra_fields || {}).length) a.extra_fields = d.extra_fields;
   if (S.allowDup) a.allow_duplicate = true;
+  if (S.token) a.review_token = S.token;          // write_vault needs it; the check reuses it instead of minting another
   return a;
 }
 
@@ -558,7 +567,11 @@ async function save() {
   } catch (err) {
     if (snap.gen !== S.gen) return;
     // A timeout leaves it unknown whether the write happened. If the answer does turn up later it is adopted (lateSave).
-    S.problem = String(err.message || err) + (err.timeout ? " The node may or may not have been saved: check the vault before saving again." : "");
+    const said = String(err.message || err);
+    S.problem = /review_token|needs a review|review has expired/.test(said)
+      ? "This review is no longer valid (it expired, or the server restarted). Ask the assistant to show the note again."
+      : said;
+    S.problem += (err.timeout ? " The node may or may not have been saved: check the vault before saving again." : "");
     S.status = "draft";
     render();
   }
@@ -578,12 +591,13 @@ function revalidate() {
   S.vtimer = setTimeout(checkDraft, 350);       // one call per pause in editing, not one per keystroke or click
 }
 async function checkDraft() {
-  if (S.status !== "draft") return;
+  if (S.status !== "draft" || S.chatOnly) return;     // chat review: nothing to re-check, no token to mint
   const ticket = ++S.vticket, args = payload();
   delete args.allow_duplicate;
   try {
     const r = await callTool("propose_save", args);
     if (ticket !== S.vticket || S.status !== "draft") return;
+    if (r.__token) S.token = r.__token;
     S.errors = r.errors || []; S.warnings = r.warnings || []; S.tagWarnings = r.tag_warnings || [];
     S.duplicate = S.allowDup ? null : (r.duplicate || null);
     drawBanners(); saveBtnSync();

@@ -186,9 +186,11 @@ def test_write_vault_does_not_carry_the_view():
     assert not (_tools()["write_vault"].meta or {}).get("ui")
 
 
-def _ctx(extensions):
+def _ctx(extensions, client_name="probe"):
     caps = SimpleNamespace(model_extra={"extensions": extensions} if extensions is not None else {})
-    return SimpleNamespace(session=SimpleNamespace(client_params=SimpleNamespace(capabilities=caps)))
+    client_info = SimpleNamespace(name=client_name, title=None)
+    return SimpleNamespace(session=SimpleNamespace(client_params=SimpleNamespace(
+        capabilities=caps, clientInfo=client_info)))
 
 
 def test_client_support_needs_the_extension_and_the_mime_type():
@@ -198,6 +200,28 @@ def test_client_support_needs_the_extension_and_the_mime_type():
     assert server._client_supports_apps(_ctx({})) is False
     assert server._client_supports_apps(_ctx({"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html"]}})) is False
     assert server._client_supports_apps(_ctx({"io.modelcontextprotocol/ui": {}})) is False
+
+
+def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_render():
+    """Dispatch declares the UI extension but its phone app and desktop relay
+    render no card. A "shown" result there would promise buttons the user never sees."""
+    ok = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
+    assert server._client_supports_apps(_ctx(ok, client_name="Dispatch")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="dispatch-relay")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="Agent Native")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="AgentNative")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="Agent.Native")) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="  DISPATCH  ")) is False
+    titled = _ctx(ok, client_name="mcp-client")
+    titled.session.client_params.clientInfo.title = "Dispatch"
+    assert server._client_supports_apps(titled) is False
+    assert server._client_supports_apps(_ctx(ok, client_name="Claude Desktop")) is True
+
+
+def test_a_client_name_that_cannot_be_read_is_blank_and_the_declaration_decides(tmp_vault):
+    assert server._client_name(object()) == ""
+    assert server._client_name(None) == ""
+    assert _review_seen_by(CARD, client_name="")["review"] == "shown"
 
 
 def test_client_support_is_false_when_the_session_cannot_be_read():
@@ -215,8 +239,9 @@ def _call(name, args):
     return _run_async(run())
 
 
-def _review_seen_by(extensions):
-    """`review` as a client sees it after a real initialize handshake declaring `extensions`.
+def _review_seen_by(extensions, client_name="probe"):
+    """The whole result as a client sees it after a real initialize handshake declaring
+    `extensions`.
 
     The other tests fake the request context; this is the one that proves the whole chain: the
     declaration crosses the wire, FastMCP hands the tool its Context, and the tool reads it."""
@@ -236,9 +261,9 @@ def _review_seen_by(extensions):
                     await session.send_request(types.ClientRequest(types.InitializeRequest(
                         params=types.InitializeRequestParams(
                             protocolVersion=types.LATEST_PROTOCOL_VERSION, capabilities=caps,
-                            clientInfo=types.Implementation(name="probe", version="0")))), types.InitializeResult)
+                            clientInfo=types.Implementation(name=client_name, version="0")))), types.InitializeResult)
                     await session.send_notification(types.ClientNotification(types.InitializedNotification()))
-                    out.append((await session.call_tool("propose_save", GOOD)).structuredContent["review"])
+                    out.append((await session.call_tool("propose_save", GOOD)).structuredContent)
                     tg.cancel_scope.cancel()
         return out[0]
     return _run_async(run())
@@ -251,7 +276,130 @@ def _review_seen_by(extensions):
     ({"some.other/extension": {}}, "unsupported"),
 ])
 def test_the_card_is_offered_only_to_a_client_that_declared_it_in_the_handshake(tmp_vault, extensions, expected):
-    assert _review_seen_by(extensions) == expected
+    assert _review_seen_by(extensions)["review"] == expected
+
+
+def test_a_client_that_declares_the_but_does_not_render_gets_the_chat_flow(tmp_vault):
+    """Dispatch declares the MCP Apps extension, but its phone app and desktop relay
+    render no card. The server must not say 'shown'; it must offer the chat flow with
+    a review_token the model can use."""
+    out = _review_seen_by(
+        {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}},
+        client_name="Dispatch",
+    )
+    assert out["review"] == "unsupported"
+    assert out["review_token"]
+    assert "write_vault" in out["message"]
+
+
+def test_a_dispatch_like_client_gets_a_token_that_can_write(tmp_vault, monkeypatch):
+    """The unsupported path is not just a different message: its token is bound to
+    the draft and spends once, so the chat flow actually saves the note."""
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    review_gate.reset()
+    out = _review_seen_by(
+        {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}},
+        client_name="Dispatch",
+    )
+    written = _call("write_vault", {**out["draft"], "review_token": out["review_token"]})
+    assert not written.isError, written.content
+    assert json_of(written).get("uid")
+    again = _call("write_vault", {**out["draft"], "review_token": out["review_token"], "allow_duplicate": True})
+    assert again.isError                       # single use
+
+
+CARD = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
+
+
+@pytest.mark.parametrize("value", ["off", "OFF", " off ", "false", "no", "0"])
+def test_review_card_off_sends_any_declaring_client_to_the_chat_review(tmp_vault, monkeypatch, value):
+    """The general escape: a client that declares the card, shows none and is on no list.
+    The user, not the model, switches it to chat; the chat review still needs its token."""
+    from loci import review_gate
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    out = _review_seen_by(CARD, client_name="Some Future Host")
+    assert out["review"] == "unsupported" and out["review_token"]
+
+
+@pytest.mark.parametrize("value", ["auto", "on", "maybe", ""])
+def test_review_card_auto_or_unreadable_leaves_the_declaration_in_charge(tmp_vault, monkeypatch, value):
+    from loci import review_gate
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    assert _review_seen_by(CARD, client_name="Claude Desktop")["review"] == "shown"
+
+
+def test_review_card_is_read_from_the_config_file_and_the_env_var_wins(tmp_vault, monkeypatch, tmp_path):
+    from loci import review_gate
+    cfg = tmp_path / "config.yml"
+    monkeypatch.setenv("LOCI_CONFIG", str(cfg))
+    cfg.write_text("review_card: off\n", encoding="utf-8")       # YAML reads a bare off as False
+    assert review_gate.card_allowed() is False
+    assert _review_seen_by(CARD, client_name="Claude Desktop")["review"] == "unsupported"
+    cfg.write_text('review_card: "off"\n', encoding="utf-8")
+    assert review_gate.card_allowed() is False
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "auto")
+    assert review_gate.card_allowed() is True
+    cfg.write_text("review_card: auto\n", encoding="utf-8")
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR)
+    assert review_gate.card_allowed() is True
+
+
+def test_review_card_is_auto_when_nothing_sets_it(monkeypatch, tmp_path):
+    from loci import review_gate
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "none.yml"))
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    assert review_gate.card_allowed() is True
+
+
+def test_review_card_off_still_needs_the_token_to_save(tmp_vault, monkeypatch):
+    """off moves a client to the chat review; it is not a way around the review."""
+    from loci import review_gate
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "off")
+    review_gate.reset()
+    assert _call("write_vault", GOOD).isError
+    out = _review_seen_by(CARD, client_name="Claude Desktop")
+    assert not _call("write_vault", {**out["draft"], "review_token": out["review_token"]}).isError
+
+
+def test_a_shown_card_tells_the_model_what_the_user_does_when_no_card_appears():
+    for text in (server._REVIEW_SHOWN, server._REVIEW_SHOWN_DUPLICATE, server._REVIEW_SHOWN_WITH_ERRORS):
+        assert "review_card: off" in text and "LOCI_REVIEW_CARD" in text
+        assert "do not save around it" in text and "restart" in text
+
+
+@pytest.mark.parametrize("env, config, allowed", [
+    ("maybe", "off", True),        # a set env var decides, even when it is a typo
+    ("", "off", False),            # a blank one is ignored
+    ("   ", "off", False),
+    (None, "[off]", True),         # a list is not off
+    (None, "{a: off}", True),
+    (None, "0", False),
+    (None, "no", False),
+])
+def test_review_card_env_and_config_combinations(monkeypatch, tmp_path, env, config, allowed):
+    from loci import review_gate
+    cfg = tmp_path / "config.yml"
+    cfg.write_text(f"review_card: {config}\n", encoding="utf-8")
+    monkeypatch.setenv("LOCI_CONFIG", str(cfg))
+    if env is None:
+        monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    else:
+        monkeypatch.setenv(review_gate.CARD_ENV_VAR, env)
+    assert review_gate.card_allowed() is allowed
+
+
+def test_a_config_file_that_is_not_utf8_reads_as_unset(monkeypatch, tmp_path):
+    from loci import review_gate
+    cfg = tmp_path / "config.yml"
+    cfg.write_bytes(b"review_card: off\nreview_before_save: false\n\xff\xfe")
+    monkeypatch.setenv("LOCI_CONFIG", str(cfg))
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
+    assert review_gate.card_allowed() is True
+    assert review_gate.review_required() is True
 
 
 def test_a_host_that_cannot_render_is_told_to_confirm_in_chat(tmp_vault):
@@ -464,10 +612,18 @@ def test_the_messages_tell_the_model_what_to_say_about_a_stale_card_and_how_ofte
     assert "out of date" in server._REVIEW_SHOWN_WITH_ERRORS
 
 
+def test_the_russian_save_skill_also_passes_the_review_token_and_keeps_text_out_of_save_asset():
+    from loci.skill_assembly import SKILLS_DIR
+    for name in ("SKILL.md", "SKILL.ru-RU.md"):
+        text = (SKILLS_DIR / "loci-save" / name).read_text(encoding="utf-8")
+        assert "review_token" in text, name
+        assert "is_base64=<bool>" not in text, name     # text goes through propose_save, not save_asset
+
+
 def test_the_save_skill_tells_the_model_to_stop_at_the_card_and_what_to_do_after():
     text = api.read_skill("loci-save")
     step = text[text.index("loci__propose_save"):]
-    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all"):
+    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all", "review_token"):
         assert phrase in step, phrase
 
 
@@ -521,3 +677,21 @@ def test_a_request_to_preview_a_note_is_answered_with_the_card_not_chat_text():
     """The model once described the draft in chat when asked for a preview and only showed the card on a second ask."""
     assert "preview" in _tools()["propose_save"].description.lower()
     assert "the card is the preview" in api.read_skill("loci-save")
+
+
+def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():
+    """Claude Desktop skipped loci-save, called write_vault, and the review card never appeared."""
+    assert "propose_save" in server.INSTRUCTIONS and "write_vault" in server.INSTRUCTIONS
+    assert server.mcp.instructions == server.INSTRUCTIONS
+    description = _tools()["write_vault"].description
+    assert "propose_save" in description and "confirmed" in description
+
+
+def test_the_instructions_reach_the_client_in_the_handshake(tmp_vault):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return (await client.initialize()).instructions
+
+    assert "propose_save" in _run_async(run())

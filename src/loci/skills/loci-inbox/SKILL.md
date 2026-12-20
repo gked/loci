@@ -91,7 +91,9 @@ For each item returned:
 3. Call `loci__resolve_mentions` with the names in the content and link confirmed hits
    (loci-save Step 3) — batch the questions for the whole batch into one prompt
 4. Call `loci__write_vault` to save the node. If it returns `duplicate: true`, nothing was
-   written: ask whether to update the existing node or save anyway (`allow_duplicate=true`)
+   written: ask whether to update the existing node or save anyway (`allow_duplicate=true`).
+   If it is refused as needing review (a restart, or a long plan), call
+   `loci__get_inbox_content_batch()` again: for an approved plan it reopens the batch window.
 5. Call `loci__update_inbox_item(path=..., status="done", uid=<uid>)`
 
 Present a summary after each batch:

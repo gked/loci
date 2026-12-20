@@ -413,6 +413,7 @@ VAULT_FREE_TOOLS = {
     "read_skill",          # the packaged procedure; the overlay is optional (see below)
     "set_vault_root",      # the way out; guarding it would lock the door
     "read_meta",           # guards itself — every key but "config"
+    "begin_batch",         # opens a time window in memory; touches nothing on disk
 }
 
 
