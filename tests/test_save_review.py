@@ -221,7 +221,7 @@ def test_client_support_needs_the_extension_and_the_mime_type(card_on):
     assert server._client_supports_apps(_ctx({"io.modelcontextprotocol/ui": {}})) is False
 
 
-def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_render():
+def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_render(card_on):
     """Dispatch declares the UI extension but its phone app and desktop relay
     render no card. A "shown" result there would promise buttons the user never sees."""
     ok = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
@@ -237,7 +237,7 @@ def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_ren
     assert server._client_supports_apps(_ctx(ok, client_name="Claude Desktop")) is True
 
 
-def test_a_client_name_that_cannot_be_read_is_blank_and_the_declaration_decides(tmp_vault):
+def test_a_client_name_that_cannot_be_read_is_blank_and_the_declaration_decides(tmp_vault, card_on):
     assert server._client_name(object()) == ""
     assert server._client_name(None) == ""
     assert _review_seen_by(CARD, client_name="")["review"] == "shown"
