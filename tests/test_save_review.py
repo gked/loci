@@ -589,6 +589,35 @@ def test_with_the_card_off_a_rendering_client_is_not_offered_the_card(tmp_vault,
     assert server._client_supports_apps(_ctx(APPS)) is False
 
 
+def test_with_the_card_off_by_default_a_rendering_client_saves_through_chat(tmp_vault, card_off, monkeypatch):
+    """What every Claude Desktop install now does: no card, a chat token bound to the draft, one save."""
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    review_gate.reset()
+    out = _review_seen_by(APPS, client_name="Claude Desktop")
+    assert out["review"] == "unsupported" and out["review_token"]
+    assert _call("write_vault", GOOD).isError                          # no token: refused
+    written = _call("write_vault", {**out["draft"], "review_token": out["review_token"]})
+    assert not written.isError, written.content
+    assert json_of(written).get("uid")
+    again = _call("write_vault", {**out["draft"], "review_token": out["review_token"], "allow_duplicate": True})
+    assert again.isError                                               # single use
+
+
+@pytest.mark.parametrize("how", ["env", "config"])
+def test_turning_the_card_on_while_the_server_runs_waits_for_a_restart(tmp_vault, card_off, isolated_config, monkeypatch, how):
+    """Started off, propose_save has no view link in tools/list, so no host can draw the card:
+    the result must not say 'shown' until a restart links it."""
+    if how == "env":
+        monkeypatch.setenv(review_gate.CARD_ENV_VAR, "1")
+    else:
+        _write_config(isolated_config, "review_card: auto\n")
+    assert review_gate.card_allowed() is True                          # the setting itself is on
+    tools, out = _handshake(APPS)
+    assert not next(t for t in tools if t.name == "propose_save").meta
+    assert out["review"] == "unsupported" and out["review_token"]
+    assert server._client_supports_apps(_ctx(APPS)) is False
+
+
 def test_with_the_card_on_the_same_client_gets_the_link_and_the_card(tmp_vault, card_on):
     tools, out = _handshake(APPS)
     meta = next(t for t in tools if t.name == "propose_save").meta
@@ -891,7 +920,13 @@ def test_the_views_type_colours_are_the_apps():
 def test_a_request_to_preview_a_note_is_answered_with_the_card_not_chat_text():
     """The model once described the draft in chat when asked for a preview and only showed the card on a second ask."""
     assert "preview" in _tools()["propose_save"].description.lower()
-    assert "the card is the preview" in api.read_skill("loci-save")
+    assert 'On `review: "shown"` the card is the preview' in api.read_skill("loci-save")
+
+
+def test_with_the_card_off_by_default_the_skill_shows_the_draft_in_chat():
+    """Every client takes the 'unsupported' branch by default, and its message asks for the whole draft."""
+    skill = api.read_skill("loci-save")
+    assert "while the review card is off" in skill and "show the draft from `draft`" in skill
 
 
 def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():

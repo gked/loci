@@ -499,7 +499,8 @@ def propose_save(
     (like every tool here, the first call in an unseeded vault seeds its meta files).
 
     Call this whenever the user wants to see, preview or review a note before it is
-    saved: the card is the preview, so do not describe the draft in chat first.
+    saved. When the result says `review: "shown"` the card is the preview, so do not
+    describe the draft in chat as well.
 
     Takes the same fields as write_vault. Clients that can render it open a card
     showing the node as it will be stored, with Edit and Save buttons; the user
@@ -509,9 +510,8 @@ def propose_save(
     every client gets `review: "unsupported"`, so follow the result, not this paragraph.
     Other clients get `review: "unsupported"` and the draft, and the save goes
     through chat and write_vault with the `review_token` it returns. A client that declares the extension
-    but does not render the card (Dispatch's phone or relay, for example), or any
-    client when the user set `review_card: off`, is treated as unsupported; the server checks the client, not only its
-    declaration. When review is "shown", do not call write_vault yourself: stop
+    but does not render the card (Dispatch's phone or relay, for example) is treated as
+    unsupported too; the server checks the client, not only its declaration. When review is "shown", do not call write_vault yourself: stop
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,

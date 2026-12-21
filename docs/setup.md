@@ -374,11 +374,12 @@ that sets out to skip it. Set it to `false` to turn the check off.
 
 ### When an agent says a card is shown and you see none
 
-With `review_card: auto`, the server shows the card to any client that says it can render one. Some say so and
+With [`review_card: auto`](#review-card-experimental), the server shows the card to any client that says it can render one. Some say so and
 don't: Dispatch is known and handled already, but another client can do the same. Set
 `LOCI_REVIEW_CARD=off` in the `env` of that client's Loci MCP entry and restart it;
-that changes only that client. (`review_card: off` in `config.yml` changes every client,
-including Claude Desktop, whose card then says to confirm in the chat.) The agent shows
+that changes only that client. (`review_card: off` in `config.yml` moves every client,
+Claude Desktop included, to the chat review at once; restart the agent to stop the card
+being drawn at all. Until then a card may still appear and say to confirm in the chat.) The agent shows
 the draft in chat, and the save still needs the token from `propose_save`.
 
 ## Review card (experimental)
@@ -390,7 +391,9 @@ before it is saved; with `off`, every agent confirms a save in chat (and with
 review before save on, still saves with the token from `propose_save`). `on`,
 `true`, `yes` and `1` also mean `auto`; any other value means `off`, and a blank
 environment variable is ignored. Restart the agent after turning it on: the server
-decides at start-up whether to offer the card at all. See
+decides at start-up whether to offer the card at all. Turning it off works at once (every
+client moves to the chat review), but a card can still be drawn, saying to confirm in
+the chat, until the agent restarts. See
 [Reviewing a save before it is written](usage.md#reviewing-a-save-before-it-is-written).
 
 ---
