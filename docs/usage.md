@@ -88,7 +88,12 @@ drop the "loci".
 
 ### Reviewing a save before it is written
 
-In a client that renders MCP Apps (Claude Desktop is the first target; this is new and still
+> **Experimental, off by default.** Turn the card on with `review_card: auto` in
+> `config.yml` (or `LOCI_REVIEW_CARD=auto` in the MCP server's environment), then
+> restart the agent so it reloads Loci's tools. While it is off, every client
+> confirms in chat, as described at the end of this section.
+
+With the card on, in a client that renders MCP Apps (Claude Desktop is the first target; this is new and still
 being tried in real hosts), the agent
 calls `propose_save` instead of asking you to confirm in chat. It shows the node
 as it will be stored — title, type, summary, tags, the relations it will link,
@@ -107,10 +112,10 @@ so it can be undone like any other.
 The preview is not left to the agent's good will. With `review_before_save` on (the
 default, see [setup](setup.md#review-before-save)), the server refuses a
 `write_vault` that did not come through `propose_save`, so an agent that skips the
-preview gets an error that sends it back to it. In Claude Desktop the card holds
+preview gets an error that sends it back to it. With the card on, in Claude Desktop the card holds
 the save token and the agent gets none, outside a batch window (the inbox, a directory import). Set the option to `false` if you want saves without a preview.
 
-Other agents, and any client that does not render MCP Apps (Dispatch among them), get the draft as
+Other agents, any client that does not render MCP Apps (Dispatch among them), and every client while the card is off, get the draft as
 text (if a client claims the card but shows none, see
 [setup](setup.md#when-an-agent-says-a-card-is-shown-and-you-see-none)) and the confirmation happens in chat, as before. They save with a token from
 `propose_save`, and the note they save has to match the draft they showed; the server

@@ -358,7 +358,7 @@ An optional `review_before_save` key in `config.yml` (or the environment variabl
 `LOCI_REVIEW_BEFORE_SAVE`) takes `true` (the default) or `false`. With it on, the
 agent must show you a note before it is saved, and the server enforces this: a
 `write_vault` call that did not come through `propose_save` is refused with an
-error that says what to do. In Claude Desktop the review card holds the save token and the
+error that says what to do. With the [review card](#review-card-experimental) on, in Claude Desktop the card holds the save token and the
 agent is not given one, outside a batch window. In an agent that cannot show the card (including Dispatch, which declares
 the card but does not show it), the agent previews the note in chat and saves
 it with the token `propose_save` returned; the note it saves must be the note it
@@ -374,14 +374,24 @@ that sets out to skip it. Set it to `false` to turn the check off.
 
 ### When an agent says a card is shown and you see none
 
-The server shows the card to any client that says it can render one. Some say so and
+With `review_card: auto`, the server shows the card to any client that says it can render one. Some say so and
 don't: Dispatch is known and handled already, but another client can do the same. Set
 `LOCI_REVIEW_CARD=off` in the `env` of that client's Loci MCP entry and restart it;
 that changes only that client. (`review_card: off` in `config.yml` changes every client,
 including Claude Desktop, whose card then says to confirm in the chat.) The agent shows
-the draft in chat, and the save still needs the token from `propose_save`. `auto` (the
-default) leaves the choice to the client. A blank environment variable is ignored; any
-value other than `off` (or `false`, `no`, `0`) counts as `auto`.
+the draft in chat, and the save still needs the token from `propose_save`.
+
+## Review card (experimental)
+
+An optional `review_card` key in `config.yml` (or the environment variable
+`LOCI_REVIEW_CARD`, which wins) takes `off` (the default) or `auto`. With `auto`,
+a client that renders MCP Apps, such as Claude Desktop, shows a card with the note
+before it is saved; with `off`, every agent confirms a save in chat (and with
+review before save on, still saves with the token from `propose_save`). `on`,
+`true`, `yes` and `1` also mean `auto`; any other value means `off`, and a blank
+environment variable is ignored. Restart the agent after turning it on: the server
+decides at start-up whether to offer the card at all. See
+[Reviewing a save before it is written](usage.md#reviewing-a-save-before-it-is-written).
 
 ---
 
@@ -396,7 +406,7 @@ Read by `src/loci/mcp_server.py`:
 | `LOCI_CONFIG` | Path to the config file, overriding `~/.config/loci/config.yml` |
 | `LOCI_LANGUAGE` | `en` (default) or `ru-RU`, overriding `language` in the config file |
 | `LOCI_REVIEW_BEFORE_SAVE` | `true` (default) or `false`, overriding `review_before_save` in the config file |
-| `LOCI_REVIEW_CARD` | `auto` (default) or `off`, overriding `review_card` in the config file |
+| `LOCI_REVIEW_CARD` | `off` (default) or `auto`, overriding `review_card` in the config file. Read when the server starts, so restart the agent after turning it on |
 | `LOCI_PORT` | SSE only, default `8000` |
 | `LOCI_TOKEN` | SSE only, optional bearer auth |
 

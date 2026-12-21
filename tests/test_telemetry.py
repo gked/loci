@@ -10,6 +10,7 @@ import itertools
 import json
 import stat
 import sys
+import threading
 
 import anyio
 import pytest
@@ -17,6 +18,32 @@ from mcp.server.fastmcp import FastMCP
 from mcp.shared.memory import create_connected_server_and_client_session
 
 from loci import telemetry
+
+
+def _run_in_thread(runner, *args):
+    """Run `runner(*args)` (anyio.run or asyncio.run) on its own thread and return its result.
+
+    Not on the main thread: Playwright's sync API (tests/e2e/) keeps an event loop alive
+    there for the whole session, and both runners refuse to start beside it, so these tests
+    failed whenever the e2e suite ran in the same pytest process (`make test`). Same
+    approach as `_run_async` in tests/test_server.py.
+    """
+    box = {}
+
+    def target():
+        try:
+            box["value"] = runner(*args)
+        except BaseException as exc:      # re-raised on the calling thread
+            box["error"] = exc
+
+    t = threading.Thread(target=target, daemon=True)     # daemon: a hung session cannot stall exit
+    t.start()
+    t.join(timeout=60)
+    if t.is_alive():
+        pytest.fail("the event loop thread did not finish within 60 s")
+    if "error" in box:
+        raise box["error"]
+    return box.get("value")
 
 
 @pytest.fixture(autouse=True)
@@ -56,7 +83,7 @@ async def _use(srv: FastMCP, calls, out: list) -> None:
 
 def run_session(srv, calls):
     out: list = []
-    anyio.run(_use, srv, calls, out)
+    _run_in_thread(anyio.run, _use, srv, calls, out)
     return out
 
 
@@ -101,7 +128,7 @@ def test_enabling_mid_connection_does_not_fake_a_first_request(monkeypatch):
             monkeypatch.setenv(telemetry.ENV_VAR, "1")
             await client.call_tool("hello", {"name": "x"})
 
-    anyio.run(go)
+    _run_in_thread(anyio.run, go)
     (call,) = events()
     assert call["tool"] == "hello" and call["first"] is False
 
@@ -133,7 +160,7 @@ def test_gap_is_measured_between_requests(monkeypatch):
             clock["now"] += 5.0
             await client.call_tool("hello", {"name": "x"})
 
-    anyio.run(go)
+    _run_in_thread(anyio.run, go)
     call = [e for e in events() if e["method"] == "CallToolRequest"][0]
     assert call["gap_ms"] == 5000
 
@@ -168,7 +195,7 @@ def test_an_exception_from_the_handler_propagates_and_is_logged_as_failed(monkey
         raise ValueError("handler blew up")
 
     with pytest.raises(ValueError, match="handler blew up"):
-        asyncio.run(_bare_wrapper(bad)(_Req()))
+        _run_in_thread(asyncio.run, _bare_wrapper(bad)(_Req()))
     (e,) = events()
     assert e["ok"] is False and e["bytes"] == 0 and e["method"] == "FakeRequest"
 
@@ -180,7 +207,7 @@ def test_a_cancelled_request_is_not_logged_as_ok(monkeypatch):
         raise asyncio.CancelledError()
 
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(_bare_wrapper(cancelled)(_Req()))
+        _run_in_thread(asyncio.run, _bare_wrapper(cancelled)(_Req()))
     (e,) = events()
     assert e["ok"] is False
 
@@ -509,7 +536,7 @@ def test_mcps_own_nested_tool_list_call_is_not_logged(monkeypatch):
 
     server = type("S", (), {"request_context": None})()
     wrapped = telemetry.wrap_handler(server, types.ListToolsRequest, handler)
-    asyncio.run(wrapped(None))
+    _run_in_thread(asyncio.run, wrapped(None))
     assert events() == []  # nothing logged
     telemetry._known_tools.add("hello")
     assert telemetry._tool_name("hello") == "hello"
@@ -621,7 +648,7 @@ def test_over_sse_the_first_request_has_an_unknown_gap_via_attach(monkeypatch):
         return "hi"
 
     telemetry.attach(srv._mcp_server, "1", "sse")
-    anyio.run(_use, srv, [("hello", {})], [])
+    _run_in_thread(anyio.run, _use, srv, [("hello", {})], [])
     assert events()[0]["gap_ms"] is None
 
 

@@ -8,6 +8,10 @@ view that fetches anything is broken in Claude Desktop however it looks in a
 browser. Everything the view needs arrives through the host (tool results,
 `tools/call`), which is also what keeps it working with the separate MCP
 process rather than the web server.
+
+The review card is experimental and off by default (`review_card` in config.yml, read
+by `review_gate.card_allowed`). Off, `propose_save` carries no view link and every client
+confirms in chat.
 """
 from pathlib import Path
 
