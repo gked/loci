@@ -172,22 +172,38 @@ def _tools():
     return {t.name: t for t in server.mcp._tool_manager.list_tools()}
 
 
+def _restore_card_off(monkeypatch, tmp_path_factory):
+    """Put the server back to the default. The test may have set the env var or pointed LOCI_CONFIG
+    at a file saying auto, through the same monkeypatch, which is undone only after this teardown:
+    re-applying with those still in place would leave the card on for every later test."""
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path_factory.mktemp("card-off") / "config.yml"))
+    assert server.apply_review_card_setting() is False
+
+
 @pytest.fixture
-def card_on(monkeypatch):
+def card_on(monkeypatch, tmp_path_factory):
     """The review card is off by default; tests of the card turn it on, and put it back off."""
     monkeypatch.setenv(review_gate.CARD_ENV_VAR, "1")
     assert server.apply_review_card_setting() is True
     yield
-    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
-    server.apply_review_card_setting()
+    _restore_card_off(monkeypatch, tmp_path_factory)
 
 
 @pytest.fixture
-def card_off(monkeypatch):
+def card_off(monkeypatch, tmp_path_factory):
     monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
     assert server.apply_review_card_setting() is False
     yield
-    server.apply_review_card_setting()
+    _restore_card_off(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture(autouse=True)
+def the_server_ends_each_test_with_the_card_off():
+    """Guards the fixtures above: a test that leaves the card on would change every test after it."""
+    yield
+    assert server._review_card_on is False
+    assert not _tools()["propose_save"].meta
 
 
 def test_propose_save_is_a_tool_with_the_node_view_attached(card_on):
@@ -927,6 +943,14 @@ def test_with_the_card_off_by_default_the_skill_shows_the_draft_in_chat():
     """Every client takes the 'unsupported' branch by default, and its message asks for the whole draft."""
     skill = api.read_skill("loci-save")
     assert "while the review card is off" in skill and "show the draft from `draft`" in skill
+
+
+def test_the_russian_skill_says_the_same(monkeypatch):
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+    skill = api.read_skill("loci-save")
+    assert 'При `review: "shown"` карточка и есть предпросмотр' in skill
+    assert "Покажите черновик из `draft`" in skill
+    assert "пока карточка проверки выключена" in skill
 
 
 def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():

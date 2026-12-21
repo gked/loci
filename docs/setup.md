@@ -391,7 +391,7 @@ before it is saved; with `off`, every agent confirms a save in chat (and with
 review before save on, still saves with the token from `propose_save`). `on`,
 `true`, `yes` and `1` also mean `auto`; any other value means `off`, and a blank
 environment variable is ignored. Restart the agent after turning it on: the server
-decides at start-up whether to offer the card at all. Turning it off works at once (every
+decides at start-up whether to offer the card at all. Turning it off in `config.yml` works at once (every
 client moves to the chat review), but a card can still be drawn, saying to confirm in
 the chat, until the agent restarts. See
 [Reviewing a save before it is written](usage.md#reviewing-a-save-before-it-is-written).
