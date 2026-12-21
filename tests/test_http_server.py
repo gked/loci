@@ -109,6 +109,58 @@ class TestParseFileBinaryAsset:
         assert r["asset"]["content"] is None
 
 
+class _FakeGraph:
+    """The DiGraph node_neighbors() receives from graph.get(vr)."""
+
+    def __init__(self, known):
+        self._known = set(known)
+
+    def has_node(self, uid):
+        return uid in self._known
+
+
+class _FakeNeighborsModule:
+    """Stand-in for loci.tools.nx_graph at the HTTP boundary.
+
+    Mirrors the real call shape: get(vr) returns a graph object whose has_node
+    gates the 404, and the module-level neighbors(uid) returns the payload. If
+    the route were refactored to call g.neighbors(uid) (a NetworkX DiGraph has
+    a different neighbors), this fake raises AttributeError and fails.
+    """
+
+    def __init__(self, neighbors, known=()):
+        self._neighbors = neighbors
+        self._graph = _FakeGraph(known)
+
+    def get(self, vr):
+        return self._graph
+
+    def neighbors(self, uid):
+        return self._neighbors
+
+
+class TestNodeNeighbors:
+    """GET /api/nodes/{uid}/neighbors — the relations rail's data source."""
+
+    def test_returns_inbound_and_outbound_edges(self, client, monkeypatch):
+        edges = [
+            {"uid": "t0000001", "title": "Member One", "type": "task", "rel_type": "belongs-to", "direction": "in"},
+            {"uid": "t0000002", "title": "Member Two", "type": "task", "rel_type": "belongs-to", "direction": "in"},
+            {"uid": "o0000001", "title": "Parent", "type": "topic", "rel_type": "about", "direction": "out"},
+        ]
+        monkeypatch.setattr(http_server, "_vault_root", lambda: Path("/tmp/vault"))
+        monkeypatch.setattr(http_server, "graph", _FakeNeighborsModule(edges, known={"topic0001"}))
+        response = client.get("/api/nodes/topic0001/neighbors")
+        assert response.status_code == 200
+        assert response.json() == edges
+
+    def test_unknown_uid_is_a_404(self, client, monkeypatch):
+        monkeypatch.setattr(http_server, "_vault_root", lambda: Path("/tmp/vault"))
+        monkeypatch.setattr(http_server, "graph", _FakeNeighborsModule([], known=set()))
+        response = client.get("/api/nodes/nope0001/neighbors")
+        assert response.status_code == 404
+
+
 TOKEN = "test-token"
 
 

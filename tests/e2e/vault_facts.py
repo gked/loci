@@ -28,14 +28,14 @@ with a clear diff.** Update these constants, then re-run. To recompute:
 """
 
 # Total nodes in the graph, including the implicit ghost.
-TOTAL_GRAPH_NODES = 34
+TOTAL_GRAPH_NODES = 37
 
-# Nodes with a file on disk (base 27 + 6 overlay).
-TOTAL_FILES = 33
+# Nodes with a file on disk (base 27 + 9 overlay).
+TOTAL_FILES = 36
 
 # Rendered by default: active state AND has a path.
 # App.jsx filters archived and pathless nodes out of the index unless toggled.
-DEFAULT_VISIBLE = 32
+DEFAULT_VISIBLE = 35
 
 ARCHIVED_UIDS = ["e2e00001"]
 GHOST_UIDS = ["e2e0dead"]
@@ -53,6 +53,12 @@ USER_TYPE_PARENT = "procedure"
 # ontology, so no user ontology entry is involved). Also nests under USER_TYPE_PARENT.
 SKILL_UID = "e2e00006"
 SKILL_TYPE = "skill"
+
+# A topic with no outgoing edges that two tasks point belongs-to at. The e2e
+# relations spec opens it and asserts both tasks render as inbound items.
+TOPIC_WITH_MEMBERS_UID = "e2e00007"
+MEMBER_TASK_UIDS = ["e2e00008", "e2e00009"]
+MEMBER_TASK_TITLES = ["E2E Member Task One", "E2E Member Task Two"]
 # Rows in the parent's view: its own nodes plus every child type's.
 PARENT_VIEW_COUNT = 2  # the recipe and the skill
 
@@ -66,8 +72,8 @@ ASSET_CONTENT = "Sample asset content for the e2e suite.\n"
 # Counts among default-visible nodes, keyed as the UI's type filter uses them.
 TYPE_COUNTS = {
     "document": 16,
-    "task": 5,
-    "topic": 4,
+    "task": 7,
+    "topic": 5,
     "article": 3,
     "entity": 1,
     "project": 1,
@@ -79,7 +85,7 @@ TYPE_COUNTS = {
 # strip under the type chips). Every task and document carries a subtype since
 # ontology v2; these are the fixture's spread.
 SUBTYPE_COUNTS = {
-    "task": {"feature": 4, "chore": 1},
+    "task": {"feature": 6, "chore": 1},
     "document": {"note": 14, "spec": 2},
 }
 
@@ -113,6 +119,7 @@ OPENABLE_UIDS = [
     "ccc00001", "ccc00002",
     "ddd00001", "eee00001", "eee00002", "fff00001",
     "e2e00001", "e2e00002", "e2e00003", "e2e00004", "e2e00006",
+    "e2e00007", "e2e00008", "e2e00009",
 ]
 UNRESOLVABLE_UID_COUNT = 14
 

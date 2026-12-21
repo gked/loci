@@ -158,6 +158,8 @@ style-driven markup, so text selectors break on every design pass.
 | `node-detail-empty` | `NodeDetail.jsx` | shown while the node query is loading |
 | `node-title`, `node-body`, `node-frontmatter`, `node-back` | `NodeDetail.jsx` | — |
 | `fm-value` | `NodeDetail.jsx` | `data-field` |
+| `node-outbound-item` | `NodeDetail.jsx` | relations rail outbound item; carries `data-uid`, `data-rel-type` |
+| `node-inbound` / `node-inbound-item` | `NodeDetail.jsx` | relations rail inbound list (absent when empty); item carries `data-uid`, `data-rel-type` |
 | `node-asset` | `NodeDetail.jsx` | `data-mime`; only when the node resolves an asset |
 | `node-asset-content` | `NodeDetail.jsx` | inlined text asset body |
 | `command-palette`, `palette-input`, `palette-empty` | `CommandPalette.jsx` | — |

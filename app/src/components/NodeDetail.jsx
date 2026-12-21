@@ -257,7 +257,7 @@ export function NodeDetail({ node, neighbors, onOpenUid, onBack, onShowTopology,
 
           <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
             {outgoing.map((r, i) => (
-              <button key={i} onClick={() => onOpenUid(r.uid)} style={{
+              <button key={i} data-testid="node-outbound-item" data-uid={r.uid} data-rel-type={r.rel_type} onClick={() => onOpenUid(r.uid)} style={{
                 display: "flex", gap: 8, alignItems: "flex-start", padding: "7px 0",
                 border: 0, borderBottom: paper ? "0.5px dashed var(--t-paper-3)" : "0.5px dashed var(--t-rule)",
                 background: "transparent", color: "inherit", textAlign: "left",
@@ -284,9 +284,9 @@ export function NodeDetail({ node, neighbors, onOpenUid, onBack, onShowTopology,
                 letterSpacing: "0.18em", textTransform: "lowercase",
                 margin: "20px 0 10px",
               }}>{t("← nexus inbound")}</div>
-              <div style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12 }}>
+              <div data-testid="node-inbound" style={{ display: "flex", flexDirection: "column", gap: 5, fontSize: 12 }}>
                 {incoming.map((r, i) => (
-                  <button key={i} onClick={() => onOpenUid(r.uid)} style={{
+                  <button key={i} data-testid="node-inbound-item" data-uid={r.uid} data-rel-type={r.rel_type} onClick={() => onOpenUid(r.uid)} style={{
                     display: "flex", gap: 8, padding: "4px 0", alignItems: "center",
                     border: 0, background: "transparent", color: "inherit", textAlign: "left", cursor: "pointer",
                   }}>
