@@ -1904,13 +1904,27 @@ def history(path: str, limit: int = 20) -> list:
     Accepts a UID, absolute path or vault-relative path — also for a deleted node.
     A node that was renamed or moved shows the commits of all the paths it had.
     """
+    root = _vault_root()
+    # Record a rename or edit the watcher has not recorded yet, so the paths
+    # the node has had are known before they are looked up. snapshot_outside is
+    # race-safe on its own (the watcher calls it with no write lock too), and
+    # history is a read, so it must not block on another process's write.
+    if vault_history.snapshot_outside(root):
+        graph.invalidate()
     uid, (first, *others) = _history_node(path)
-    return vault_history.history(_vault_root(), first, limit, also=others, uid=uid)
+    return vault_history.history(root, first, limit, also=others, uid=uid)
 
 
 def diff(path: str, commit: str) -> str:
     """The change `commit` made to the node, as a unified diff."""
-    return _through_paths(path, lambda p: vault_history.diff(_vault_root(), commit, p))
+    root = _vault_root()
+    # Record a rename or edit the watcher has not recorded yet, so the paths
+    # the node has had are known before they are looked up. snapshot_outside is
+    # race-safe on its own (the watcher calls it with no write lock too), and
+    # diff is a read, so it must not block on another process's write.
+    if vault_history.snapshot_outside(root):
+        graph.invalidate()
+    return _through_paths(path, lambda p: vault_history.diff(root, commit, p))
 
 
 def _reindex_quietly(p: Path) -> bool:
