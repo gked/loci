@@ -304,9 +304,13 @@ def test_loci_save_step_2_requires_tag_dictionary_read(
     """
     text = skill_file.read_text(encoding="utf-8")
     step2 = text.split(step2_heading, 1)[1].split(step3_heading, 1)[0]
-    always = step2.split(only_when_needed, 1)[0]
+    always, marker, conditional = step2.partition(only_when_needed)
+    assert marker, (
+        f"Step 2 has no {only_when_needed!r} marker — expected a conditional list "
+        "to follow the mandatory reads"
+    )
     assert 'loci__read_meta(file="ontology")' in always
     assert 'loci__read_meta(file="tag-dictionary")' in always
-    assert 'loci__find_nodes(type="topic")' in step2
+    assert 'loci__find_nodes(type="topic")' in always
     # Mandatory now means the tag-dictionary is no longer in the conditional list.
-    assert "tag-dictionary" not in step2.split(only_when_needed, 1)[1]
+    assert "tag-dictionary" not in conditional, "tag-dictionary is still listed as conditional"
