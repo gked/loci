@@ -76,9 +76,11 @@ export function NodeDetail({ node, neighbors, onOpenUid, onBack, onShowTopology,
     >
       <Meridian visible={!paper}/>
       <Reticle/>
+      {/* The top-left/top-right corners repeated the engraved overline's
+          `genus · <type>` / `indicium · <uid>`, and sat over the toolbar.
+          Only the bottom two (`natum` / `renovatum`) carry new information,
+          so render just those. */}
       <Corners
-        tl={{ label: "genus", value: node.type }}
-        tr={{ label: "indicium", value: node.uid }}
         bl={{ label: "natum", value: (node.created_at || "").slice(0, 10) }}
         br={{ label: "renovatum", value: (node.updated_at || "").slice(0, 10) }}
       />

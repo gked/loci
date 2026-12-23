@@ -28,7 +28,7 @@ pytestmark = pytest.mark.skipif(
     reason="screenshot capture is opt-in — run `make screenshots`",
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[3]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 IMAGE_DIR = REPO_ROOT / "docs" / "images"
 
 # Deliberately a plain node with no asset. The asset-bearing overlay note

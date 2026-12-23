@@ -148,7 +148,10 @@ export function VaultIndex({ nodes, selectedUid, onOpen, section, onNav, types =
         <span>{t("updated")}</span>
       </div>
 
-      <div style={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+      {/* The scroll view reserves a bottom gutter so the last row clears the
+          bl/br corner annotations (`.corner` sits at bottom:14px, two lines
+          tall — roughly a 38px band). */}
+      <div style={{ flex: 1, minHeight: 0, overflowY: "auto", paddingBottom: "44px" }}>
         {displayNodes.map(n => {
           const isArchived = n.state === "archived";
           const isGhost = !n.path;

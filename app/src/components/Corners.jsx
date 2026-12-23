@@ -1,6 +1,6 @@
 export function Corners({ tl, tr, bl, br }) {
   const Cell = (pos, p) => p ? (
-    <div className={`corner ${pos}`}>
+    <div className={`corner ${pos}`} data-testid="corner" data-corner={pos}>
       {p.label && <i>{p.label}</i>}
       {p.value && <b>{p.value}</b>}
     </div>
