@@ -1284,6 +1284,15 @@ def test_history_of_a_vault_with_history_off_is_an_error_not_an_empty_list(tmp_v
         vault_history.history(tmp_vault, saved["path"])
 
 
+def test_the_history_and_diff_api_error_when_history_is_off(tmp_vault, monkeypatch):
+    saved = save("History One")
+    monkeypatch.setenv("LOCI_VAULT_HISTORY", "0")
+    with pytest.raises(vault_history.HistoryError, match="turned off"):
+        api.history(saved["uid"])
+    with pytest.raises(vault_history.HistoryError, match="turned off"):
+        api.diff(saved["uid"], saved["commit"])
+
+
 def test_restore_warns_when_the_type_is_unknown_now(tmp_vault):
     saved = save("History One")
     p = Path(saved["path"])
