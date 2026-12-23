@@ -28,14 +28,14 @@ with a clear diff.** Update these constants, then re-run. To recompute:
 """
 
 # Total nodes in the graph, including the implicit ghost.
-TOTAL_GRAPH_NODES = 37
+TOTAL_GRAPH_NODES = 38
 
-# Nodes with a file on disk (base 27 + 9 overlay).
-TOTAL_FILES = 36
+# Nodes with a file on disk (base 27 + 10 overlay).
+TOTAL_FILES = 37
 
 # Rendered by default: active state AND has a path.
 # App.jsx filters archived and pathless nodes out of the index unless toggled.
-DEFAULT_VISIBLE = 35
+DEFAULT_VISIBLE = 36
 
 ARCHIVED_UIDS = ["e2e00001"]
 GHOST_UIDS = ["e2e0dead"]
@@ -62,6 +62,11 @@ MEMBER_TASK_TITLES = ["E2E Member Task One", "E2E Member Task Two"]
 # Rows in the parent's view: its own nodes plus every child type's.
 PARENT_VIEW_COUNT = 2  # the recipe and the skill
 
+# The one bookmark node, added so the source_url link rendering has a fixture
+# to assert against. source_url is a required bookmark field.
+BOOKMARK_UID = "e2e00010"
+BOOKMARK_SOURCE_URL = "https://example.com/some-path"
+
 # The local asset carried by ASSET_UID. conftest writes ASSET_FILENAME with
 # ASSET_CONTENT into <loci_root>/assets/ so these cannot drift from the file.
 # api.get() emits an absolute path, so specs match on the filename only.
@@ -77,6 +82,7 @@ TYPE_COUNTS = {
     "article": 3,
     "entity": 1,
     "project": 1,
+    "bookmark": 1,
     "recipe": 1,
     "skill": 1,
 }
@@ -94,7 +100,7 @@ TAG_COUNTS = {
     "python": 7,
     "testing": 5,
     "ml": 4,
-    "e2e": 3,
+    "e2e": 4,
 }
 
 # ---------------------------------------------------------------------------
@@ -119,7 +125,7 @@ OPENABLE_UIDS = [
     "ccc00001", "ccc00002",
     "ddd00001", "eee00001", "eee00002", "fff00001",
     "e2e00001", "e2e00002", "e2e00003", "e2e00004", "e2e00006",
-    "e2e00007", "e2e00008", "e2e00009",
+    "e2e00007", "e2e00008", "e2e00009", "e2e00010",
 ]
 UNRESOLVABLE_UID_COUNT = 14
 
