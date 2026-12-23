@@ -247,3 +247,29 @@ def test_split_markdown_sections_rejoins_setext_chunks_exactly_and_within_budget
     assert "".join(chunk["text"] for chunk in chunks) == body
     assert all(len(chunk["text"]) <= 120 for chunk in chunks)
     assert all(chunk["heading_path"] == ["A setext heading"] for chunk in chunks)
+
+
+@pytest.mark.parametrize(
+    "non_paragraph",
+    ["> quote", "- item", "* item", "1. item", "***", "___", "| a | b |"],
+)
+def test_split_markdown_sections_does_not_title_a_setext_heading_from_a_non_paragraph(non_paragraph):
+    """A blockquote, list item, thematic break, or table row underlined by `---`
+    is not a setext heading — only a paragraph of text can be one."""
+    body = f"Real heading\n=====\n\n{non_paragraph}\n---\n\nAfter.\n"
+
+    chunks = split_markdown_sections(body, max_chars=1000)
+
+    assert [chunk["heading_path"] for chunk in chunks] == [["Real heading"]]
+    assert "".join(chunk["text"] for chunk in chunks) == body
+
+
+def test_split_markdown_sections_does_not_title_a_setext_heading_from_an_indented_code_line():
+    """A four-space-indented line is a code block, not a paragraph, so a `---`
+    under it is not a setext heading."""
+    body = "Real heading\n=====\n\n    code line\n---\n\nAfter.\n"
+
+    chunks = split_markdown_sections(body, max_chars=1000)
+
+    assert [chunk["heading_path"] for chunk in chunks] == [["Real heading"]]
+    assert "".join(chunk["text"] for chunk in chunks) == body

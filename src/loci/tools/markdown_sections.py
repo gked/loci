@@ -25,6 +25,14 @@ _FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 # overloaded — a frontmatter fence and a horizontal rule share it — so whether
 # it is a heading is decided by the preceding line, never by this line alone.
 _SETEXT_UNDERLINE = re.compile(r"^ {0,3}(=+|-+)[ \t]*$")
+# Only a paragraph can title a setext heading. These lines are something else —
+# a blockquote, list item, indented code block, thematic break, or GFM table row —
+# so an underline under one of them is not a heading.
+_BLOCKQUOTE = re.compile(r"^ {0,3}>")
+_LIST_ITEM = re.compile(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)")
+_INDENTED_CODE = re.compile(r"^(?: {4}|\t)")
+_THEMATIC_BREAK = re.compile(r"^ {0,3}(?:[ \t]*[*_-]){3,}[ \t]*$")
+_TABLE_ROW = re.compile(r"^ {0,3}\|")
 
 
 def _setext_level(line: str) -> int | None:
@@ -36,8 +44,9 @@ def _setext_level(line: str) -> int | None:
 
 
 def _is_setext_heading_text(line: str) -> bool:
-    """True when `line` may title a setext heading: non-blank and neither an ATX
-    heading, a fence line, nor an underline itself."""
+    """True when `line` may title a setext heading: a paragraph of text that is
+    not an ATX heading, a fence, an underline, a blockquote, a list item, an
+    indented code line, a thematic break, or a table row."""
     stripped = line.rstrip("\r\n")
     if not stripped.strip():
         return False
@@ -46,6 +55,16 @@ def _is_setext_heading_text(line: str) -> bool:
     if _FENCE.match(stripped):
         return False
     if _SETEXT_UNDERLINE.match(stripped):
+        return False
+    if _BLOCKQUOTE.match(stripped):
+        return False
+    if _LIST_ITEM.match(stripped):
+        return False
+    if _INDENTED_CODE.match(stripped):
+        return False
+    if _THEMATIC_BREAK.match(stripped):
+        return False
+    if _TABLE_ROW.match(stripped):
         return False
     return True
 

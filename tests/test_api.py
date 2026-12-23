@@ -11,6 +11,7 @@ import pytest
 from pathlib import Path
 
 from loci import api
+from loci.tools import vault_history
 from loci.tools.frontmatter import split_frontmatter
 # ---------------------------------------------------------------------------
 # Helpers
@@ -743,6 +744,30 @@ def test_get_context_does_not_misread_a_body_less_nodes_frontmatter_fence(tmp_va
     )
 
     outline = api.get_context("frontmatter-only.md", max_tokens=10)
+
+    assert outline["mode"] == "outline"
+    assert all(chunk["heading_path"] == [] for chunk in outline["chunks"])
+
+
+def test_get_context_history_does_not_misread_a_body_less_nodes_frontmatter_fence(
+    tmp_vault, monkeypatch
+):
+    """The history/commit path runs the same body-less `_node_chunks` branch, so
+    a body-less note read back at a commit must not turn its `---` fence into a
+    setext heading either."""
+    monkeypatch.setenv("LOCI_VAULT_HISTORY", "1")      # off by default in the suite
+    api.save(
+        type="document", title="Seed note", body="seed",
+        extra_fields={"status": "draft", "subtype": "note"},
+    )
+    (tmp_vault / "frontmatter-only.md").write_text(
+        "---\nuid: fmonly02\ntype: document\ntitle: Frontmatter only\n---",
+        encoding="utf-8",
+    )
+    commit = vault_history.snapshot_outside(tmp_vault)
+    assert commit
+
+    outline = api.get_context("frontmatter-only.md", max_tokens=10, commit=commit)
 
     assert outline["mode"] == "outline"
     assert all(chunk["heading_path"] == [] for chunk in outline["chunks"])
