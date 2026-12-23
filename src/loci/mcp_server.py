@@ -393,18 +393,19 @@ def _client_name(ctx) -> str:
 
 def _client_supports_apps(ctx) -> bool:
     """
-    True when the connected client declared the MCP Apps extension and can render
-    `text/html;profile=mcp-app`. A client that declares the extension but is a
-    known non-rendering surface (`_CLIENTS_WITHOUT_REVIEW_CARD`), or any client when the
-    user set `review_card: off`, is False, so the
-    server does not promise a card to a client known not to show it. Anything
-    unreadable is False: a host that cannot be shown to render must get the text flow.
+    True when the review card is on (`review_card: auto`, read at start-up by
+    `apply_review_card_setting` and again here) and the connected client declared
+    the MCP Apps extension and can render `text/html;profile=mcp-app`. A client that
+    declares the extension but is a known non-rendering surface
+    (`_CLIENTS_WITHOUT_REVIEW_CARD`) is False, so the server does not promise a card
+    to a client known not to show it. Anything unreadable is False: a host that
+    cannot be shown to render must get the text flow.
 
     The 1.x SDK has no helper for this and its ClientCapabilities has no
     `extensions` field, but it keeps unknown fields (`extra="allow"`), which is
     where a host's declaration lands.
     """
-    if not review_gate.card_allowed():
+    if not (_review_card_on and review_gate.card_allowed()):
         return False
     if any(name in _client_name(ctx) for name in _CLIENTS_WITHOUT_REVIEW_CARD):
         return False
@@ -423,6 +424,11 @@ def _client_supports_apps(ctx) -> bool:
 )
 def node_view() -> str:
     return node_view_html()
+
+
+# Kept so apply_review_card_setting can take the view out of resources/list while the card is
+# off (a host may list resources to the user) and put it back when it is on.
+_NODE_VIEW_RESOURCE = mcp._resource_manager._resources[NODE_VIEW_URI]
 
 
 _REVIEW_SHOWN = (
@@ -467,8 +473,12 @@ _REVIEW_UNSUPPORTED = (
 
 # Both forms of the view link: the nested one is current, the flat one is the deprecated spelling
 # that some hosts still read. A host that reads neither stays in text mode, with no error to show.
-@mcp.tool(meta={"ui": {"resourceUri": NODE_VIEW_URI}, "ui/resourceUri": NODE_VIEW_URI},
-          annotations=ToolAnnotations(readOnlyHint=True))
+# Attached by apply_review_card_setting only while the card is on: a host renders the view for any
+# tool that carries the link, whatever the result says.
+_PROPOSE_SAVE_UI_META = {"ui": {"resourceUri": NODE_VIEW_URI}, "ui/resourceUri": NODE_VIEW_URI}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def propose_save(
     type: str,
@@ -489,17 +499,19 @@ def propose_save(
     (like every tool here, the first call in an unseeded vault seeds its meta files).
 
     Call this whenever the user wants to see, preview or review a note before it is
-    saved: the card is the preview, so do not describe the draft in chat first.
+    saved. When the result says `review: "shown"` the card is the preview, so do not
+    describe the draft in chat as well.
 
     Takes the same fields as write_vault. Clients that can render it open a card
     showing the node as it will be stored, with Edit and Save buttons; the user
     saves (or edits, then saves) there, and a message normally tells you what happened (if the
     user says they saved and none arrived, read the node back to check).
+    The card is experimental and off unless the user has turned it on; while it is off
+    every client gets `review: "unsupported"`, so follow the result, not this paragraph.
     Other clients get `review: "unsupported"` and the draft, and the save goes
     through chat and write_vault with the `review_token` it returns. A client that declares the extension
-    but does not render the card (Dispatch's phone or relay, for example), or any
-    client when the user set `review_card: off`, is treated as unsupported; the server checks the client, not only its
-    declaration. When review is "shown", do not call write_vault yourself: stop
+    but does not render the card (Dispatch's phone or relay, for example) is treated as
+    unsupported too; the server checks the client, not only its declaration. When review is "shown", do not call write_vault yourself: stop
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
@@ -557,6 +569,40 @@ def begin_batch(reason: str) -> dict:
     """
     seconds = review_gate.begin_batch()
     return {"window_minutes": seconds // 60, "reason": reason}
+
+
+_review_card_on = False
+
+
+def apply_review_card_setting() -> bool:
+    """
+    Turn the review card on or off for this server from `review_gate.card_allowed()`,
+    and return the result. On, propose_save links the node view and a client that
+    renders MCP Apps gets the card; off, the link is gone and every client gets
+    the chat confirmation, and the view itself is not listed as a resource.
+
+    Runs once, at import (which is start-up for loci-mcp), not per call: hosts read the tool list once,
+    so a tool's view link cannot change under a running connection. Changing the
+    setting takes a restart of the agent (which restarts loci-mcp). `_client_supports_apps`
+    reads the setting again on every call, so turning it off in config.yml while the server
+    runs moves clients to the chat review at once; turning it on needs the restart.
+    """
+    global _review_card_on
+    _review_card_on = review_gate.card_allowed()
+    # Relies on FastMCP reading Tool.meta and its resource table on every list request (mcp 1.x);
+    # the handshake tests in tests/test_save_review.py check both directions over the wire.
+    mcp._tool_manager.get_tool("propose_save").meta = (
+        {**_PROPOSE_SAVE_UI_META, "ui": dict(_PROPOSE_SAVE_UI_META["ui"])} if _review_card_on else None
+    )
+    resources = mcp._resource_manager._resources
+    if _review_card_on:
+        resources[NODE_VIEW_URI] = _NODE_VIEW_RESOURCE
+    else:
+        resources.pop(NODE_VIEW_URI, None)
+    return _review_card_on
+
+
+apply_review_card_setting()
 
 
 @mcp.tool()

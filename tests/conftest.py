@@ -33,6 +33,9 @@ FIXTURE_VAULT = Path(__file__).parent / "fixtures" / "vault"
 _CONFIG_DIR = Path(tempfile.mkdtemp(prefix="loci-test-config-"))
 os.environ["LOCI_CONFIG"] = str(_CONFIG_DIR / "config.yml")
 atexit.register(shutil.rmtree, _CONFIG_DIR, ignore_errors=True)
+# The review card is decided once, when loci.mcp_server is imported. A developer's own
+# LOCI_REVIEW_CARD must not decide it for the suite: tests that need the card turn it on.
+os.environ.pop("LOCI_REVIEW_CARD", None)
 
 from loci.tools import nx_graph as _nx_graph  # noqa: E402  (must follow the LOCI_CONFIG assignment above)
 from loci.tools.type_registry import reset_registry as _reset_type_registry  # noqa: E402

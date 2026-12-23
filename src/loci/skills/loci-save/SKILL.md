@@ -192,14 +192,14 @@ title, present candidates grouped by type, and patch the topic with the confirme
 ### 🔒 Step 4 — Confirm and write
 
 **Always, when the tool exists: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). Follow its
-`message`. Use it for any "preview" or "show me first": the card is the preview, not chat text. On
-`review: "shown"` the card (Edit and Save) is the confirmation:
+`message`. Use it for any "preview" or "show me first".
+On `review: "shown"` the card is the preview, not chat text, and the card (Edit and Save) is the confirmation:
 - Say the draft is ready, then stop. Never call `loci__write_vault` yourself; leave a duplicate to the card.
 - The message that follows says what they changed: trust it over your draft (`loci__read_vault` for the
   body). "A save that went through after all" means that node is written: report it.
 - A chat reply instead is feedback: revise and call `loci__propose_save` again (say the earlier card
   is out of date and not to click it), or drop the draft. Fix `errors` once, then show what remains.
-On `review: "unsupported"`, or if the tool is missing, confirm in chat: call `loci__read_meta(file="config")` for `vault_root` and show the intended location:
+On `review: "unsupported"` (every client while the review card is off, the default), or if the tool is missing, confirm in chat: show the draft from `draft` (title, type, summary, tags, relations, body), then call `loci__read_meta(file="config")` for `vault_root` and show the intended location:
 ```
 Save to: <vault_root>/<generated-filename>
 Proceed? [yes / no / change location]

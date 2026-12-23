@@ -31,10 +31,12 @@ model can open on purpose, no more; it exists so batches are not blocked.
 Setting: `review_before_save` in config.yml or LOCI_REVIEW_BEFORE_SAVE, default on.
 
 A second setting, `review_card` (LOCI_REVIEW_CARD), says whether the card may be used
-at all: `auto` (the default) shows it to a client that declares MCP Apps support,
-`off` sends every client through the chat review. It exists because a client's
-declaration can be wrong (Dispatch declares the card and does not show it): the user,
-not the model, switches such a client to chat, usually in that client's own MCP entry.
+at all: `off` (the default; the card is experimental) sends every client through the chat
+review, `auto` shows it to a client that declares MCP Apps support. `off` is also how a
+user moves one client whose declaration is wrong (it declares the card and does not show
+it) to chat: LOCI_REVIEW_CARD=off in that client's own MCP entry. loci-mcp reads it once at
+start-up to decide whether propose_save links the card at all (mcp_server's
+apply_review_card_setting), and again on every call.
 """
 
 from __future__ import annotations
@@ -108,17 +110,23 @@ def review_required() -> bool:
     return True
 
 
+_CARD_ON = {"auto", "on", "true", "yes", "1"}
+
+
 def card_allowed() -> bool:
-    """False when `review_card` is `off`. The env var decides if it is set to anything but blank,
-    else config.yml, else `auto`. A value that is neither off nor blank (a typo, a list) is `auto`:
-    the client's declaration decides. `off` only ever moves a client to the chat review, which
-    still needs a token, so no value can open a door."""
+    """True when `review_card` is `auto` (or `on`, `true`, `yes`, `1`). The env var decides if
+    it is set to anything but blank, else config.yml, else off: the card is experimental.
+    Any other value (`off`, a typo, a list) is off. Off only ever moves a client to the chat
+    review, which still needs a token, so no value can open a door."""
     for raw in (os.environ.get(CARD_ENV_VAR), _config_value(CARD_CONFIG_KEY)):
         if raw is None or (isinstance(raw, str) and not raw.strip()):
             continue
-        value = raw.strip().lower() if isinstance(raw, str) else raw
-        return not (isinstance(value, (str, bool, int, float)) and value in ("off", "false", "no", "0", False))
-    return True
+        if isinstance(raw, bool):           # YAML reads a bare on/off/true/false/yes/no as a bool
+            return raw
+        if isinstance(raw, int):
+            return raw == 1
+        return isinstance(raw, str) and raw.strip().lower() in _CARD_ON
+    return False
 
 
 def _normalize(fields: dict) -> dict:

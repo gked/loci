@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import pytest
 
 from loci import api, mcp_server as server
+from loci import review_gate
 from loci.mcp_apps import NODE_VIEW_URI, UI_MIME, node_view_html
 
 GOOD = dict(
@@ -171,7 +172,41 @@ def _tools():
     return {t.name: t for t in server.mcp._tool_manager.list_tools()}
 
 
-def test_propose_save_is_a_tool_with_the_node_view_attached():
+def _restore_card_off(monkeypatch, tmp_path_factory):
+    """Put the server back to the default. The test may have set the env var or pointed LOCI_CONFIG
+    at a file saying auto, through the same monkeypatch, which is undone only after this teardown:
+    re-applying with those still in place would leave the card on for every later test."""
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path_factory.mktemp("card-off") / "config.yml"))
+    assert server.apply_review_card_setting() is False
+
+
+@pytest.fixture
+def card_on(monkeypatch, tmp_path_factory):
+    """The review card is off by default; tests of the card turn it on, and put it back off."""
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "1")
+    assert server.apply_review_card_setting() is True
+    yield
+    _restore_card_off(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture
+def card_off(monkeypatch, tmp_path_factory):
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    assert server.apply_review_card_setting() is False
+    yield
+    _restore_card_off(monkeypatch, tmp_path_factory)
+
+
+@pytest.fixture(autouse=True)
+def the_server_ends_each_test_with_the_card_off():
+    """Guards the fixtures above: a test that leaves the card on would change every test after it."""
+    yield
+    assert server._review_card_on is False
+    assert not _tools()["propose_save"].meta
+
+
+def test_propose_save_is_a_tool_with_the_node_view_attached(card_on):
     tool = _tools()["propose_save"]
     assert tool.meta["ui"]["resourceUri"] == NODE_VIEW_URI
 
@@ -193,7 +228,7 @@ def _ctx(extensions, client_name="probe"):
         capabilities=caps, clientInfo=client_info)))
 
 
-def test_client_support_needs_the_extension_and_the_mime_type():
+def test_client_support_needs_the_extension_and_the_mime_type(card_on):
     ok = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
     assert server._client_supports_apps(_ctx(ok)) is True
     assert server._client_supports_apps(_ctx(None)) is False
@@ -202,7 +237,7 @@ def test_client_support_needs_the_extension_and_the_mime_type():
     assert server._client_supports_apps(_ctx({"io.modelcontextprotocol/ui": {}})) is False
 
 
-def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_render():
+def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_render(card_on):
     """Dispatch declares the UI extension but its phone app and desktop relay
     render no card. A "shown" result there would promise buttons the user never sees."""
     ok = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
@@ -218,7 +253,7 @@ def test_client_support_is_false_for_a_client_that_declares_the_but_does_not_ren
     assert server._client_supports_apps(_ctx(ok, client_name="Claude Desktop")) is True
 
 
-def test_a_client_name_that_cannot_be_read_is_blank_and_the_declaration_decides(tmp_vault):
+def test_a_client_name_that_cannot_be_read_is_blank_and_the_declaration_decides(tmp_vault, card_on):
     assert server._client_name(object()) == ""
     assert server._client_name(None) == ""
     assert _review_seen_by(CARD, client_name="")["review"] == "shown"
@@ -239,9 +274,9 @@ def _call(name, args):
     return _run_async(run())
 
 
-def _review_seen_by(extensions, client_name="probe"):
-    """The whole result as a client sees it after a real initialize handshake declaring
-    `extensions`.
+def _handshake(extensions, client_name="probe"):
+    """[tools/list, propose_save result] as a client sees them after a real initialize handshake
+    declaring `extensions`.
 
     The other tests fake the request context; this is the one that proves the whole chain: the
     declaration crosses the wire, FastMCP hands the tool its Context, and the tool reads it."""
@@ -263,10 +298,16 @@ def _review_seen_by(extensions, client_name="probe"):
                             protocolVersion=types.LATEST_PROTOCOL_VERSION, capabilities=caps,
                             clientInfo=types.Implementation(name=client_name, version="0")))), types.InitializeResult)
                     await session.send_notification(types.ClientNotification(types.InitializedNotification()))
+                    out.append((await session.list_tools()).tools)
                     out.append((await session.call_tool("propose_save", GOOD)).structuredContent)
                     tg.cancel_scope.cancel()
-        return out[0]
+        return out
     return _run_async(run())
+
+
+def _review_seen_by(extensions, client_name="probe"):
+    """The whole propose_save result as a client sees it after a real handshake."""
+    return _handshake(extensions, client_name)[1]
 
 
 @pytest.mark.parametrize("extensions, expected", [
@@ -275,11 +316,11 @@ def _review_seen_by(extensions, client_name="probe"):
     ({"io.modelcontextprotocol/ui": {"mimeTypes": ["text/html"]}}, "unsupported"),
     ({"some.other/extension": {}}, "unsupported"),
 ])
-def test_the_card_is_offered_only_to_a_client_that_declared_it_in_the_handshake(tmp_vault, extensions, expected):
+def test_the_card_is_offered_only_to_a_client_that_declared_it_in_the_handshake(tmp_vault, card_on, extensions, expected):
     assert _review_seen_by(extensions)["review"] == expected
 
 
-def test_a_client_that_declares_the_but_does_not_render_gets_the_chat_flow(tmp_vault):
+def test_a_client_that_declares_the_but_does_not_render_gets_the_chat_flow(tmp_vault, card_on):
     """Dispatch declares the MCP Apps extension, but its phone app and desktop relay
     render no card. The server must not say 'shown'; it must offer the chat flow with
     a review_token the model can use."""
@@ -292,7 +333,7 @@ def test_a_client_that_declares_the_but_does_not_render_gets_the_chat_flow(tmp_v
     assert "write_vault" in out["message"]
 
 
-def test_a_dispatch_like_client_gets_a_token_that_can_write(tmp_vault, monkeypatch):
+def test_a_dispatch_like_client_gets_a_token_that_can_write(tmp_vault, card_on, monkeypatch):
     """The unsupported path is not just a different message: its token is bound to
     the draft and spends once, so the chat flow actually saves the note."""
     from loci import review_gate
@@ -314,7 +355,7 @@ CARD = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
 
 
 @pytest.mark.parametrize("value", ["off", "OFF", " off ", "false", "no", "0"])
-def test_review_card_off_sends_any_declaring_client_to_the_chat_review(tmp_vault, monkeypatch, value):
+def test_review_card_off_sends_any_declaring_client_to_the_chat_review(tmp_vault, card_on, monkeypatch, value):
     """The general escape: a client that declares the card, shows none and is on no list.
     The user, not the model, switches it to chat; the chat review still needs its token."""
     from loci import review_gate
@@ -323,15 +364,26 @@ def test_review_card_off_sends_any_declaring_client_to_the_chat_review(tmp_vault
     assert out["review"] == "unsupported" and out["review_token"]
 
 
-@pytest.mark.parametrize("value", ["auto", "on", "maybe", ""])
-def test_review_card_auto_or_unreadable_leaves_the_declaration_in_charge(tmp_vault, monkeypatch, value):
+@pytest.mark.parametrize("value", ["auto", "AUTO", " on ", "true", "yes", "1"])
+def test_review_card_auto_leaves_the_declaration_in_charge(tmp_vault, card_on, monkeypatch, value):
     from loci import review_gate
     monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
     assert _review_seen_by(CARD, client_name="Claude Desktop")["review"] == "shown"
 
 
-def test_review_card_is_read_from_the_config_file_and_the_env_var_wins(tmp_vault, monkeypatch, tmp_path):
+@pytest.mark.parametrize("value", ["maybe", "", "   "])
+def test_review_card_unreadable_or_blank_is_off(tmp_vault, card_on, monkeypatch, value):
+    """A typo is off, not auto: the card is experimental. A blank variable falls through to
+    config.yml, and with nothing there the card is off too."""
     from loci import review_gate
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    out = _review_seen_by(CARD, client_name="Claude Desktop")
+    assert out["review"] == "unsupported" and out["review_token"]
+
+
+def test_review_card_is_read_from_the_config_file_and_the_env_var_wins(tmp_vault, card_on, monkeypatch, tmp_path):
+    from loci import review_gate
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR)        # card_on started the server with it on
     cfg = tmp_path / "config.yml"
     monkeypatch.setenv("LOCI_CONFIG", str(cfg))
     cfg.write_text("review_card: off\n", encoding="utf-8")       # YAML reads a bare off as False
@@ -346,14 +398,14 @@ def test_review_card_is_read_from_the_config_file_and_the_env_var_wins(tmp_vault
     assert review_gate.card_allowed() is True
 
 
-def test_review_card_is_auto_when_nothing_sets_it(monkeypatch, tmp_path):
+def test_review_card_is_off_when_nothing_sets_it(monkeypatch, tmp_path):
     from loci import review_gate
     monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "none.yml"))
     monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
-    assert review_gate.card_allowed() is True
+    assert review_gate.card_allowed() is False
 
 
-def test_review_card_off_still_needs_the_token_to_save(tmp_vault, monkeypatch):
+def test_review_card_off_still_needs_the_token_to_save(tmp_vault, card_on, monkeypatch):
     """off moves a client to the chat review; it is not a way around the review."""
     from loci import review_gate
     monkeypatch.setenv(review_gate.ENV_VAR, "1")
@@ -371,11 +423,15 @@ def test_a_shown_card_tells_the_model_what_the_user_does_when_no_card_appears():
 
 
 @pytest.mark.parametrize("env, config, allowed", [
-    ("maybe", "off", True),        # a set env var decides, even when it is a typo
-    ("", "off", False),            # a blank one is ignored
-    ("   ", "off", False),
-    (None, "[off]", True),         # a list is not off
-    (None, "{a: off}", True),
+    ("maybe", "auto", False),      # a set env var decides, even when it is a typo (off)
+    ("auto", "off", True),
+    ("", "auto", True),            # a blank one is ignored
+    ("   ", "auto", True),
+    ("", "off", False),
+    (None, "[auto]", False),       # a list is not auto
+    (None, "{a: auto}", False),
+    (None, "auto", True),
+    (None, "1", True),
     (None, "0", False),
     (None, "no", False),
 ])
@@ -394,12 +450,216 @@ def test_review_card_env_and_config_combinations(monkeypatch, tmp_path, env, con
 def test_a_config_file_that_is_not_utf8_reads_as_unset(monkeypatch, tmp_path):
     from loci import review_gate
     cfg = tmp_path / "config.yml"
-    cfg.write_bytes(b"review_card: off\nreview_before_save: false\n\xff\xfe")
+    cfg.write_bytes(b"review_card: auto\nreview_before_save: false\n\xff\xfe")
     monkeypatch.setenv("LOCI_CONFIG", str(cfg))
     monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
     monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
-    assert review_gate.card_allowed() is True
+    assert review_gate.card_allowed() is False
     assert review_gate.review_required() is True
+
+
+# ---------------------------------------------------------------------------
+# the review_card setting: off by default
+# ---------------------------------------------------------------------------
+
+APPS = {"io.modelcontextprotocol/ui": {"mimeTypes": [UI_MIME]}}
+
+
+def _write_config(isolated_config, text):
+    isolated_config.write_text(text, encoding="utf-8")
+
+
+def test_the_card_is_off_when_nothing_turns_it_on(monkeypatch):
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    assert review_gate.card_allowed() is False
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("1", True), ("true", True), (" ON ", True), ("yes", True), ("auto", True),
+    ("0", False), ("false", False), ("off", False), ("no", False),
+])
+def test_the_environment_turns_the_card_on_or_off(monkeypatch, value, expected):
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    assert review_gate.card_allowed() is expected
+
+
+@pytest.mark.parametrize("line, expected", [
+    ("review_card: true\n", True),
+    ("review_card: on\n", True),
+    ("review_card: auto\n", True),
+    ("review_card: off\n", False),
+    ("review_card: false\n", False),
+    ("review_card: maybe\n", False),       # a typo is off, not an error
+    ("review_card: [true]\n", False),
+    ("language: en\n", False),
+    ("- not a mapping\n", False),
+    ("review_card: [unclosed\n", False),    # unparseable YAML is off, not an error
+])
+def test_config_yml_turns_the_card_on(monkeypatch, isolated_config, line, expected):
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    _write_config(isolated_config, line)
+    assert review_gate.card_allowed() is expected
+
+
+def test_the_environment_wins_over_config_yml(monkeypatch, isolated_config):
+    _write_config(isolated_config, "review_card: true\n")
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "0")
+    assert review_gate.card_allowed() is False
+    _write_config(isolated_config, "review_card: false\n")
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "1")
+    assert review_gate.card_allowed() is True
+
+
+def test_an_unrecognised_environment_value_is_off_even_over_config_yml(monkeypatch, isolated_config):
+    _write_config(isolated_config, "review_card: auto\n")
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, "perhaps")
+    assert review_gate.card_allowed() is False
+
+
+def test_the_card_is_read_from_config_yml_even_with_a_vault_root_in_the_environment(monkeypatch, isolated_config, tmp_vault):
+    """load_config() hides every key but the vault root when LOCI_VAULT_ROOT is set."""
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    _write_config(isolated_config, "review_card: true\n")
+    assert review_gate.card_allowed() is True
+
+
+def test_with_the_card_off_propose_save_carries_no_view_link(card_off):
+    """A host renders the view for any tool that links it, whatever the result says."""
+    assert _tools()["propose_save"].meta is None
+
+
+@pytest.mark.parametrize("value", ["0", "false", "no", "off", " OFF "])
+def test_the_environment_turns_the_card_off_even_when_config_yml_turns_it_on(monkeypatch, isolated_config, value):
+    _write_config(isolated_config, "review_card: true\n")
+    monkeypatch.setenv(review_gate.CARD_ENV_VAR, value)
+    assert review_gate.card_allowed() is False
+
+
+@pytest.mark.parametrize("line, expected", [("review_card: 1\n", True), ("review_card: 0\n", False), ("review_card: 2\n", False)])
+def test_config_yml_takes_1_and_0_like_the_environment(monkeypatch, isolated_config, line, expected):
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    _write_config(isolated_config, line)
+    assert review_gate.card_allowed() is expected
+
+
+def test_a_config_that_is_not_utf8_leaves_the_card_off_and_does_not_raise(monkeypatch, isolated_config):
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    isolated_config.write_bytes("# caf\u00e9\nreview_card: true\n".encode("latin-1"))
+    assert review_gate.card_allowed() is False
+
+
+def test_a_config_that_cannot_be_opened_leaves_the_card_off(monkeypatch, tmp_path):
+    """A directory where the file should be: open() raises an OSError."""
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path))
+    assert review_gate.card_allowed() is False
+
+
+def _resources_listed():
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return [str(r.uri) for r in (await client.list_resources()).resources]
+    return _run_async(run())
+
+
+def test_with_the_card_off_the_view_is_not_listed_as_a_resource(card_off):
+    assert NODE_VIEW_URI not in _resources_listed()
+
+
+def test_with_the_card_on_the_view_is_listed_as_a_resource(card_on):
+    assert NODE_VIEW_URI in _resources_listed()
+
+
+@pytest.mark.parametrize("env, expected", [(None, False), ("1", True), ("0", False)])
+def test_the_setting_is_applied_when_the_server_starts(tmp_path, env, expected):
+    """Every other test applies the setting itself; this one checks a fresh import of the server,
+    including the default: no variable and no config file means off."""
+    import json as _json
+    import os as _os
+    import subprocess
+    import sys
+    code = ("import json; from loci import mcp_server as s; "
+            "t = s.mcp._tool_manager.get_tool('propose_save'); "
+            "print(json.dumps([s._review_card_on, t.meta, "
+            "s.NODE_VIEW_URI in s.mcp._resource_manager._resources]))")
+    child_env = {k: v for k, v in _os.environ.items() if k != review_gate.CARD_ENV_VAR}
+    child_env["LOCI_CONFIG"] = str(tmp_path / "missing" / "config.yml")
+    if env is not None:
+        child_env[review_gate.CARD_ENV_VAR] = env
+    out = subprocess.run([sys.executable, "-c", code], env=child_env, capture_output=True, text=True,
+                         check=True, timeout=120).stdout.strip().splitlines()[-1]
+    on, meta, listed = _json.loads(out)
+    assert on is expected
+    assert (meta or {}).get("ui", {}).get("resourceUri") == (NODE_VIEW_URI if expected else None)
+    assert listed is expected
+
+
+def test_with_the_card_off_a_rendering_client_is_not_offered_the_card(tmp_vault, card_off):
+    tools, out = _handshake(APPS)
+    meta = next(t for t in tools if t.name == "propose_save").meta or {}
+    assert "ui" not in meta and "ui/resourceUri" not in meta
+    assert out["review"] == "unsupported"
+    assert out["message"] == server._REVIEW_UNSUPPORTED
+    assert server._client_supports_apps(_ctx(APPS)) is False
+
+
+def test_with_the_card_off_by_default_a_rendering_client_saves_through_chat(tmp_vault, card_off, monkeypatch):
+    """What every Claude Desktop install now does: no card, a chat token bound to the draft, one save."""
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    review_gate.reset()
+    out = _review_seen_by(APPS, client_name="Claude Desktop")
+    assert out["review"] == "unsupported" and out["review_token"]
+    assert _call("write_vault", GOOD).isError                          # no token: refused
+    written = _call("write_vault", {**out["draft"], "review_token": out["review_token"]})
+    assert not written.isError, written.content
+    assert json_of(written).get("uid")
+    again = _call("write_vault", {**out["draft"], "review_token": out["review_token"], "allow_duplicate": True})
+    assert again.isError                                               # single use
+
+
+@pytest.mark.parametrize("how", ["env", "config"])
+def test_turning_the_card_on_while_the_server_runs_waits_for_a_restart(tmp_vault, card_off, isolated_config, monkeypatch, how):
+    """Started off, propose_save has no view link in tools/list, so no host can draw the card:
+    the result must not say 'shown' until a restart links it."""
+    if how == "env":
+        monkeypatch.setenv(review_gate.CARD_ENV_VAR, "1")
+    else:
+        _write_config(isolated_config, "review_card: auto\n")
+    assert review_gate.card_allowed() is True                          # the setting itself is on
+    tools, out = _handshake(APPS)
+    assert not next(t for t in tools if t.name == "propose_save").meta
+    assert out["review"] == "unsupported" and out["review_token"]
+    assert server._client_supports_apps(_ctx(APPS)) is False
+
+
+def test_with_the_card_on_the_same_client_gets_the_link_and_the_card(tmp_vault, card_on):
+    tools, out = _handshake(APPS)
+    meta = next(t for t in tools if t.name == "propose_save").meta
+    assert meta["ui"]["resourceUri"] == NODE_VIEW_URI
+    assert meta["ui/resourceUri"] == NODE_VIEW_URI
+    assert out["review"] == "shown"
+
+
+def test_the_setting_is_turned_on_from_config_yml_too(tmp_vault, isolated_config, monkeypatch):
+    monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
+    _write_config(isolated_config, "review_card: true\n")
+    try:
+        assert server.apply_review_card_setting() is True
+        assert _review_seen_by(APPS)["review"] == "shown"
+        _write_config(isolated_config, "review_card: false\n")
+        assert server.apply_review_card_setting() is False
+        assert _review_seen_by(APPS)["review"] == "unsupported"
+    finally:
+        isolated_config.write_text("", encoding="utf-8")
+        server.apply_review_card_setting()
+
+
+def test_turning_the_card_on_does_not_share_the_link_between_calls(card_on):
+    """The meta handed to the tool is a copy: a host-side mutation cannot leak into the constant."""
+    _tools()["propose_save"].meta["ui"]["resourceUri"] = "ui://elsewhere"
+    assert server._PROPOSE_SAVE_UI_META["ui"]["resourceUri"] == NODE_VIEW_URI
 
 
 def test_a_host_that_cannot_render_is_told_to_confirm_in_chat(tmp_vault):
@@ -443,7 +703,7 @@ def test_a_tag_that_repeats_the_type_is_warned_about_before_the_save(tmp_vault):
 # the view resource
 # ---------------------------------------------------------------------------
 
-def test_the_view_is_served_as_an_mcp_app_resource():
+def test_the_view_is_served_as_an_mcp_app_resource(card_on):
     from mcp.shared.memory import create_connected_server_and_client_session as connect
 
     async def run():
@@ -655,7 +915,7 @@ def test_the_errors_message_tells_the_model_what_the_card_can_and_cannot_fix():
     assert "Mention any `warnings`" in server._REVIEW_UNSUPPORTED
 
 
-def test_the_view_is_linked_by_both_spellings_of_the_resource_key():
+def test_the_view_is_linked_by_both_spellings_of_the_resource_key(card_on):
     meta = _tools()["propose_save"].meta
     assert meta["ui"]["resourceUri"] == meta["ui/resourceUri"] == server.NODE_VIEW_URI
 
@@ -676,7 +936,21 @@ def test_the_views_type_colours_are_the_apps():
 def test_a_request_to_preview_a_note_is_answered_with_the_card_not_chat_text():
     """The model once described the draft in chat when asked for a preview and only showed the card on a second ask."""
     assert "preview" in _tools()["propose_save"].description.lower()
-    assert "the card is the preview" in api.read_skill("loci-save")
+    assert 'On `review: "shown"` the card is the preview' in api.read_skill("loci-save")
+
+
+def test_with_the_card_off_by_default_the_skill_shows_the_draft_in_chat():
+    """Every client takes the 'unsupported' branch by default, and its message asks for the whole draft."""
+    skill = api.read_skill("loci-save")
+    assert "while the review card is off" in skill and "show the draft from `draft`" in skill
+
+
+def test_the_russian_skill_says_the_same(monkeypatch):
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+    skill = api.read_skill("loci-save")
+    assert 'При `review: "shown"` карточка и есть предпросмотр' in skill
+    assert "Покажите черновик из `draft`" in skill
+    assert "пока карточка проверки выключена" in skill
 
 
 def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():
