@@ -122,6 +122,29 @@ def test_large_pdf_routes_to_file_batch(stage_root):
     assert result["summary"]["total_content"] == 0
 
 
+def test_large_html_routes_to_file_batch(stage_root):
+    # The size guard applies to article suffixes too, not just documents.
+    _write_bytes_of_size(stage_root / "big.html", _ONE_MIB + 1)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "file"
+    assert result["summary"]["total_files"] == 1
+    assert result["summary"]["total_content"] == 0
+
+
+def test_file_exactly_one_mib_stays_content(stage_root):
+    # The threshold is a strict `>`: exactly 1 MiB is still text to extract.
+    _write_bytes_of_size(stage_root / "exact.md", _ONE_MIB)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "content"
+    assert items[0]["action"] == "save-document"
+    assert result["summary"]["total_content"] == 1
+    assert result["summary"]["total_files"] == 0
+
+
 def test_small_md_and_txt_stay_content_when_large_file_present(stage_root):
     # The >1MB threshold must not push small text files into the file bucket.
     (stage_root / "small.md").write_text("hi", encoding="utf-8")

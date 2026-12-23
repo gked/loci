@@ -11,7 +11,8 @@ from loci.tools.metadata_extractor import extract_metadata, MIME_TYPES
 
 EBOOK_SUFFIXES = frozenset({".epub", ".mobi", ".azw", ".azw3", ".djvu"})
 ARTICLE_SUFFIXES = frozenset({".html", ".htm", ".webarchive", ".mhtml"})
-DOCUMENT_SUFFIXES = frozenset({".md", ".txt", ".pdf"})
+# Text documents only: PDFs have their own branch below and are never "content".
+DOCUMENT_SUFFIXES = frozenset({".md", ".txt"})
 
 # Content extraction reads a file as UTF-8 text and hands the whole thing to the
 # model, so a file past this size is an opaque asset rather than text to extract.
@@ -26,6 +27,8 @@ def _ingest_asset_item(base: dict) -> dict:
         "category": "file",
         "action": "ingest-asset",
         "type": "asset",
+        # "book" is the least-wrong asset subtype for re-routed text/PDF files;
+        # no better value exists in the taxonomy.
         "subtype": "book",
     }
 
