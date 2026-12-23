@@ -270,6 +270,33 @@ def test_identical_files_merge_to_that_file(tmp_vault, as_computer):
     assert not copy.exists()
 
 
+def test_a_crlf_copy_matching_an_lf_original_merges(tmp_vault, as_computer):
+    """A sync tool on Windows can leave a CRLF copy of an LF original with the same
+    lines: the merge must see them as identical, and write LF."""
+    node, copy = diverge(tmp_vault, as_computer)
+    copy.write_text(node.read_text(encoding="utf-8", newline=""), newline="\r\n", encoding="utf-8")
+    assert b"\r\n" in copy.read_bytes()
+
+    described = node_merge.describe(tmp_vault, copy.name)
+    assert described["kind"] == "merged"
+
+    _resolve(tmp_vault, copy.name)
+    assert not copy.exists()
+    assert b"\r" not in node.read_bytes()
+
+
+def test_a_crlf_copy_with_one_real_difference_reports_only_that_clash(tmp_vault, as_computer):
+    """Line endings never count as edits: a CRLF copy that also really changed one
+    line reports exactly that one clash, not a whole-file clash."""
+    node, copy = diverge(tmp_vault, as_computer, a=BASE.replace("two", "mine"), b=BASE.replace("two", "theirs"))
+    copy.write_text(copy.read_text(encoding="utf-8", newline=""), newline="\r\n", encoding="utf-8")
+    assert b"\r\n" in copy.read_bytes()
+
+    described = node_merge.describe(tmp_vault, copy.name)
+    assert described["kind"] == "conflict"
+    assert [(c["a"], c["b"]) for c in described["clashes"]] == [("mine\n", "theirs\n")]
+
+
 def test_an_edit_beats_a_delete(tmp_vault, as_computer):
     node, copy = diverge(tmp_vault, as_computer, b=BASE + "edited\n")
     node.unlink()                                            # the other computer deleted it
