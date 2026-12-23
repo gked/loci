@@ -157,6 +157,7 @@ style-driven markup, so text selectors break on every design pass.
 | `node-detail` | `NodeDetail.jsx` | `data-uid` |
 | `node-detail-empty` | `NodeDetail.jsx` | shown while the node query is loading |
 | `node-title`, `node-body`, `node-frontmatter`, `node-back` | `NodeDetail.jsx` | — |
+| `corner` | `Corners.jsx` | `data-corner` (`tl`/`tr`/`bl`/`br`) — one per rendered corner annotation |
 | `fm-value` | `NodeDetail.jsx` | `data-field` |
 | `node-outbound-item` | `NodeDetail.jsx` | relations rail outbound item; carries `data-uid`, `data-rel-type` |
 | `node-inbound` / `node-inbound-item` | `NodeDetail.jsx` | relations rail inbound list (absent when empty); item carries `data-uid`, `data-rel-type` |
