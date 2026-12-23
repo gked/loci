@@ -2,6 +2,7 @@ import { Fragment } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { LocalFileLink, markdownUrlTransform, mdComponents } from "../lib/markdown.jsx";
+import { isExternalUrl } from "../lib/markdownLinks.js";
 import { TypeDot } from "./TypeDot.jsx";
 import { Corners } from "./Corners.jsx";
 import { Reticle } from "./Reticle.jsx";
@@ -17,6 +18,17 @@ function formatFieldVal(v) {
   return String(v);
 }
 
+function formatExtraValue(k, v) {
+  // source_url is an external URL by definition (bookmark/article provenance):
+  // render it as a clickable link that opens in a new tab, not as plain text.
+  if (k === "source_url" && typeof v === "string" && isExternalUrl(v)) {
+    return (
+      <a href={v} target="_blank" rel="noreferrer noopener">{v}</a>
+    );
+  }
+  return formatFieldVal(v);
+}
+
 function getFrontmatterRows(node) {
   const extra = Object.entries(node).filter(([k, v]) =>
     !KNOWN_FIELDS.has(k) && v != null && v !== "" && !(Array.isArray(v) && v.length === 0)
@@ -29,7 +41,7 @@ function getFrontmatterRows(node) {
     ["updated", (node.updated_at || "").slice(0, 10)],
     node.tags?.length    && ["tags",    node.tags.map(t => "#" + t).join(" ")],
     node.domains?.length && ["domains", node.domains.join(", ")],
-    ...extra.map(([k, v]) => [k, formatFieldVal(v)]),
+    ...extra.map(([k, v]) => [k, formatExtraValue(k, v)]),
   ].filter(Boolean);
 }
 

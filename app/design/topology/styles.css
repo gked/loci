@@ -628,3 +628,16 @@ button { font-family: inherit; }
 .canvas [data-testid="node-body"] a:hover { color: var(--t-fg); }
 .canvas.paper [data-testid="node-body"] a { color: var(--t-lapis-d); }
 .canvas.paper [data-testid="node-body"] a:hover { color: var(--t-ink); }
+
+/* The source_url value in the frontmatter grid is rendered as an external
+   link; style it like body links so it doesn't fall back to browser default
+   blue, which is unreadable on the navy canvas. */
+.canvas [data-testid="fm-value"] a {
+  color: var(--t-bronze);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.canvas [data-testid="fm-value"] a:hover { color: var(--t-fg); }
+.canvas.paper [data-testid="fm-value"] a { color: var(--t-lapis-d); }
+.canvas.paper [data-testid="fm-value"] a:hover { color: var(--t-ink); }
