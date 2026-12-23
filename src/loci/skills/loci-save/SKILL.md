@@ -111,10 +111,10 @@ Call `loci__generate_uid` for the UID.
 
 **Always** call `loci__read_meta(file="ontology")` before writing. It is the schema source of
 truth — required fields, optional fields, enum values. Skipping it causes silent write failures.
+**Always** call `loci__read_meta(file="tag-dictionary")` before writing tags: prefer existing tags over synonyms, and add new recurrent tags via `loci__write_meta` first. Before proposing a new `topic`, list existing ones with `loci__find_nodes(type="topic")` and prefer them — this only avoids a duplicate; Step 3 links content to existing topics.
+In the Step 4 chat draft, append `(new)` to any tag or topic that is not already in the vault, so the user can tell new from existing.
 
 Read these **only when needed**:
-- `tag-dictionary` — when tags matter for findability; prefer existing tags over synonyms, and
-  add new recurrent tags via `loci__write_meta` first.
 - `field-dictionary` — for complex objects (`relations`, `references`, entity archiving,
   temporal fields). Not a source for required/optional status or enums — that is ontology.
 - `relation-dictionary` and `relation-dictionary-user` — when choosing a non-default relation;
@@ -185,7 +185,7 @@ node saved without those links is a node the graph cannot find later.
 call. One hit → use its UID and add a `child-of` relation. Several → ask which. None → ask
 whether to create it first or save without a parent. After the save, offer: "Want me to scan
 existing vault content for items to link to this topic?" — on yes, `loci__search_vault` for the
-title, present candidates grouped by type, and patch the topic with the confirmed links.
+title, present candidates grouped by type, and patch the topic with the confirmed links. (Step 2 lists existing topics to avoid a duplicate; here you link to them.)
 
 ---
 

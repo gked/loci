@@ -272,3 +272,45 @@ def test_every_meta_key_a_skill_reads_exists(skill, tmp_vault):
         pytest.skip("reads no meta file")
     for key in sorted(keys):
         assert api.read_meta(key).strip(), f"{skill.parent.name} reads unknown meta key {key!r}"
+
+
+@pytest.mark.parametrize(
+    "skill_file, step2_heading, step3_heading, only_when_needed",
+    [
+        (
+            SKILLS_DIR / "loci-save" / "SKILL.md",
+            "### Step 2 — Generate frontmatter",
+            "### Step 3 — Resolve mentions and link",
+            "only when needed",
+        ),
+        (
+            SKILLS_DIR / "loci-save" / "SKILL.ru-RU.md",
+            "### Шаг 2 — Соберите frontmatter",
+            "### Шаг 3 — Найдите упоминания и свяжите их",
+            "только по необходимости",
+        ),
+    ],
+    ids=["en", "ru-RU"],
+)
+def test_loci_save_step_2_requires_tag_dictionary_read(
+    skill_file, step2_heading, step3_heading, only_when_needed
+):
+    """
+    Step 2 must make the tag-dictionary read mandatory — in the "Always" group
+    beside the ontology read — not a conditional "read only when needed". A
+    conditional read is how a save skipped the vocabulary and minted synonym
+    tags (or duplicate topics) that already existed. The same step must list
+    existing topics before proposing a new one.
+    """
+    text = skill_file.read_text(encoding="utf-8")
+    step2 = text.split(step2_heading, 1)[1].split(step3_heading, 1)[0]
+    always, marker, conditional = step2.partition(only_when_needed)
+    assert marker, (
+        f"Step 2 has no {only_when_needed!r} marker — expected a conditional list "
+        "to follow the mandatory reads"
+    )
+    assert 'loci__read_meta(file="ontology")' in always
+    assert 'loci__read_meta(file="tag-dictionary")' in always
+    assert 'loci__find_nodes(type="topic")' in always
+    # Mandatory now means the tag-dictionary is no longer in the conditional list.
+    assert "tag-dictionary" not in conditional, "tag-dictionary is still listed as conditional"
