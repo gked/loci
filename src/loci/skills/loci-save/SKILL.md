@@ -111,10 +111,10 @@ Call `loci__generate_uid` for the UID.
 
 **Always** call `loci__read_meta(file="ontology")` before writing. It is the schema source of
 truth — required fields, optional fields, enum values. Skipping it causes silent write failures.
+**Always** call `loci__read_meta(file="tag-dictionary")` before writing tags: prefer existing tags over synonyms, and add new recurrent tags via `loci__write_meta` first.
+Before proposing a new `topic`, list existing ones with `loci__find_nodes(type="topic")` and prefer them; in the Step 4 confirmation, mark any new tag or new topic as `new`.
 
 Read these **only when needed**:
-- `tag-dictionary` — when tags matter for findability; prefer existing tags over synonyms, and
-  add new recurrent tags via `loci__write_meta` first.
 - `field-dictionary` — for complex objects (`relations`, `references`, entity archiving,
   temporal fields). Not a source for required/optional status or enums — that is ontology.
 - `relation-dictionary` and `relation-dictionary-user` — when choosing a non-default relation;
