@@ -297,6 +297,20 @@ def test_a_crlf_copy_with_one_real_difference_reports_only_that_clash(tmp_vault,
     assert [(c["a"], c["b"]) for c in described["clashes"]] == [("mine\n", "theirs\n")]
 
 
+def test_a_crlf_merge_base_does_not_force_a_whole_file_clash(tmp_vault, as_computer, monkeypatch):
+    """A legacy vault written on Windows holds CRLF in every history blob. The
+    base is normalized like the two sides, so one real edit still reports one
+    clash — not a whole-file clash from the line endings alone."""
+    node, copy = diverge(tmp_vault, as_computer, a=BASE.replace("two", "mine"), b=BASE.replace("two", "theirs"))
+    base = vault_history.merge_base_text(tmp_vault, node)
+    assert base is not None and "\r" not in base            # the fixture vault is LF
+    monkeypatch.setattr(vault_history, "merge_base_text", lambda *_: base.replace("\n", "\r\n"))
+
+    described = node_merge.describe(tmp_vault, copy.name)
+    assert described["kind"] == "conflict"
+    assert [(c["a"], c["b"]) for c in described["clashes"]] == [("mine\n", "theirs\n")]
+
+
 def test_an_edit_beats_a_delete(tmp_vault, as_computer):
     node, copy = diverge(tmp_vault, as_computer, b=BASE + "edited\n")
     node.unlink()                                            # the other computer deleted it
