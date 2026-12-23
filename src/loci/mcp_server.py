@@ -1559,6 +1559,11 @@ def scan_inbox() -> dict:
     Phase 1 of the inbox workflow: scan loci-stage/, classify all files,
     and write .inbox-plan.yaml. Read-only — no files are moved or vault nodes created.
 
+    Classification: ebooks and PDFs are always "file" (copied as asset nodes);
+    text documents and articles are "content" when 1 MiB or smaller, and "file"
+    otherwise. Files over ~1MB are opaque assets, not text to extract, so they
+    route through execute_inbox_file_batch rather than get_inbox_content_batch.
+
     Returns a summary: {status, total_files, total_content, runs_estimated, plan_path}.
 
     Call this before approve_inbox_plan(). If a plan already exists with pending

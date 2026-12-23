@@ -41,7 +41,7 @@ Present a summary:
 
 ```
 Inbox scan complete:
-  Files (auto-ingest):   243 ebooks + PDFs → asset nodes (~5 runs of 50)
+  Files (auto-ingest):   243 ebooks, PDFs + files over 1MB → asset nodes (~5 runs of 50)
   Content (manual):       44 notes/articles → document/article nodes (~5 runs of 10)
 
 Estimated: multiple sessions. File ingestion is automatic; content items need
@@ -49,6 +49,10 @@ your review per batch.
 
 Approve plan and start? [yes / adjust budget / cancel]
 ```
+
+PDFs are binary, so they always go to the file batch as asset nodes. Text files over 1MB
+also go to the file batch: content extraction reads a file as text, and pulling a file that
+large into the model is what makes `loci__get_inbox_content_batch` hang.
 
 ### Step 1.4 — Approve
 

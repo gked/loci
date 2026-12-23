@@ -1081,6 +1081,11 @@ def scan_inbox() -> dict:
     """
     Scan loci-stage/, classify files, write .inbox-plan.yaml.
     Returns plan summary.
+
+    Classification: ebooks and PDFs are always "file" (copied as asset nodes);
+    text documents and articles are "content" when 1 MiB or smaller, and "file"
+    otherwise. Files over ~1MB are opaque assets, not text to extract, so they
+    route through execute_inbox_file_batch rather than get_inbox_content_batch.
     """
     from loci.tools.inbox_scanner import scan_stage
     from loci.tools.inbox_plan import write_plan

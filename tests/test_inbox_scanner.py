@@ -22,6 +22,18 @@ def stage_root(tmp_path):
     return root
 
 
+def _write_bytes_of_size(path: Path, size: int) -> None:
+    """Create a file of exactly `size` bytes without materialising a big buffer."""
+    with path.open("wb") as fh:
+        fh.seek(size - 1)
+        fh.write(b"\0")
+
+
+# The bug report's "~1MB" boundary. Content extraction reads a file as text, so
+# anything past this must route to the file batch instead of the content batch.
+_ONE_MIB = 1024 * 1024
+
+
 # ---------------------------------------------------------------------------
 # classify tests (via scan_stage)
 # ---------------------------------------------------------------------------
@@ -47,14 +59,16 @@ def test_mobi_classifies_as_ebook(stage_root):
     assert result["items"][0]["subtype"] == "book"
 
 
-def test_pdf_classifies_as_content_document(stage_root):
+def test_pdf_classifies_as_file_asset(stage_root):
+    # PDFs are binary, so they route to the file batch (asset node) at any size.
     (stage_root / "thesis.pdf").write_bytes(b"fake pdf")
     result = scanner.scan_stage(stage_root)
     assert len(result["items"]) == 1
     item = result["items"][0]
-    assert item["category"] == "content"
-    assert item["action"] == "save-document"
-    assert item["type"] == "document"
+    assert item["category"] == "file"
+    assert item["action"] == "ingest-asset"
+    assert item["type"] == "asset"
+    assert item["subtype"] == "book"
     assert item["path"] == "thesis.pdf"
 
 
@@ -75,6 +89,69 @@ def test_txt_in_root_classifies_as_content_document(stage_root):
     result = scanner.scan_stage(stage_root)
     items = result["items"]
     assert any(it["type"] == "document" for it in items)
+
+
+def test_large_txt_routes_to_file_batch(stage_root):
+    # >1MB text files are opaque assets, not text to extract.
+    _write_bytes_of_size(stage_root / "big.txt", _ONE_MIB + 1)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "file"
+    assert items[0]["action"] == "ingest-asset"
+    assert items[0]["type"] == "asset"
+    assert result["summary"]["total_files"] == 1
+    assert result["summary"]["total_content"] == 0
+
+
+def test_large_md_routes_to_file_batch(stage_root):
+    _write_bytes_of_size(stage_root / "big.md", _ONE_MIB + 1)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "file"
+
+
+def test_large_pdf_routes_to_file_batch(stage_root):
+    _write_bytes_of_size(stage_root / "big.pdf", _ONE_MIB + 1)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "file"
+    assert result["summary"]["total_files"] == 1
+    assert result["summary"]["total_content"] == 0
+
+
+def test_large_html_routes_to_file_batch(stage_root):
+    # The size guard applies to article suffixes too, not just documents.
+    _write_bytes_of_size(stage_root / "big.html", _ONE_MIB + 1)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "file"
+    assert result["summary"]["total_files"] == 1
+    assert result["summary"]["total_content"] == 0
+
+
+def test_file_exactly_one_mib_stays_content(stage_root):
+    # The threshold is a strict `>`: exactly 1 MiB is still text to extract.
+    _write_bytes_of_size(stage_root / "exact.md", _ONE_MIB)
+    result = scanner.scan_stage(stage_root)
+    items = result["items"]
+    assert len(items) == 1
+    assert items[0]["category"] == "content"
+    assert items[0]["action"] == "save-document"
+    assert result["summary"]["total_content"] == 1
+    assert result["summary"]["total_files"] == 0
+
+
+def test_small_md_and_txt_stay_content_when_large_file_present(stage_root):
+    # The >1MB threshold must not push small text files into the file bucket.
+    (stage_root / "small.md").write_text("hi", encoding="utf-8")
+    (stage_root / "small.txt").write_text("hi", encoding="utf-8")
+    result = scanner.scan_stage(stage_root)
+    assert result["summary"]["total_content"] == 2
+    assert result["summary"]["total_files"] == 0
 
 
 def test_html_in_root_classifies_as_content_article(stage_root):
@@ -119,8 +196,8 @@ def test_summary_counts_are_correct(stage_root):
 
     result = scanner.scan_stage(stage_root)
     summary = result["summary"]
-    assert summary["total_files"] == 2   # 2 epubs
-    assert summary["total_content"] == 2  # 1 md + 1 pdf
+    assert summary["total_files"] == 3   # 2 epubs + 1 pdf
+    assert summary["total_content"] == 1  # 1 md
 
 
 def test_runs_estimated_calculated_correctly(stage_root):
