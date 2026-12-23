@@ -696,6 +696,58 @@ def test_get_context_reads_a_historical_version(tmp_vault, monkeypatch):
     assert "Rewritten text." not in result["content"]
 
 
+def test_get_context_does_not_read_the_frontmatter_fence_as_a_setext_underline(tmp_vault):
+    """The frontmatter `---` fence is split off before chunking, so the only
+    heading is the body's setext heading — never a frontmatter field line."""
+    node = api.save(
+        type="document", title="Setext note",
+        body="Real heading\n=====\n\n" + ("Body line under the heading.\n" * 6),
+        summary="A summary that is not a heading.",
+        extra_fields={"status": "draft", "subtype": "note"},
+    )
+
+    outline = api.get_context(node["uid"], max_tokens=10)
+
+    assert outline["mode"] == "outline"
+    paths = {tuple(chunk["heading_path"]) for chunk in outline["chunks"]}
+    assert paths == {("Real heading",)}
+
+
+def test_get_context_history_does_not_read_the_frontmatter_fence_as_a_setext_underline(
+    tmp_vault, monkeypatch
+):
+    """The history-snapshot path splits frontmatter off the same way the live
+    path does, so a setext body read back at an old commit stays clean."""
+    monkeypatch.setenv("LOCI_VAULT_HISTORY", "1")      # off by default in the suite
+    node = api.save(
+        type="document", title="Versioned setext note",
+        body="Real heading\n=====\n\n" + ("Original line.\n" * 6),
+        extra_fields={"status": "draft", "subtype": "note"},
+    )
+    api.patch(node["uid"], {"status": "active"}, body="Real heading\n=====\n\nRewritten.\n")
+    first_commit = api.history(node["uid"])[-1]["commit"]
+
+    outline = api.get_context(node["uid"], max_tokens=10, commit=first_commit)
+
+    assert outline["mode"] == "outline"
+    paths = {tuple(chunk["heading_path"]) for chunk in outline["chunks"]}
+    assert paths == {("Real heading",)}
+
+
+def test_get_context_does_not_misread_a_body_less_nodes_frontmatter_fence(tmp_vault):
+    """A frontmatter-only note with no body (and no trailing newline after the
+    closing fence) still must not turn its own `---` fence into a setext heading."""
+    (tmp_vault / "frontmatter-only.md").write_text(
+        "---\nuid: fmonly01\ntype: document\ntitle: Frontmatter only\n---",
+        encoding="utf-8",
+    )
+
+    outline = api.get_context("frontmatter-only.md", max_tokens=10)
+
+    assert outline["mode"] == "outline"
+    assert all(chunk["heading_path"] == [] for chunk in outline["chunks"])
+
+
 def test_get_context_chunks_a_crlf_body_losslessly_and_within_budget(tmp_vault):
     """Vaults written on Windows hold CRLF bodies; the chunks still have to
     rejoin to the body as read and stay inside the budget."""
