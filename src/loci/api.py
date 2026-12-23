@@ -1903,14 +1903,42 @@ def history(path: str, limit: int = 20) -> list:
     Commits that touched a node, newest first: [{commit, author, date, subject}].
     Accepts a UID, absolute path or vault-relative path — also for a deleted node.
     A node that was renamed or moved shows the commits of all the paths it had.
+
+    Records edits made outside Loci that are not committed yet (a rename made in
+    Finder, say) first, so they show in the list rather than waiting for the
+    next write.
     """
+    root = _vault_root()
+    # Record a rename or edit the watcher has not recorded yet, so the paths the
+    # node has had are known before they are looked up. Under the write lock, as
+    # restore() and the file watcher do, so the snapshot never reads a file that
+    # another process is writing in place (fs_retry writes are not atomic).
+    # TODO(perf): this scans the whole vault on every call — rename detection
+    # needs both the old and new paths, so it cannot be limited to this node.
+    # Same cost restore() pays; on Windows (ctime is not a change time) unchanged
+    # files are re-read too. A uid→path (rename) index would let this skip the
+    # walk; do not throttle it, or the snapshot would miss the rename it exists
+    # to capture.
+    with vault_history.write_lock(root):
+        if vault_history.snapshot_outside(root):
+            graph.invalidate()
     uid, (first, *others) = _history_node(path)
-    return vault_history.history(_vault_root(), first, limit, also=others, uid=uid)
+    return vault_history.history(root, first, limit, also=others, uid=uid)
 
 
 def diff(path: str, commit: str) -> str:
-    """The change `commit` made to the node, as a unified diff."""
-    return _through_paths(path, lambda p: vault_history.diff(_vault_root(), commit, p))
+    """The change `commit` made to the node, as a unified diff.
+
+    Like history(), records pending outside edits first, so a commit from before
+    an unrecorded rename is still found.
+    """
+    root = _vault_root()
+    # Same as history(): record an unrecorded rename or edit under the write lock
+    # before resolving paths. See the TODO(perf) note there.
+    with vault_history.write_lock(root):
+        if vault_history.snapshot_outside(root):
+            graph.invalidate()
+    return _through_paths(path, lambda p: vault_history.diff(root, commit, p))
 
 
 def _reindex_quietly(p: Path) -> bool:

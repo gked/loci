@@ -732,6 +732,12 @@ def history_vault(path: str, limit: int = 20) -> dict:
     A node that was renamed or moved shows the commits of every path it had, also
     when you pass an old path. A commit "Renamed: old.md → new.md" marks the move.
 
+    Edits made outside Loci — a rename in Finder, an edit in another editor — are
+    recorded as soon as the app's file watcher sees them. With only loci-mcp
+    running there is no watcher, so such an edit is not committed until the next
+    Loci write, or until this call (like diff_vault and restore_vault) records
+    pending outside changes first.
+
     Use this to find what happened to a node — for example when content is
     missing after a write — then diff_vault to see the change and
     restore_vault to undo it.
@@ -750,6 +756,8 @@ def diff_vault(path: str, commit: str) -> dict:
     lines starting with "-" were removed, "+" were added.
     Get the commit hash from history_vault. Returns {diff} or {error}.
     A commit from before a rename still works: the note is found at its old path.
+    Like history_vault, this records pending outside changes first, so an
+    unrecorded rename or edit is not missed.
     """
     try:
         return {"diff": vault.diff(path, commit)}
