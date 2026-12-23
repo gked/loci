@@ -1909,6 +1909,11 @@ def history(path: str, limit: int = 20) -> list:
     # the node has had are known before they are looked up. snapshot_outside is
     # race-safe on its own (the watcher calls it with no write lock too), and
     # history is a read, so it must not block on another process's write.
+    # TODO(perf): this scans the whole vault on every call — rename detection
+    # needs both the old and new paths, so it cannot be limited to this node.
+    # Same cost restore() pays; on Windows (ctime is not a change time) unchanged
+    # files are re-read too. Consider throttling like record()'s _walk_due, or a
+    # rename index, before this matters on large vaults.
     if vault_history.snapshot_outside(root):
         graph.invalidate()
     uid, (first, *others) = _history_node(path)
@@ -1922,6 +1927,7 @@ def diff(path: str, commit: str) -> str:
     # the node has had are known before they are looked up. snapshot_outside is
     # race-safe on its own (the watcher calls it with no write lock too), and
     # diff is a read, so it must not block on another process's write.
+    # TODO(perf): same whole-vault scan cost as history(); see the note there.
     if vault_history.snapshot_outside(root):
         graph.invalidate()
     return _through_paths(path, lambda p: vault_history.diff(root, commit, p))
