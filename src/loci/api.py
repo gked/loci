@@ -638,8 +638,10 @@ def _node_chunks(text: str, body: str, max_chars: int) -> list[dict]:
     chunks = split_markdown_sections(body, max_chars)
     if not chunks:
         # A node with no body at all (frontmatter only): chunk the file instead,
-        # so the outline still offers something to read.
-        chunks = split_markdown_sections(text, max_chars)
+        # so the outline still offers something to read. Split the frontmatter
+        # off first — its `---` fence must not be read as a setext underline.
+        frontmatter_text, _ = split_frontmatter(text)
+        chunks = split_markdown_sections(frontmatter_text or text, max_chars)
     return chunks
 
 
