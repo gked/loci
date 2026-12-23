@@ -94,6 +94,14 @@ def _end_like(segments: list, kept: str) -> list:
     return segments
 
 
+def _to_lf(text: str) -> str:
+    """CRLF -> LF. The merge compares whole lines, and a sync tool can leave a
+    CRLF copy next to an LF original (Windows). Normalize every input so a
+    difference of line ending alone is never an edit; the result is LF, the
+    project's convention."""
+    return text.replace("\r\n", "\n")
+
+
 def _matches(base: list[str], other: list[str]) -> dict[int, int]:
     """base line index -> other line index, for the lines both share."""
     found: dict[int, int] = {}
@@ -178,7 +186,7 @@ def _same_updated_at(base: str, a: str, b: str) -> tuple[str, str, str, Optional
 
 def _read(path: Path) -> str:
     try:
-        return path.read_text(encoding="utf-8", newline="")
+        return _to_lf(path.read_text(encoding="utf-8", newline=""))
     except (OSError, UnicodeDecodeError) as e:
         raise MergeError(f"Cannot read {path.name}: {e}") from e
 
@@ -223,7 +231,7 @@ def _plan(vault_root: Path, copy_name: str) -> dict:
         # No common ancestor: both computers created the file. Treat it as a base
         # that holds nothing, so every differing line is a clash for the user.
         base = ""
-    base, a_n, b_n, _ = _same_updated_at(base, a, b)
+    base, a_n, b_n, _ = _same_updated_at(_to_lf(base), a, b)
     return {"kind": None, "original": original.name, "a": a, "b": b,
             "segments": merge3(base, a_n, b_n)}
 
