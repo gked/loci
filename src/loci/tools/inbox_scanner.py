@@ -12,12 +12,37 @@ from loci.tools.metadata_extractor import extract_metadata, MIME_TYPES
 EBOOK_SUFFIXES = frozenset({".epub", ".mobi", ".azw", ".azw3", ".djvu"})
 ARTICLE_SUFFIXES = frozenset({".html", ".htm", ".webarchive", ".mhtml"})
 DOCUMENT_SUFFIXES = frozenset({".md", ".txt", ".pdf"})
-CONTENT_SUFFIXES = ARTICLE_SUFFIXES | DOCUMENT_SUFFIXES
+
+# Content extraction reads a file as UTF-8 text and hands the whole thing to the
+# model, so a file past this size is an opaque asset rather than text to extract.
+# 1 MiB is the conventional boundary the bug report calls "~1MB".
+MAX_CONTENT_BYTES = 1024 * 1024
+
+
+def _ingest_asset_item(base: dict) -> dict:
+    """Build a "file" item: an opaque asset copied verbatim by the file batch."""
+    return {
+        **base,
+        "category": "file",
+        "action": "ingest-asset",
+        "type": "asset",
+        "subtype": "book",
+    }
 
 
 def scan_stage(stage_root: Path) -> dict:
     """
     Scan loci-stage/ and classify all files.
+
+    Classification:
+      - Ebooks are always "file" (ingest-asset, subtype book).
+      - PDFs are always "file": they are binary and content extraction reads
+        UTF-8 text only, so a PDF can never be extracted as text at any size.
+      - Text documents (.md, .txt) and articles (.html, .htm, .webarchive,
+        .mhtml) are "content" when MAX_CONTENT_BYTES or smaller; a larger one
+        is an opaque asset routed to "file" so the file batch copies it instead
+        of the content batch reading it into the model.
+      - Anything else is skipped with a warning.
 
     Returns:
         {
@@ -62,12 +87,24 @@ def scan_stage(stage_root: Path) -> dict:
         if language:
             base["language"] = language
 
+        size = f.stat().st_size
+
         if suffix in EBOOK_SUFFIXES:
-            items.append({**base, "category": "file", "action": "ingest-asset", "type": "asset", "subtype": "book"})
+            items.append(_ingest_asset_item(base))
+        elif suffix == ".pdf":
+            # Binary: content extraction reads UTF-8 text only, so a PDF is an
+            # opaque asset at any size.
+            items.append(_ingest_asset_item(base))
         elif suffix in ARTICLE_SUFFIXES:
-            items.append({**base, "category": "content", "action": "save-content", "type": "article"})
-        elif suffix in DOCUMENT_SUFFIXES:
-            items.append({**base, "category": "content", "action": "save-document", "type": "document"})
+            if size > MAX_CONTENT_BYTES:
+                items.append(_ingest_asset_item(base))
+            else:
+                items.append({**base, "category": "content", "action": "save-content", "type": "article"})
+        elif suffix in DOCUMENT_SUFFIXES:  # .md, .txt
+            if size > MAX_CONTENT_BYTES:
+                items.append(_ingest_asset_item(base))
+            else:
+                items.append({**base, "category": "content", "action": "save-document", "type": "document"})
         else:
             extraction_warnings.append({"path": rel_path, "error": f"Skipped: unrecognised extension {suffix!r}"})
 
