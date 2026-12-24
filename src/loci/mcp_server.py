@@ -1244,7 +1244,7 @@ def query_neighbors(uid: str) -> list[dict]:
     """
     Return the direct neighbors of a vault node — one hop only.
     Includes both outgoing and incoming edges with their relation type and direction.
-    Each entry: {uid, title, type, rel_type, direction} where direction is 'in' or 'out'.
+    Each entry: {uid, title, type, rel_type, direction, needs_review} where direction is 'in' or 'out'.
     """
     graph.get(vault._vault_root())
     return graph.neighbors(uid)
