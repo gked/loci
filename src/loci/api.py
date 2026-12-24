@@ -260,6 +260,7 @@ def save(
             state="active",
             source_url=str((extra_fields or {}).get("source_url") or ""),
             subtype=str((extra_fields or {}).get("subtype") or ""),
+            needs_user_review=(extra_fields or {}).get("needs_user_review") or [],
             path=result["path"],
         )
         graph.index_edges(result["uid"], relations or [])
@@ -538,6 +539,7 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
             subtype=result.get("subtype", ""),
             aliases=result.get("aliases", []),
             language=result.get("language", ""),
+            needs_user_review=result.get("needs_user_review") or [],
             path=str(p),
         )
         graph.index_edges(result["uid"], result.get("relations", []))
@@ -1080,6 +1082,7 @@ def save_asset(
         summary=summary or "",
         state="active",
         subtype=effective_subtype,
+        needs_user_review=[],
         path=result["path"],
     )
     graph.index_edges(uid, relations or [])
@@ -2060,6 +2063,7 @@ def _reindex_from_file(p: Path) -> None:
         subtype=fm.get("subtype", ""),
         aliases=fm.get("aliases", []),
         language=fm.get("language", ""),
+        needs_user_review=fm.get("needs_user_review") or [],
         path=str(p),
     )
     graph.index_edges(str(uid), fm.get("relations", []))
