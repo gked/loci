@@ -1678,7 +1678,9 @@ def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> 
         )
     removed = items.pop(index)
     if items:
-        fm["needs_user_review"] = items
+        # Normalize any date/datetime an unquoted `added` parsed into, so the
+        # items written back serialize cleanly (and to strings, not date objects).
+        fm["needs_user_review"] = json_safe(items)
     else:
         fm.pop("needs_user_review", None)
     fm["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -1688,7 +1690,7 @@ def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> 
         if isinstance(val, datetime):
             fm[key] = val.strftime("%Y-%m-%dT%H:%M:%SZ")
     content = serialize_frontmatter(fm) + "\n" + body.lstrip("\n")
-    out = {"path": str(p), "uid": uid, "removed": removed, "remaining": len(items)}
+    out = {"path": str(p), "uid": uid, "removed": json_safe(removed), "remaining": len(items)}
     _before_write(p)
     _apply_files({p: content.encode("utf-8")},
                  f"Resolve review item {index} on {p.name}", out)
