@@ -280,10 +280,22 @@ def drop_node(uid: str) -> None:
         g.remove_node(uid)
 
 
+def _review_item_matches(attrs: dict, neighbor_uid: str) -> bool:
+    """True when the node's needs_user_review holds a `relation` item whose uid
+    equals neighbor_uid — i.e. this edge is one the user has been asked to review."""
+    for item in (attrs.get("needs_user_review") or []):
+        if isinstance(item, dict) and item.get("item") == "relation" \
+                and str(item.get("uid")) == str(neighbor_uid):
+            return True
+    return False
+
+
 def neighbors(uid: str) -> list[dict]:
     """
     Return direct neighbors of uid with edge metadata.
     Includes both successors (outgoing) and predecessors (incoming).
+    Each entry carries `needs_review`, True when the note on the "from" side
+    has a `relation` item in needs_user_review whose uid equals the neighbor.
     """
     g = _graph
     if g is None or not g.has_node(uid):
@@ -299,6 +311,7 @@ def neighbors(uid: str) -> list[dict]:
             "type": attrs.get("type", ""),
             "rel_type": edge.get("rel_type", ""),
             "direction": "out",
+            "needs_review": _review_item_matches(g.nodes[uid], target),
         })
     for source in g.predecessors(uid):
         attrs = g.nodes[source]
@@ -309,6 +322,7 @@ def neighbors(uid: str) -> list[dict]:
             "type": attrs.get("type", ""),
             "rel_type": edge.get("rel_type", ""),
             "direction": "in",
+            "needs_review": _review_item_matches(g.nodes[source], uid),
         })
     return result
 
