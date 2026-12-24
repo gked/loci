@@ -16,7 +16,7 @@ import io
 import logging
 import re
 import sys
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -33,6 +33,7 @@ from loci.tools.write_file import (
     find_uid,
     validate_required_fields,
     UID_RE,
+    serialize_frontmatter,
 )
 from loci.tools.scheme_registry import get_scheme_registry, has_asset_issues
 from loci.tools.type_registry import get_registry
@@ -110,6 +111,15 @@ def _frontmatter_uid(p: Path):
         return None
     fm, _ = load_frontmatter(raw)
     return fm.get("uid") if fm else None
+
+
+def _current_review_items(p: Path) -> list:
+    """The note's current needs_user_review list, or [] when absent or unreadable."""
+    try:
+        fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
+    except OSError:
+        return []
+    return list((fm or {}).get("needs_user_review") or [])
 
 
 def _resolve_vault_path(path: str) -> Path:
@@ -499,6 +509,17 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
     Returns {uid, path, type, title}.
     """
     p = _resolve_vault_path(path)
+    if "needs_user_review" in (updates or {}):
+        # Review items are removed only through resolve_review_item, so a patch
+        # that would drop one or more of them (a shorter list) is refused here.
+        current = _current_review_items(p)
+        proposed = updates.get("needs_user_review") or []
+        if len(proposed) < len(current):
+            raise ValueError(
+                "patch_vault cannot remove needs_user_review items: this patch would "
+                f"drop {len(current) - len(proposed)} review item(s). "
+                "Call resolve_review_item to remove one item at a time."
+            )
     _before_write(p)
     index = _name_index()   # before the write: see _name_index. The merged tags are checked,
                             # so a patch that only sets the subtype still wants the index.
@@ -1589,6 +1610,66 @@ def resolve_conflicted_copy(copy: str, choices: list = None, token: str = None) 
     either file has changed since. Raises node_merge.MergeError.
     """
     return node_merge.resolve(_vault_root(), copy, choices, token)
+
+
+@_serialized
+def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> dict:
+    """
+    Remove one review item from a note's `needs_user_review` list, as a single
+    recorded change (history_vault shows it; undo_last_vault_change undoes it).
+
+    This is the canonical resolver for the review field: later PRs call it once
+    the user has acted on an item — accepted a suggested relation, resolved a
+    duplicate, completed a task, or reviewed a node. It removes exactly one
+    item, the 0-based `index` into the list, and deletes the `needs_user_review`
+    field entirely when the list becomes empty.
+
+    Raises ValueError unless user_confirmed=True (nothing is written without the
+    user's yes), or when `index` is out of range. Raises FileNotFoundError when
+    there is no such note. Returns {path, uid, removed, remaining, commit}.
+    """
+    if not user_confirmed:
+        raise ValueError(
+            "Ask the user first. Show them the review item, then call again "
+            "with user_confirmed=True once they agree. Nothing was changed."
+        )
+    p = _resolve_vault_path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Vault file not found: {p}")
+    if p.is_dir():
+        raise ValueError(f"{p.name} is a folder, not a note; nothing was changed.")
+    text = p.read_text(encoding="utf-8")
+    fm, body = load_frontmatter(text)
+    if fm is None:
+        raise ValueError(
+            f"{p.name} has no readable frontmatter (it is missing, not closed, "
+            "not valid YAML, or not a mapping); nothing was changed."
+        )
+    uid = str(fm.get("uid") or "")
+    items = list(fm.get("needs_user_review") or [])
+    if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(items):
+        raise ValueError(
+            f"index {index!r} is out of range for a needs_user_review list of "
+            f"{len(items)} item(s); nothing was changed."
+        )
+    removed = items.pop(index)
+    if items:
+        fm["needs_user_review"] = items
+    else:
+        fm.pop("needs_user_review", None)
+    fm["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # yaml.safe_load converts datetime strings to Python datetime objects; convert
+    # them back to strings so yaml.dump preserves the canonical format (see patch_item).
+    for key, val in fm.items():
+        if isinstance(val, datetime):
+            fm[key] = val.strftime("%Y-%m-%dT%H:%M:%SZ")
+    content = serialize_frontmatter(fm) + "\n" + body.lstrip("\n")
+    out = {"path": str(p), "uid": uid, "removed": removed, "remaining": len(items)}
+    _before_write(p)
+    _apply_files({p: content.encode("utf-8")},
+                 f"Resolve review item {index} on {p.name}", out)
+    _reindex_quietly(p)
+    return out
 
 
 def app_version() -> str:
