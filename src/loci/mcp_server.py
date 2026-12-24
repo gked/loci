@@ -1256,6 +1256,7 @@ def find_nodes(
     language: str = None,
     has_asset: bool = None,
     has_asset_scheme: str = None,
+    needs_review: bool = None,
 ) -> list[dict]:
     """
     Find vault nodes matching any combination of filters. At least one should be provided.
@@ -1280,6 +1281,8 @@ def find_nodes(
         has_asset: True to return only nodes with an asset; False for nodes without
         has_asset_scheme: scheme name (e.g. "google-drive") — return only nodes
                           with a has_asset location using that scheme (case-insensitive)
+        needs_review: True to return only nodes with a non-empty needs_user_review
+                      list; False for nodes whose list is empty or absent
     """
     graph.get(vault._vault_root())
     return graph.find(
@@ -1296,6 +1299,7 @@ def find_nodes(
         language=language,
         has_asset=has_asset,
         has_asset_scheme=has_asset_scheme,
+        needs_review=needs_review,
     )
 
 

@@ -166,6 +166,7 @@ def _build(vault_root: Path) -> nx.DiGraph:
             updated_at=_date_str(fm.get("updated_at")),
             has_asset=has_asset_present,
             has_asset_schemes=has_asset_schemes,
+            needs_user_review=fm.get("needs_user_review") or [],
         )
 
         for rel in fm.get("relations") or []:
@@ -381,6 +382,7 @@ def find(
     language: str = None,
     has_asset: bool = None,
     has_asset_scheme: str = None,
+    needs_review: bool = None,
 ) -> list[dict]:
     """
     Filter nodes by any combination of supported attributes.
@@ -394,6 +396,8 @@ def find(
     related_to: uid — only return nodes connected to this uid by any edge.
     has_asset: True to return only nodes with an asset attached; False for nodes without.
     has_asset_scheme: scheme name — return only nodes with a location using this scheme (case-insensitive).
+    needs_review: True to return only nodes whose needs_user_review list is non-empty;
+                  False for nodes whose list is empty or absent.
     """
     g = _graph
     if g is None:
@@ -432,6 +436,12 @@ def find(
         if has_asset_scheme:
             node_schemes = attrs.get("has_asset_schemes") or []
             if has_asset_scheme.lower() not in node_schemes:
+                continue
+        if needs_review is not None:
+            node_review = attrs.get("needs_user_review") or []
+            if needs_review and not node_review:
+                continue
+            if not needs_review and node_review:
                 continue
 
         node_due = attrs.get("due_date", "")
