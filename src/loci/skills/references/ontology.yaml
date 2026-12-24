@@ -29,6 +29,7 @@ base_fields:
     - language
     - aliases
     - has_asset
+    - needs_user_review
 
 types:
   - name: document
