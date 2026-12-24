@@ -16,6 +16,7 @@ import io
 import logging
 import re
 import sys
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
@@ -38,7 +39,7 @@ from loci.tools.write_file import (
 from loci.tools.scheme_registry import get_scheme_registry, has_asset_issues
 from loci.tools.type_registry import get_registry
 from loci.tools.relation_registry import get_relation_registry
-from loci.tools.frontmatter import load_frontmatter, split_frontmatter
+from loci.tools.frontmatter import json_safe, load_frontmatter, split_frontmatter
 from loci.tools import nx_graph as graph
 from loci.tools import tag_hygiene
 from loci.tools import fs_retry, node_merge, vault_history
@@ -120,6 +121,20 @@ def _current_review_items(p: Path) -> list:
     except OSError:
         return []
     return list((fm or {}).get("needs_user_review") or [])
+
+
+def _review_item_key(item) -> tuple:
+    """A hashable, date-normalized key for one review item, so the patch guard
+    can compare multisets even when yaml parses an unquoted `added` as a date."""
+    if not isinstance(item, dict):
+        return (str(item),)
+    uid = item.get("uid")
+    return (
+        item.get("item"),
+        str(uid) if uid else None,
+        str(item.get("reason")),
+        json_safe(item.get("added")),
+    )
 
 
 def _resolve_vault_path(path: str) -> Path:
@@ -512,13 +527,19 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
     p = _resolve_vault_path(path)
     if "needs_user_review" in (updates or {}):
         # Review items are removed only through resolve_review_item, so a patch
-        # that would drop one or more of them (a shorter list) is refused here.
+        # that would drop one or more of them is refused here — even a same-length
+        # replacement. Compare as multisets of date-normalized keys so a proposal
+        # that keeps every current item (and may add more) passes, while one that
+        # loses any current item is refused.
         current = _current_review_items(p)
         proposed = updates.get("needs_user_review") or []
-        if len(proposed) < len(current):
+        current_counts = Counter(_review_item_key(i) for i in current)
+        proposed_counts = Counter(_review_item_key(i) for i in proposed)
+        dropped = current_counts - proposed_counts
+        if dropped:
             raise ValueError(
                 "patch_vault cannot remove needs_user_review items: this patch would "
-                f"drop {len(current) - len(proposed)} review item(s). "
+                f"drop {sum(dropped.values())} review item(s). "
                 "Call resolve_review_item to remove one item at a time."
             )
     _before_write(p)
