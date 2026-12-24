@@ -6,9 +6,12 @@ resolve_review_item resolver, the patch_vault drop guard, and write/patch
 round-trip.
 """
 
+import json
+
 import networkx as nx
 import pytest
 import yaml
+from datetime import date
 from pathlib import Path
 
 from loci import api
@@ -385,3 +388,48 @@ def test_patch_allows_adding_and_untouched_fields(tmp_vault):
     # Adding an item is allowed — only dropping is refused.
     api.patch(saved["uid"], {"needs_user_review": _two_items() + [{"item": "node", "reason": "r", "added": "2026-12-23"}]})
     assert len(_review_on_disk(saved["path"])) == 3
+
+
+# ---------------------------------------------------------------------------
+# Regression: index, multiset guard, and JSON-safe resolve
+# ---------------------------------------------------------------------------
+
+def test_save_then_find_reflects_review_after_resolve(tmp_vault):
+    g.get(tmp_vault)  # build the graph so save's incremental index_node applies
+    saved = api.save(
+        type="task",
+        title="Review me",
+        body="body",
+        extra_fields={
+            "status": "todo",
+            "subtype": "feature",
+            "needs_user_review": [{"item": "task", "reason": "finish it", "added": "2026-12-23"}],
+        },
+    )
+    assert saved["uid"] in {r["uid"] for r in g.find(needs_review=True)}
+    api.resolve_review_item(saved["uid"], 0, user_confirmed=True)
+    assert saved["uid"] not in {r["uid"] for r in g.find(needs_review=True)}
+
+
+def test_patch_refuses_same_length_replacement(tmp_vault):
+    saved = _save_with_review(_two_items())
+    # Same length as the current list, but it drops the relation item and adds a
+    # node item — a length check would let this through, the multiset check refuses it.
+    proposed = [
+        {"item": "task", "reason": "finish it", "added": "2026-12-23"},
+        {"item": "node", "reason": "r", "added": "2026-12-23"},
+    ]
+    with pytest.raises(ValueError, match="resolve_review_item"):
+        api.patch(saved["uid"], {"needs_user_review": proposed})
+    assert len(_review_on_disk(saved["path"])) == 2
+
+
+def test_resolve_review_item_returns_json_safe_output(tmp_vault):
+    p = tmp_vault / "hand-written.md"
+    fm = _valid_task(uid="feedface")
+    fm["needs_user_review"] = [{"item": "task", "reason": "why", "added": date(2026, 12, 23)}]
+    p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
+    out = api.resolve_review_item(str(p), 0, user_confirmed=True)
+    json.dumps(out)  # must not raise
+    assert isinstance(out["removed"]["added"], str)
+    assert out["removed"]["added"] == "2026-12-23"
