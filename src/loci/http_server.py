@@ -630,6 +630,10 @@ def review_list(
 ):
     """The review list: every open review question, deduplicated across notes and
     ordered, paged by `offset`/`limit`. Read-only."""
+    if offset < 0:
+        raise HTTPException(status_code=400, detail="offset must be a non-negative integer")
+    if limit < 1:
+        raise HTTPException(status_code=400, detail="limit must be a positive integer")
     return vault_api.review_list(offset=offset, limit=limit)
 
 
