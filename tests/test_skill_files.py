@@ -229,7 +229,7 @@ def test_no_prose_or_script_names_a_command_that_was_removed(path):
 # files read on demand (`read_meta`), deterministic steps belong in tools;
 # only the procedure belongs here. Raise this number deliberately, not to
 # make a failure go away.
-MAX_SKILL_LINES = 300
+MAX_SKILL_LINES = 305
 
 TOOL_CALL = re.compile(r"`loci__([a-z_]+)")
 META_READ = re.compile(r'loci__read_meta\(file="([a-z-]+)"\)')

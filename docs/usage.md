@@ -12,9 +12,9 @@ method of loci walks a room.
 Four habits follow from that:
 
 1. **Capture at the moment, not later.** Edges are cheapest to record when the
-   connection is still in your head. The `loci-save` skill suggests links on
-   every save and asks you to confirm them, so the cleanup pass you would never
-   get to happens at write time instead.
+   connection is still in your head. The `loci-save` skill links what it is
+   sure of automatically and flags the rest for review, so the cleanup pass you
+   would never get to happens at write time instead.
 2. **Let the type do the sorting.** Every node is one of a small set of types
    (`document`, `article`, `task`, `asset`, `entity`, `log`, `topic`, …) with
    fields declared in a registry. Pick the type, and the fields, the folder,
@@ -56,12 +56,16 @@ You can say "loci" or "my vault" every time, or tell it once what those words
 mean to you. In Claude Code, add a line to `~/.claude/CLAUDE.md` (or type it
 with a leading `#` in a session, which does the same thing):
 
+<!-- The block below is the same text as the packaged `agent-instructions` meta
+     file (`read_meta(file="agent-instructions")`). Update both together. -->
 ```
-When I say "save this", "remember this", "note this", "capture this", or "log
-this", use the loci-save skill and write to my Loci vault — don't ask which
-tool I mean. When I ask what I know about something, what's connected to it,
-or what I saved recently, use the loci-query skill. Suggest links to existing
-nodes on every save and confirm before writing.
+Loci is my main long-term memory.
+
+- **Recall:** If I ask what I did, said, decided or saw, search Loci first. If Loci does not have it, tell me, then search your own memory and past chats.
+- **Context:** If I name a person, project or past decision that you do not know, search Loci before you answer.
+- **Save:** Keep one summary note in Loci for each conversation. Create it after the first useful result, and update that same note, by its ID, after each decision, promise or change of subject. Do not ask me first unless my Loci settings say to ask about conversations.
+- **Ask first:** Before you delete, merge or overwrite a note (except your own summary of this chat), create a new type or relation, or save a type that my Loci settings say to ask about.
+- **Privacy:** Never save passwords, keys or secrets. If the user says 'do not save this chat', do not save it — and if a note for this chat already exists, delete it (this request is the yes for that note only).
 ```
 
 In Claude Desktop or claude.ai, the same paragraph goes in the project's
@@ -103,17 +107,23 @@ included. **Edit** changes the title, summary, tags and body; a relation can be
 left out with its ×. The relations, type and other fields are fixed on the card,
 so to change one of those, ask the agent for a new draft.
 
-If a similar node exists, the card says so and offers *save as a new node
-anyway* or *update the existing node instead*. If the draft would be refused
-(a missing required field, an unknown relation type), the card lists why and
-Save stays off. A save is a recorded change in [vault history](#vault-history),
-so it can be undone like any other.
+If the draft collides with an existing node (an identical `source_url`), the
+card says so and offers *save as a new node anyway* or *update the existing
+node instead*. A title that merely resembles an existing note is not a block:
+the card notes it as a `similar` hint and the note saves with a `duplicate`
+review item pointing at it. If the draft would be refused (a missing required
+field, an unknown relation type), the card lists why and Save stays off. A save
+is a recorded change in [vault history](#vault-history), so it can be undone
+like any other.
 
-The preview is not left to the agent's good will. With `review_before_save` on (the
-default, see [setup](setup.md#review-before-save)), the server refuses a
-`write_vault` that did not come through `propose_save`, so an agent that skips the
-preview gets an error that sends it back to it. With the card on, in Claude Desktop the card holds
-the save token and the agent gets none, outside a batch window (the inbox, a directory import). Set the option to `false` if you want saves without a preview.
+The preview is not left to the agent's good will when review is on. Saving is
+automatic by default, and an ask-first type is previewed through `propose_save`;
+setting `review_before_save: true` forces that preview for every note type, and
+the server refuses a `write_vault` that did not come through `propose_save`, so
+an agent that skips the preview gets an error that sends it back to it. With the
+card on, in Claude Desktop the card holds the save token and the agent gets none,
+outside a batch window (the inbox, a directory import). Leave the option unset if
+you want automatic saving for the types your `behavior.yaml` does not ask about.
 
 Other agents, any client that does not render MCP Apps (Dispatch among them), and every client while the card is off, get the draft as
 text (if a client claims the card but shows none, see

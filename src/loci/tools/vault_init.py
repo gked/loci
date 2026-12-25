@@ -29,7 +29,7 @@ from loci import skill_assembly
 LEGACY_CONFIG_PATH = Path(__file__).parent.parent.parent.parent / "config.yml"
 REFERENCES_DIR = Path(__file__).parent.parent / "skills" / "references"
 
-META_VERSION = 19
+META_VERSION = 20
 
 # Records META_VERSION inside the vault. Only env-var mode (LOCI_VAULT_ROOT)
 # relies on it; a config.yml install tracks the same number there.
@@ -63,6 +63,7 @@ META_FILES = [
     "ontology-guide.md",         # the user's guide to the ontology; prose, not vocabulary
     "has-asset-guide.md",        # loci-save reads this on demand instead of carrying it inline
     "update-workflow.md",        # ditto — the update / archive / delete procedure
+    "agent-instructions.md",     # the standing agent instructions, served by read_meta and the handshake
 ]
 
 # Seeded once into meta/ on first setup, never overwritten — user owns these.

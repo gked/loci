@@ -74,15 +74,37 @@ def test_save_missing_required_field_returns_errors(tmp_vault):
     assert "uid" not in result
 
 
-def test_save_refuses_a_duplicate_title(tmp_vault):
+def test_save_a_duplicate_title_is_saved_not_refused(tmp_vault):
+    # A title-only similarity is not a refusal: the note is saved, and save
+    # attaches a `duplicate` review item pointing at the existing node.
     first = api.save(type="document", title="Duplicate Me", body="", extra_fields={"status": "draft", "subtype": "note"})
     result = api.save(type="document", title="duplicate me", body="", extra_fields={"status": "draft", "subtype": "note"})
-    assert result["duplicate"] is True
-    assert result["uid"] == first["uid"]
-    assert result["path"] == first["path"]
-    assert "allow_duplicate" in result["message"]
-    # Nothing was written: still exactly one file for that title.
-    assert len([p for p in tmp_vault.glob("*.md") if "duplicate-me" in p.name]) == 1
+    assert "duplicate" not in result
+    assert result["uid"] != first["uid"]
+    # Both notes exist: two files for the title.
+    assert len([p for p in tmp_vault.glob("*.md") if "duplicate-me" in p.name]) == 2
+    # The second note carries a `duplicate` review item for the first node.
+    fm, _ = split_frontmatter(Path(result["path"]).read_text(encoding="utf-8"))
+    review = yaml.safe_load(fm)["needs_user_review"]
+    dup_items = [i for i in review if i.get("item") == "duplicate"]
+    assert len(dup_items) == 1
+    assert dup_items[0]["uid"] == first["uid"]
+    assert dup_items[0]["reason"]
+    assert dup_items[0]["added"]
+
+
+def test_save_allow_duplicate_does_not_attach_a_duplicate_review_item(tmp_vault):
+    # allow_duplicate=True is the user's explicit "save as new": no review item.
+    first = api.save(type="document", title="Duplicate Me", body="first body", extra_fields={"status": "draft", "subtype": "note"})
+    second = api.save(
+        type="document", title="Duplicate Me", body="second body",
+        extra_fields={"status": "draft", "subtype": "note"},
+        allow_duplicate=True,
+    )
+    assert second["uid"] != first["uid"]
+    fm, _ = split_frontmatter(Path(second["path"]).read_text(encoding="utf-8"))
+    review = yaml.safe_load(fm).get("needs_user_review") or []
+    assert not any(i.get("item") == "duplicate" for i in review)
 
 
 def test_save_refuses_a_duplicate_source_url(tmp_vault):
@@ -125,14 +147,13 @@ def test_save_does_not_refuse_a_url_prefix(tmp_vault):
     assert "duplicate" not in result
 
 
-def test_save_duplicate_check_sees_a_patched_title(tmp_vault):
-    # The check answers from the graph, so a rename must reach it.
+def test_save_similar_sees_a_patched_title(tmp_vault):
+    # The similarity scan reads from disk, so a rename must reach it.
     node = api.save(type="document", title="Before Rename", body="", extra_fields={"status": "draft", "subtype": "note"})
     api.patch(node["uid"], {"title": "After Rename"})
-    assert "duplicate" not in api.save(type="document", title="Before Rename", body="", extra_fields={"status": "draft", "subtype": "note"})
-    result = api.save(type="document", title="After Rename", body="", extra_fields={"status": "draft", "subtype": "note"})
-    assert result["duplicate"] is True
-    assert result["uid"] == node["uid"]
+    assert api.propose_save(type="document", title="Before Rename", body="", extra_fields={"status": "draft", "subtype": "note"})["similar"] == []
+    similar = api.propose_save(type="document", title="After Rename", body="", extra_fields={"status": "draft", "subtype": "note"})["similar"]
+    assert [s["uid"] for s in similar] == [node["uid"]]
 
 
 def test_save_duplicate_check_sees_a_patched_source_url(tmp_vault):
@@ -942,6 +963,47 @@ def test_read_meta_ontology_guide_falls_back_to_references(tmp_vault):
     assert "# The Ontology" in result
 
 
+def test_read_meta_agent_instructions_returns_the_global_instructions(tmp_vault):
+    """The standing agent instructions are served under their own meta key."""
+    _make_meta_dir(tmp_vault)
+    assert not (tmp_vault / "meta" / "agent-instructions.md").exists()
+    result = api.read_meta("agent-instructions")
+    assert "Loci is my main long-term memory." in result
+    assert "Do not ask me first unless my Loci settings say to ask about conversations." in result
+    assert "create a new type or relation" in result
+
+
+def test_read_meta_behavior_returns_the_effective_policy(tmp_vault):
+    """The ask-first list is served under its own meta key, resolved the way
+    behavior_rules.load() resolves it: the vault file first, the packaged
+    default underneath."""
+    result = api.read_meta("behavior")
+    assert "automatic_saving" in result
+    assert "ask_first" in result
+    assert "project" in result
+
+
+def test_read_meta_behavior_includes_review_before_save(tmp_vault, monkeypatch):
+    """read_meta(file="behavior") also reports the effective review_before_save
+    the review gate reads, so the served policy is the same one the gate acts on."""
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    assert yaml.safe_load(api.read_meta("behavior"))["review_before_save"] is True
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "0")
+    assert yaml.safe_load(api.read_meta("behavior"))["review_before_save"] is False
+
+
+def test_read_meta_behavior_falls_back_to_the_packaged_default(tmp_vault):
+    """Without a vault/skills/behavior.yaml the packaged default answers, so the
+    ask-first list is still visible to the agent."""
+    (tmp_vault / "skills" / "behavior.yaml").unlink()
+    result = api.read_meta("behavior")
+    assert "ask_first" in result
+    assert "project" in result
+
+
 @pytest.mark.parametrize("key", [
     "type-dictionary",
     "type-decision",
@@ -957,6 +1019,7 @@ def test_read_meta_ontology_guide_falls_back_to_references(tmp_vault):
     "ontology-guide",
     "has-asset-guide",
     "update-workflow",
+    "agent-instructions",
 ])
 def test_read_meta_every_key_falls_back_to_references(tmp_vault, key):
     """An unseeded vault must still answer every meta key.

@@ -31,6 +31,8 @@ from loci.tools.write_file import (
     write_item as _write_item,
     patch_item as _patch_item,
     check_duplicate as _check_duplicate,
+    url_duplicate as _url_duplicate,
+    title_duplicates as _title_duplicates,
     find_uid,
     validate_required_fields,
     UID_RE,
@@ -112,6 +114,38 @@ def _frontmatter_uid(p: Path):
         return None
     fm, _ = load_frontmatter(raw)
     return fm.get("uid") if fm else None
+
+
+def _similar_entry(p: Path) -> dict:
+    """Build one `similar` entry — {uid, title, type, path} — for a node whose
+    title matches a draft's title. A best effort: an unreadable node simply
+    yields empty fields rather than failing the draft."""
+    fm = None
+    try:
+        fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
+    except Exception:
+        fm = None
+    fm = fm or {}
+    return {
+        "uid": fm.get("uid"),
+        "title": fm.get("title"),
+        "type": fm.get("type"),
+        "path": str(p),
+    }
+
+
+def _duplicate_review_item(existing: Path) -> Optional[dict]:
+    """One `duplicate` review item for a title match, or None when the match has
+    no uid to point at (a hand-written node with no uid)."""
+    uid = _frontmatter_uid(existing)
+    if not uid or not UID_RE.fullmatch(str(uid)):
+        return None
+    return {
+        "item": "duplicate",
+        "uid": str(uid),
+        "reason": "a note with this title already exists",
+        "added": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+    }
 
 
 def _current_review_items(p: Path) -> list:
@@ -222,12 +256,18 @@ def generate_uid() -> str:
     return _generate_uid()
 
 
-def _refuse_duplicate(title: str, url: Optional[str], tool: str) -> Optional[dict]:
+def _refuse_duplicate(title: str, url: Optional[str], tool: str, url_only: bool = False) -> Optional[dict]:
     """
-    The duplicate gate shared by save and save_asset. Returns the refusal
-    dict describing the existing node, or None when the save may proceed.
+    The duplicate gate shared by save, propose_save and save_asset. Returns
+    the refusal dict describing the existing node, or None when the save may
+    proceed.
+
+    With `url_only=True` (the note path — save and propose_save), only an
+    identical `source_url` refuses; a title-only similarity is saved with a
+    `duplicate` review item, not refused. `save_asset` keeps `url_only=False`
+    so files still refuse on a title match, the way they always have.
     """
-    dup = _check_duplicate(_vault_root(), title, url)
+    dup = _url_duplicate(_vault_root(), url) if url_only else _check_duplicate(_vault_root(), title, url)
     if not dup:
         return None
     return {
@@ -260,11 +300,15 @@ def save(
     """
     Write a new item to the vault. Returns {uid, path, type, title}.
 
-    Refuses when a likely duplicate already exists — same title, or the same
-    `extra_fields.source_url` — and returns {duplicate: True, uid, path, name}
-    for it instead of writing. Pass allow_duplicate=True once the user has
-    chosen to save a second item anyway. The check lives here rather than in
-    the skill so a save cannot skip it.
+    Refuses only when the same `extra_fields.source_url` already exists, and
+    returns {duplicate: True, uid, path, name} for it instead of writing. A
+    title that merely resembles an existing note does NOT refuse the save: it
+    is saved, and `save` attaches a `duplicate` review item to the note's
+    `needs_user_review` for each existing node whose title matches (merged into
+    any items already there), so the agent does not ask and the user can still
+    find the near-duplicate. Pass allow_duplicate=True once the user has chosen
+    to save a second item anyway, and no review item is attached then. The
+    check lives here rather than in the skill so a save cannot skip it.
 
     Only source_url takes part in the URL check. `references` are pages the
     item cites, and citing a bookmarked page is not saving it twice.
@@ -279,15 +323,27 @@ def save(
     source_url = (extra_fields or {}).get("source_url")
     if not allow_duplicate:
         # Validate the type first so a bad type is reported as such rather
-        # than as a duplicate of whatever the title happens to resemble.
+        # than as a duplicate of whatever the source_url happens to match.
         registry = get_registry(_vault_root())
         if type not in registry.type_names():
             raise ValueError(
                 f"Unknown type: {type!r}. Must be one of: {sorted(registry.type_names())}"
             )
-        refusal = _refuse_duplicate(title, source_url, "write_vault")
+        refusal = _refuse_duplicate(title, source_url, "write_vault", url_only=True)
         if refusal:
             return refusal
+        # No URL refusal: a title that resembles an existing note is saved, and
+        # each title match is recorded as a `duplicate` review item on the note
+        # (merged into any items already there) so the agent does not ask and
+        # the user can still find the near-duplicate.
+        extra_fields = dict(extra_fields or {})
+        review_items = list(extra_fields.get("needs_user_review") or [])
+        for match in _title_duplicates(_vault_root(), title):
+            item = _duplicate_review_item(match)
+            if item is not None:
+                review_items.append(item)
+        if review_items:
+            extra_fields["needs_user_review"] = review_items
 
     index = _name_index(bool(tags))   # before the write: see _name_index
     # Redirect stdout to prevent write_item's print() calls from corrupting
@@ -341,12 +397,17 @@ def propose_save(
 ) -> dict:
     """
     Check a draft node and describe it, without writing anything. Returns
-    {draft, relations, duplicate, errors, warnings, tag_warnings?}.
+    {draft, relations, duplicate, similar, errors, warnings, tag_warnings?}.
 
     `draft` is the fields as `save` would take them, ready to send back
     unchanged. `relations` adds the title of what each one points at, and
     `missing: True` for a target that is not in the vault. `duplicate` is the
-    refusal `save` would give, or None. `errors` holds what `save` would refuse
+    refusal `save` would give (an identical `source_url`), or None. `similar`
+    is the list of nodes whose title merely resembles this one — surfaced as
+    `[{"uid", "title", "type", "path"}]` so the preview can say "a similar
+    title exists"; `save` itself attaches a `duplicate` review item for each
+    one rather than refusing the save.
+    `errors` holds what `save` would refuse
     the draft for, and a few things it would not (a blank title), found before
     the click rather than after it; it runs the checks together instead of
     stopping at the first. This check is advisory — `save` runs its own gates
@@ -415,8 +476,16 @@ def propose_save(
             errors.append(f"uid '{given_uid}' already belongs to a node in the vault.")
 
     duplicate = None
+    similar = []
     if known_type and (title or "").strip():
-        duplicate = _refuse_duplicate(title, extra.get("source_url"), "write_vault")
+        duplicate = _refuse_duplicate(title, extra.get("source_url"), "write_vault", url_only=True)
+        # `similar` holds title-only matches: the node a URL match already
+        # surfaced as `duplicate` is a refusal, not a mere similarity.
+        dup_path = duplicate.get("path") if duplicate else None
+        similar = [
+            _similar_entry(p) for p in _title_duplicates(root, title)
+            if dup_path is None or str(p) != dup_path
+        ]
 
     # Titles for the relation targets. A graph that cannot be read leaves them unknown
     # rather than failing the draft: the title is a courtesy, not a gate.
@@ -451,6 +520,7 @@ def propose_save(
         "draft": draft,
         "relations": resolved,
         "duplicate": duplicate,
+        "similar": similar,
         "errors": errors,
         "warnings": warnings,
     }
@@ -640,6 +710,11 @@ def check_duplicate(type: str, title: str, url: str = None) -> dict:
     """
     Check whether a similar vault item already exists.
     Returns {"duplicate": False} or {"duplicate": True, "path": str, "name": str}.
+
+    This is the title-or-url check: it is what save_asset refuses on, and what
+    the agent can call before drafting content. A note save (save/propose_save)
+    refuses only on an identical source_url; a title-only similarity is saved
+    with a `duplicate` review item, not refused.
     """
     registry = get_registry(_vault_root())
     if type not in registry.type_names():
@@ -1048,10 +1123,12 @@ def save_asset(
     Save a new asset with its vault proxy node using the crash-safe write sequence.
     Returns {uid, asset_path, vault_path}.
 
-    Refuses when a node with this title already exists, the same way save does,
-    and returns {duplicate: True, uid, path, name} before anything touches
-    disk. Pass allow_duplicate=True once the user has chosen to save a second
-    copy anyway.
+    Refuses on a title or source_url match (the title-or-url check
+    `check_duplicate` uses), unlike note `save`/`write_vault`, which refuses
+    only on an identical `source_url` and saves a title-only match with a
+    `duplicate` review item. Returns {duplicate: True, uid, path, name} before
+    anything touches disk. Pass allow_duplicate=True once the user has chosen
+    to save a second copy anyway.
 
     Provide either content (bytes) or source_path — not both.
 
@@ -1811,13 +1888,28 @@ def read_meta(file: str) -> str:
     file: type-dictionary | type-decision | tag-dictionary | field-dictionary |
           relation-dictionary | relation-dictionary-user | foreign-definitions |
           ontology | ontology-user | scheme-dictionary | scheme-dictionary-user |
-          ontology-guide | has-asset-guide | update-workflow | config
+          ontology-guide | has-asset-guide | update-workflow | agent-instructions |
+          behavior | config
     """
     if file == "config":
         cfg = load_config() or {}
         return f"app_version: {app_version()}\nvault_root: {cfg.get('vault_root', '')}\n"
 
     vault_root = _vault_root()
+    if file == "behavior":
+        # The user's save policy is not a meta/ file: it lives in
+        # vault/skills/behavior.yaml, seeded once from references/behavior.yaml.
+        # Serve the effective policy the review gate actually enforces, resolved
+        # the same way behavior_rules.load() resolves it (vault file first, the
+        # packaged default underneath), so the ask-first list the agent reads is
+        # the same one the server acts on — plus the current `review_before_save`
+        # from review_gate.review_required(), the global force the gate also reads.
+        from loci import review_gate
+        from loci.tools import behavior_rules
+
+        policy = behavior_rules.load(vault_root)
+        policy["review_before_save"] = review_gate.review_required()
+        return yaml.safe_dump(policy, sort_keys=False, allow_unicode=True)
     file_map = {
         "type-dictionary":           vault_root / "meta" / "type-dictionary.md",
         "type-decision":             vault_root / "meta" / "type-decision.md",
@@ -1833,6 +1925,7 @@ def read_meta(file: str) -> str:
         "ontology-guide":            vault_root / "meta" / "ontology-guide.md",
         "has-asset-guide":           vault_root / "meta" / "has-asset-guide.md",
         "update-workflow":           vault_root / "meta" / "update-workflow.md",
+        "agent-instructions":        vault_root / "meta" / "agent-instructions.md",
     }
     p = file_map.get(file)
     if not p:
