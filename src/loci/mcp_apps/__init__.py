@@ -16,12 +16,19 @@ confirms in chat.
 from pathlib import Path
 
 NODE_VIEW_URI = "ui://loci/node-view.html"
+REVIEW_LIST_URI = "ui://loci/review-list.html"
 UI_MIME = "text/html;profile=mcp-app"
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 
 _NODE_VIEW = Path(__file__).with_name("node_view.html")
+_REVIEW_LIST = Path(__file__).with_name("review_list.html")
 
 
 def node_view_html() -> str:
     """The node view, read on every call, so an edit shows without restarting the server."""
     return _NODE_VIEW.read_text(encoding="utf-8")
+
+
+def review_list_html() -> str:
+    """The review-list card, read on every call, so an edit shows without restarting the server."""
+    return _REVIEW_LIST.read_text(encoding="utf-8")
