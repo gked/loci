@@ -626,3 +626,11 @@ def test_patch_protects_single_mapping_stored_value(tmp_vault):
     with pytest.raises(ValueError, match="resolve_review_item"):
         api.patch(str(p), {"needs_user_review": []})
     assert _review_on_disk(str(p)) == valid
+
+
+def test_review_item_key_stringifies_list_item_value():
+    # A list `item` value must not make the key tuple unhashable; stringify it
+    # as `reason` already is.
+    key = api._review_item_key({"item": ["task"], "reason": "x", "added": "2026-12-23"})
+    assert key[0] == "['task']"
+    hash(key)  # must not raise TypeError

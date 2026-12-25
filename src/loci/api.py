@@ -166,7 +166,7 @@ def _review_item_key(item) -> tuple:
     uid = item.get("uid")
     added = item.get("added")
     return (
-        item.get("item"),
+        str(item.get("item")),
         str(uid) if uid else None,
         str(item.get("reason")),
         str(added)[:10] if added is not None else None,
