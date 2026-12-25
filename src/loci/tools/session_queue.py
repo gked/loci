@@ -70,6 +70,24 @@ def read() -> list[str]:
     return paths
 
 
+def clear() -> int:
+    """Empty the queue file and return how many entries it held.
+
+    Counts exactly what read() would return (blank and damaged lines excluded),
+    then truncates the file to zero bytes in place. Truncation is one atomic
+    operation, so no reader ever sees a torn half-line; a record() racing the
+    clear either lands before it (counted) or after it (a whole line at the new
+    end of the same file, read by the next run). Returns the count, 0 when there
+    is no queue.
+    """
+    p = queue_path()
+    count = len(read())
+    if p.is_file():
+        with open(p, "w", encoding="utf-8"):
+            pass
+    return count
+
+
 def run_hook(argv: list[str]) -> int:
     """The `loci hook` handler: `loci hook session-end` records one line.
 

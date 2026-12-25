@@ -72,6 +72,12 @@ For each path in `queued_transcripts`:
 Saving here follows the usual rules (Step 5): a `conversation` saves
 automatically unless the user's settings say otherwise.
 
+After every path in `queued_transcripts` has been handled, call
+`loci__clear_session_queue(user_confirmed=true)` — and only then. Never clear
+the queue before or between transcripts: if the run fails partway, the queue
+still holds the transcripts you have not processed, so a later run picks them
+up. `loci__daily_summary` only reads the queue; it never clears it.
+
 ---
 
 ## Step 4 — Apply the stored edits

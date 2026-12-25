@@ -61,6 +61,20 @@ def test_read_skips_a_damaged_line(tmp_path):
     assert session_queue.read() == ["/tmp/ok.jsonl"]
 
 
+def test_clear_empties_the_queue_and_returns_the_count():
+    """clear() removes every entry and reports how many it removed."""
+    session_queue.record("/tmp/chat-a.jsonl")
+    session_queue.record("/tmp/chat-b.jsonl")
+    session_queue.record("/tmp/chat-c.jsonl")
+
+    assert session_queue.clear() == 3
+    assert session_queue.read() == []
+
+    # Clearing an already-empty queue reports zero, not an error.
+    assert session_queue.clear() == 0
+    assert session_queue.read() == []
+
+
 def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
     """The `loci hook session-end <path>` handler, and its usage gate."""
     import io
@@ -231,6 +245,20 @@ def test_daily_summary_is_read_only(tmp_vault):
     assert before == after
 
 
+def test_clear_session_queue_needs_user_confirmed_and_clears():
+    """The tool refuses without user_confirmed and clears with it."""
+    from loci import mcp_server
+
+    session_queue.record("/tmp/chat.jsonl")
+    refused = mcp_server.clear_session_queue()
+    assert "error" in refused and "Ask the user first" in refused["error"]
+    assert session_queue.read() == ["/tmp/chat.jsonl"]
+
+    done = mcp_server.clear_session_queue(user_confirmed=True)
+    assert done == {"cleared": 1}
+    assert session_queue.read() == []
+
+
 # ---------------------------------------------------------------------------
 # the loci-daily skill and the version bump
 # ---------------------------------------------------------------------------
@@ -255,6 +283,15 @@ def test_loci_daily_is_listed_in_user_skill_overlays():
     # The seed exists too — that is what vault_init copies into the vault.
     seed = Path(skill_assembly.REFERENCES_DIR) / "loci-daily-user.md"
     assert seed.is_file()
+
+
+def test_loci_daily_skill_mentions_clear_session_queue():
+    """The skill drains the queue via clear_session_queue, in both languages."""
+    from loci import skill_assembly
+
+    for name in ("SKILL.md", "SKILL.ru-RU.md"):
+        text = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / name).read_text(encoding="utf-8")
+        assert "clear_session_queue" in text, name
 
 
 def test_meta_version_is_21():

@@ -788,11 +788,39 @@ def daily_summary() -> dict:
       review_list         the open review questions (the same shape the
                           review_list tool returns), flattened and deduplicated.
 
-    This call writes nothing and applies nothing. Apply the work through the
-    existing tools (read_vault, write_vault, patch_vault, apply_review_answer,
-    resolve_review_item), following the loci-daily skill.
+    This call writes nothing and applies nothing: `queued_transcripts` is
+    read-only here. Apply the work through the existing tools (read_vault,
+    write_vault, patch_vault, apply_review_answer, resolve_review_item), and
+    drain the queue with `clear_session_queue` — only after every transcript has
+    been processed — following the loci-daily skill.
     """
     return vault.daily_summary()
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+def clear_session_queue(user_confirmed: bool = False) -> dict:
+    """
+    Empty the local session queue — the finished-session transcript paths
+    `loci hook session-end` recorded — and return {"cleared": N}, the number of
+    entries removed (0 when the queue is already empty).
+
+    Destructive and final: a cleared transcript is no longer queued, so clear
+    only after every queued transcript has been turned into its conversation
+    note. Clear once, at the end of the run, never between transcripts: the
+    queue is what survives a failure mid-run, letting a later run pick up the
+    transcripts not yet processed.
+
+    The queue is local machine state (it sits beside config.yml), not part of
+    the vault, so this tool needs no vault. It still needs your confirmation:
+    pass user_confirmed=true only after every queued transcript has been
+    processed.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Confirm every queued transcript has been "
+                         "processed, then call again with user_confirmed=true. Nothing was cleared."}
+    from loci.tools import session_queue
+
+    return {"cleared": session_queue.clear()}
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
