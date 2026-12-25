@@ -2226,7 +2226,9 @@ def _set_item_edit(fm: dict, item: dict, edit_value) -> None:
 
 def _repoint_relations(fm: dict, target_uid: Optional[str], extra: str) -> None:
     """Re-point the note's relation edge from `target_uid` to `extra`, appending a
-    `relates-to` edge when no edge to `target_uid` exists."""
+    `relates-to` edge when no edge to `target_uid` exists. The edge list is then
+    de-duplicated on (uid, type), so a note that already linked to `extra` keeps
+    one edge, not two."""
     relations = [dict(r) for r in (fm.get("relations") or []) if isinstance(r, dict)]
     repointed = False
     for rel in relations:
@@ -2235,7 +2237,16 @@ def _repoint_relations(fm: dict, target_uid: Optional[str], extra: str) -> None:
             repointed = True
     if not repointed:
         relations.append({"uid": extra, "type": "relates-to"})
-    fm["relations"] = relations
+    # Drop later duplicates with the same uid+type, keeping the first occurrence.
+    seen = set()
+    deduped = []
+    for rel in relations:
+        key = (str(rel.get("uid") or ""), str(rel.get("type") or ""))
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(rel)
+    fm["relations"] = deduped
 
 
 def _drop_relation_edge(fm: dict, target_uid: Optional[str]) -> None:

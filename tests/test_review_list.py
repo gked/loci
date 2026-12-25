@@ -630,6 +630,31 @@ def test_relation_yes_with_extra_relinks(tmp_vault):
     assert "needs_user_review" not in fm
 
 
+def test_relation_yes_with_extra_does_not_duplicate_an_existing_link(tmp_vault):
+    """A "Yes" + replacement that re-points an edge to a target the note already
+    links to must write that link once, not twice."""
+    matt = _entity("Matt Miller")
+    matt_again = _entity("Matt Miller", allow_duplicate=True)
+    note = _save(
+        "Pricing Call",
+        relations=[
+            {"uid": matt["uid"], "type": "relates-to"},
+            {"uid": matt_again["uid"], "type": "relates-to"},
+        ],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra=matt_again["uid"]
+    )
+
+    assert result["relinked"] is True
+    assert result["to"] == matt_again["uid"]
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt_again["uid"], "type": "relates-to"}]
+    assert "needs_user_review" not in fm
+
+
 def test_relation_yes_extra_must_be_an_existing_uid(tmp_vault):
     """A relation "Yes" `extra` is a replacement target: refuse anything that is
     not the 8-hex uid of an existing note."""
