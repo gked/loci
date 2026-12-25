@@ -828,6 +828,33 @@ def test_task_yes_keep_resolves(tmp_vault):
     assert "needs_user_review" not in fm
 
 
+def test_task_yes_keep_resolves_all_same_key_items(tmp_vault):
+    """A note with two task items sharing kind+reason (different dates) is one
+    entry; "Yes, keep" removes both in the one commit, not just the first."""
+    note = _save(
+        "Send the plan",
+        type="task",
+        needs_user_review=[
+            _task_item("user said 'maybe'", "2026-12-18"),
+            _task_item("user said 'maybe'", "2026-12-19"),
+        ],
+    )
+
+    entries = vault_api.review_list()["entries"]
+    assert len(entries) == 1
+    assert entries[0]["kind"] == "task"
+    assert len(entries[0]["notes"]) == 1
+
+    result = vault_api.apply_review_answer("task", None, "Yes, keep", [note["uid"]], "user said 'maybe'")
+
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "task"
+    assert result["notes"][0]["removed_count"] == 2
+    assert result["notes"][0]["remaining"] == 0
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
 def test_task_delete_removes_the_note(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
 
