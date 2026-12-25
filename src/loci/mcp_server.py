@@ -219,7 +219,8 @@ INSTRUCTIONS = (
     "render one) and the save happens only once they confirm. Whether a type saves automatically "
     "or must be reviewed first is set in vault/skills/behavior.yaml (ask-first by default); "
     "write_vault refuses a save that did not come through propose_save, with an error that says "
-    "so, and review_before_save: true forces that review for every type. In a client that shows "
+    "so, and review_before_save: true forces that review for every note type (files saved "
+    "through save_asset are not gated). In a client that shows "
     "the card, the card holds the save token and you are not "
     "given one; in others pass the review_token propose_save returned, with the note unchanged, "
     "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
@@ -312,7 +313,7 @@ def write_vault(
     shows the user the draft and they confirm (a card in clients that can render one);
     pass the review_token it returned, with the note unchanged, once the user has confirmed.
     Setting `review_before_save: true` (or LOCI_REVIEW_BEFORE_SAVE=true) forces that review
-    for every type, automatic ones included.
+    for every note type, automatic ones included (files saved through save_asset are not gated).
 
     Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
