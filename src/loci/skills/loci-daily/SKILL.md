@@ -30,6 +30,11 @@ FYI and continue — the daily summary must not stall on them.
 
 ## Step 1 — Read the sources to collect
 
+Note the current time now — this is the run's START time. Keep it for Step 6,
+which records it with `loci__record_daily_run(iso=<start time>)`, so the NEXT run
+starts after this run's START, not its end, and never skips a Slack message or a
+chat that arrived while this run was working.
+
 The user's additions (the "Your additions" section at the end of this document,
 from `vault/skills/loci-daily.md`) name the sources to collect each day — Slack
 channels, meeting notes, inbox folders, and the like. Follow them. Start from
@@ -140,6 +145,9 @@ gave that instruction in the web app.
 
 Show one short line: what was saved today and how many items wait for review.
 Then call `loci__review_list()` and present the list (the card if the client can
-show one, otherwise the text). Then call `loci__record_daily_run()` to record
-the run as successful, and stop. Do not answer the review questions yourself;
-wait for the user's choices and apply them with `loci__apply_review_answer`.
+show one, otherwise the text). Then call `loci__record_daily_run(iso=<start time>)` with
+the start time you noted in Step 1 to record the run as successful, and stop —
+the NEXT run starts after this run's START, not its end, so a Slack message or a
+chat that arrived mid-run is not skipped. Do not answer the review questions
+yourself; wait for the user's choices and apply them with
+`loci__apply_review_answer`.
