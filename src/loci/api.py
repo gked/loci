@@ -2243,15 +2243,18 @@ def apply_review_answer(
         reason     the item's reason (from the entry)
         extra      relation "Yes": a replacement target uid chosen from the
                    candidates an "Another <type>" call returned — re-points the
-                   link. relation "Someone else": the new entity's name.
-                   task/node "Edit": the edit text. node "Change type":
-                   the requested type. Omitted otherwise.
+                   link. relation "Another <type>": the typed name of an entity
+                   not offered as a candidate. relation "Someone else": the new
+                   entity's name. task/node "Edit": the edit text. node
+                   "Change type": the requested type. Omitted otherwise.
 
     Answer map:
         relation  "Yes"                 keep the link: resolve_review_item
                   "Yes" + extra         re-point the relation edge to `extra`,
                                         then resolve (one commit)
-                  "Another <type>"      return {"candidates": [...]}, no write
+                  "Another <type>"      return {"candidates": [...]}, no write;
+                                        "Another <type>" + extra — store
+                                        {"entity": extra} as an edit, unresolved
                   "Remove the link"     drop the relation edge, then resolve
                                         (one commit)
                   "Someone else" + extra  store {"entity": extra} as an edit,
@@ -2294,6 +2297,8 @@ def apply_review_answer(
                 return _relink_relation(p, item, target_uid, extra)
             return resolve_review_item(note_uid, item, user_confirmed=True)
         if normalized == "Another <type>":
+            if extra:
+                return _store_edit(p, item, note_uid, {"entity": str(extra)})
             return _relation_candidates(target_uid)
         if normalized == "Someone else":
             return _store_edit(p, item, note_uid, {"entity": str(extra or "")})

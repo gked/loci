@@ -264,7 +264,7 @@ def test_relation_another_returns_candidates_without_writing(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Another <type>", note["uid"], "only first name 'Matt'"
+        "relation", matt["uid"], "Another <type>", note["uid"], "only first name 'Matt'", extra=None
     )
 
     uids = {c["uid"] for c in result["candidates"]}
@@ -274,6 +274,29 @@ def test_relation_another_returns_candidates_without_writing(tmp_vault):
     # No write: the item is still there.
     fm, _ = _frontmatter(note["uid"])
     assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_another_with_extra_stores_the_typed_name(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", note["uid"], "only first name 'Matt'", extra="New Name"
+    )
+
+    assert result["stored_edit"] is True
+    assert result["edit"] == {"entity": "New Name"}
+    assert "candidates" not in result
+    fm, _ = _frontmatter(note["uid"])
+    items = fm["needs_user_review"]
+    assert items[0]["item"] == "relation"
+    assert items[0]["edit"] == {"entity": "New Name"}
+    # Nothing re-linked yet: the daily run creates the entity and links it.
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
 
 
 def test_relation_yes_with_extra_relinks(tmp_vault):
