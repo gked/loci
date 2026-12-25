@@ -61,15 +61,48 @@ def test_read_skips_a_damaged_line(tmp_path):
     assert session_queue.read() == ["/tmp/ok.jsonl"]
 
 
-def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path):
+def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
     """The `loci hook session-end <path>` handler, and its usage gate."""
+    import io
+    import sys
+
     transcript = tmp_path / "chat.jsonl"
     assert session_queue.run_hook(["session-end", str(transcript)]) == 0
     assert session_queue.read() == [str(transcript)]
 
-    assert session_queue.run_hook(["session-end"]) == 2      # missing path
+    # No positional and no JSON on stdin → a clear error, not a silent no-op.
+    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    assert session_queue.run_hook(["session-end"]) == 2
     assert session_queue.run_hook(["stop"]) == 2             # unknown event
     assert session_queue.read() == [str(transcript)]         # nothing extra recorded
+
+
+def test_run_hook_reads_transcript_path_from_stdin_json(monkeypatch):
+    """Claude Code sends the transcript path as JSON on stdin, not a positional."""
+    import io
+    import sys
+
+    body = json.dumps(
+        {
+            "session_id": "abc123",
+            "transcript_path": "/tmp/from-stdin.jsonl",
+            "cwd": "/Users/gked/projects/loci",
+            "hook_event_name": "SessionEnd",
+        }
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(body))
+    assert session_queue.run_hook(["session-end"]) == 0
+    assert session_queue.read() == ["/tmp/from-stdin.jsonl"]
+
+
+def test_run_hook_stdin_json_without_transcript_path_errors(monkeypatch):
+    """A JSON body with no transcript_path is a clear error, not a silent no-op."""
+    import io
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "abc123"})))
+    assert session_queue.run_hook(["session-end"]) == 2
+    assert session_queue.read() == []
 
 
 # ---------------------------------------------------------------------------
