@@ -531,13 +531,19 @@ def test_loci_daily_is_listed_in_user_skill_overlays():
     assert seed.is_file()
 
 
-def test_loci_daily_skill_mentions_clear_session_queue():
-    """The skill drains the queue via clear_session_queue, in both languages."""
+def test_loci_daily_skill_mentions_the_daily_tools():
+    """The skill drains the queue and records the run, in both languages."""
     from loci import skill_assembly
 
     for name in ("SKILL.md", "SKILL.ru-RU.md"):
         text = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / name).read_text(encoding="utf-8")
-        assert "clear_session_queue" in text, name
+        for token in (
+            "clear_session_queue",
+            "apply_stored_edits",
+            "record_daily_run",
+            "last_success",
+        ):
+            assert token in text, f"{name}: {token}"
 
 
 def test_meta_version_is_21():
