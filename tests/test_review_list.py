@@ -856,6 +856,17 @@ def test_node_change_type_stores_type_and_keeps_the_item(tmp_vault):
     assert fm["needs_user_review"][0]["edit"] == {"type": "project"}
 
 
+def test_node_change_type_refuses_empty_text(tmp_vault):
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    with pytest.raises(ValueError, match="needs the new type"):
+        vault_api.apply_review_answer(
+            "node", None, "Change type", [note["uid"]], "is this a document?", extra="   "
+        )
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
 def test_node_delete_removes_the_note(tmp_vault):
     """A node-item "Delete" removes exactly that note, like a task Delete."""
     note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])

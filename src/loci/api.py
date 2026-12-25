@@ -2462,7 +2462,11 @@ def apply_review_answer(
         return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, str(extra), store_edit)
     if kind == "node":
         if normalized == "Change type":
-            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"type": str(extra or "")}, store_edit)
+            if not str(extra or "").strip():
+                raise ValueError(
+                    "'Change type' needs the new type; type it. Nothing was changed."
+                )
+            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"type": str(extra)}, store_edit)
 
     # Delete: task and node items are never merged, so exactly one note.
     if kind in ("task", "node") and normalized == "Delete":
