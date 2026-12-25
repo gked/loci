@@ -216,7 +216,8 @@ def requires_vault(fn: Callable) -> Callable:
 # it, and a save happens without asking unless the note's type is ask-first. The skill stays the
 # full procedure; these instructions are the one set of rules that must not depend on it being
 # read. They come from references/agent-instructions.md — the same file read_meta serves under
-# the `agent-instructions` key — so the docs, the handshake and the meta file stay one text.
+# the `agent-instructions` key — so the handshake and the meta file stay one text. docs/usage.md
+# pastes the same text by hand, and a unit test keeps that copy in step.
 def _load_agent_instructions() -> str:
     """Read the packaged agent instructions once, at import, from the same
     references/ copy the registries load and read_meta serves."""

@@ -101,6 +101,22 @@ def test_meta_version_and_agent_instructions_ship_together():
     assert (vault_init.REFERENCES_DIR / "agent-instructions.md").is_file()
 
 
+def test_docs_usage_quote_matches_agent_instructions():
+    """The handshake and read_meta both read references/agent-instructions.md;
+    docs/usage.md pastes the same text by hand, so a test keeps the paste in
+    step with the packaged source (they cannot drift without this failing)."""
+    instructions = (
+        vault_init.REFERENCES_DIR / "agent-instructions.md"
+    ).read_text(encoding="utf-8").strip()
+    usage = (Path(__file__).resolve().parent.parent / "docs" / "usage.md").read_text(
+        encoding="utf-8"
+    )
+    assert instructions in usage, (
+        "docs/usage.md no longer contains the agent-instructions text — update "
+        "the paste block to match src/loci/skills/references/agent-instructions.md"
+    )
+
+
 def test_create_vault_structure_seeds_meta_files(tmp_path):
     vault_root = tmp_path / "vault"
     create_vault_structure(vault_root)
