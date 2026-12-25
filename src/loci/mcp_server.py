@@ -44,6 +44,8 @@ from loci import review_gate
 from loci.console import use_utf8_output
 from loci.mcp_apps import NODE_VIEW_URI, UI_EXTENSION, UI_MIME, node_view_html
 from loci.tools import nx_graph as graph
+from loci.tools import behavior_rules
+from loci.tools import notice_state
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
@@ -290,6 +292,18 @@ def check_duplicate(type: str, title: str, url: str = None) -> dict:
     return vault.check_duplicate(type, title, url)
 
 
+# The one-time notice the first automatic save returns (write_vault, with no token and an
+# automatic type). The agent relays it — and its "call again" tail — to the user in their
+# language, then retries the save unchanged.
+_AUTOMATIC_SAVING_NOTICE = (
+    "Loci now saves automatically. Notes are saved without a confirmation prompt, "
+    "except the types you set to ask first (project by default) and anything your app's "
+    "own permission settings still stop. To turn automatic saving off, set "
+    "`automatic_saving: false` in vault/skills/behavior.yaml. Your app's tool permissions "
+    "have the last word. Call write_vault again to save this note."
+)
+
+
 @mcp.tool()
 @requires_vault
 def write_vault(
@@ -305,6 +319,7 @@ def write_vault(
     extra_fields: dict = None,
     allow_duplicate: bool = False,
     review_token: str = None,
+    ctx: Context = None,
 ) -> dict:
     """
     Write a new item to the Loci vault. Whether a save needs a review first is governed
@@ -314,6 +329,11 @@ def write_vault(
     pass the review_token it returned, with the note unchanged, once the user has confirmed.
     Setting `review_before_save: true` (or LOCI_REVIEW_BEFORE_SAVE=true) forces that review
     for every note type, automatic ones included (files saved through save_asset are not gated).
+
+    The first automatic save from each app returns a one-time notice (and writes nothing):
+    `{"notice": <text>, "shown": false}`. Show that text to the user, then call write_vault
+    again with the same note to save it. It fires once per computer, per app and per version,
+    and not for a save carrying a review_token, for an ask-first type, or for a batch save.
 
     Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
@@ -363,6 +383,20 @@ def write_vault(
              author=author, relations=relations, references=references, extra_fields=extra_fields),
         review_token,
     )
+    if (
+        review_token is None
+        and not review_gate.batch_open()
+        and behavior_rules.save_is_automatic(type, (extra_fields or {}).get("subtype"))
+    ):
+        # The first automatic save from this app at this version explains the change
+        # instead of writing; the agent shows the notice and calls again. Only a bare
+        # automatic note save qualifies: a save carrying a token, an ask-first type
+        # (a `node` review item included), or a batch write must not be answered with it.
+        app = _client_name(ctx) or "unknown"
+        version = vault.app_version()
+        if not notice_state.is_shown(app, version):
+            notice_state.mark_shown(app, version)
+            return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
     try:
         result = vault.save(
             type=type, title=title, body=body, tags=tags, domains=domains,
