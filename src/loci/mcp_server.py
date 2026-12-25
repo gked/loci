@@ -301,7 +301,7 @@ _AUTOMATIC_SAVING_NOTICE = (
     "except the types you set to ask first (project by default) and anything your app's "
     "own permission settings still stop. To turn automatic saving off, set "
     "`automatic_saving: false` in vault/skills/behavior.yaml. Your app's tool permissions "
-    "have the last word. Call write_vault again to save this note."
+    "have the last word. Call this same tool again to save the note."
 )
 
 
