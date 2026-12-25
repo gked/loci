@@ -35,7 +35,7 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import yaml
 
@@ -762,11 +762,11 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
 @requires_vault
 def apply_review_answer(
     kind: str,
-    target_uid: str = None,
+    target_uid: Optional[str] = None,
     answer: str = None,
     note_uids: list = None,
     reason: str = None,
-    extra: str = None,
+    extra: Optional[str] = None,
     user_confirmed: bool = False,
 ) -> dict:
     """
