@@ -15,7 +15,7 @@ import pytest
 from loci import api, skill_assembly
 from loci.language import ENV_VAR, SUPPORTED_LANGUAGES, get_language, normalize
 
-SKILLS = ["loci-save", "loci-query", "loci-inbox", "loci-ingest-directory"]
+SKILLS = ["loci-save", "loci-query", "loci-inbox", "loci-ingest-directory", "loci-daily"]
 SKILLS_DIR = Path(skill_assembly.SKILLS_DIR)
 
 

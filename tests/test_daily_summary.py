@@ -186,3 +186,35 @@ def test_daily_summary_is_read_only(tmp_vault):
     vault_api.daily_summary()
     after = sorted(p.name for p in tmp_vault.rglob("*.md"))
     assert before == after
+
+
+# ---------------------------------------------------------------------------
+# the loci-daily skill and the version bump
+# ---------------------------------------------------------------------------
+
+def test_loci_daily_skill_has_exactly_one_locked_heading():
+    """The 🔒 heading is the safety rule the user's additions cannot override."""
+    from loci import skill_assembly
+
+    text = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.md").read_text(encoding="utf-8")
+    protected = [
+        line for line in text.splitlines()
+        if line.startswith("#") and skill_assembly.PROTECTED in line
+    ]
+    assert len(protected) == 1, protected
+
+
+def test_loci_daily_is_listed_in_user_skill_overlays():
+    from loci import skill_assembly
+    from loci.tools.vault_init import USER_SKILL_OVERLAYS
+
+    assert "loci-daily" in USER_SKILL_OVERLAYS
+    # The seed exists too — that is what vault_init copies into the vault.
+    seed = Path(skill_assembly.REFERENCES_DIR) / "loci-daily-user.md"
+    assert seed.is_file()
+
+
+def test_meta_version_is_21():
+    from loci.tools.vault_init import META_VERSION
+
+    assert META_VERSION == 21
