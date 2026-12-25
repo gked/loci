@@ -242,6 +242,27 @@ host changes.
 
 **When you add a testid to the view, add it to this table.**
 
+## `test_review_list_view.py` — the review-list card
+
+Like `test_save_review_view.py`, this drives `src/loci/mcp_apps/review_list.html`
+in Chromium behind a fake host, but hands it a real `review_list` result and
+forwards the card's `tools/call` to the real server. It needs no vite build or
+uvicorn. It proves the relation "Another <type>" answer lists candidate names
+(same-type nodes) rather than only a text box.
+
+| Testid | Where | Extra attributes |
+|---|---|---|
+| `rl-card` | `review_list.html` | `data-status` (`waiting`, `loaded`) |
+| `rl-entry` | `review_list.html` | one per question; `data-kind` (relation/duplicate/task/node) |
+| `rl-question`, `rl-kind`, `rl-target`, `rl-notes` | `review_list.html` | the question, kind badge, target and affected notes |
+| `rl-answer` | `review_list.html` | one per answer label; `data-answer` is the canonical label sent to the assistant |
+| `rl-candidate-box`, `rl-candidates` | `review_list.html` | the "Another <type>" picker and its heading |
+| `rl-candidate` | `review_list.html` | one per same-type candidate; `data-uid` |
+| `rl-no-candidates` | `review_list.html` | shown when no same-type node matches |
+| `rl-someone-else` | `review_list.html` | arms the free-form box for a brand-new node |
+| `rl-freeform-input`, `rl-freeform-submit`, `rl-freeform-hint` | `review_list.html` | the free-form text box for "Edit"/"Change type"/"Someone else" |
+| `rl-sent` | `review_list.html` | the sent/failed status line |
+
 ## `test_packaged_ui.py` runs its own server
 
 Every other spec drives the developer layout: `vite preview` for the UI,

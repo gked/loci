@@ -1,12 +1,17 @@
 """
 tests/e2e/test_write_review_answer.py
-The review page: open review questions are listed, and answering one resolves it.
+The review page: open review questions are listed, same-reason tasks render as
+distinct entries, answering one resolves it, and "Delete" drops the note from
+the index.
 
 Answering writes through the UI (a recorded, undoable change), so this file must
 run after test_smoke.py, whose undo spec asserts the e2e vault has no change to
 undo — the same ordering rule test_write_conflicts.py follows (name it after
 "test_smoke").
 """
+
+import shutil
+from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
@@ -17,35 +22,95 @@ import vault_facts as vf
 # pass against a deployment.
 pytestmark = pytest.mark.fixture_bound
 
+_OVERLAY = Path(__file__).resolve().parents[1] / "fixtures" / "e2e-overlay"
+
+
+@pytest.fixture
+def restore_deleted_note(e2e_vault):
+    """The "Delete" spec removes its fixture note; put the file back afterwards so
+    the fixture-composition spec (which sorts after this file) sees the full
+    vault and its counts hold."""
+    yield
+    shutil.copy(_OVERLAY / "e2e-review-delete.md", e2e_vault / "e2e-review-delete.md")
+
 
 def _open_review(page):
     page.locator("[data-testid='rail-row'][data-rail-id='review']").click()
     page.wait_for_selector("[data-testid='review-list']")
+    # Wait for the list to have loaded (a fetch is in flight after the click):
+    # either the entries or the empty state.
+    page.wait_for_selector("[data-testid='review-entry'], [data-testid='review-empty']")
+
+
+def _note_entry(page, uid):
+    """The review entry whose notes carry `uid`, paging forward when it is not on
+    the first page. Returns the entry locator."""
+    notes = f"[data-testid='review-notes'][title='{uid}']"
+    if page.locator(notes).count() == 0:
+        page.locator("[data-testid='review-more']").click()
+        page.wait_for_selector(notes)
+    return page.locator("[data-testid='review-entry']").filter(has=page.locator(notes))
+
+
+def test_two_same_reason_tasks_render_as_distinct_entries(app_page):
+    """Finding 2 — the React key collision. Two task entries share one reason; a
+    key built from kind/reason alone would collide and drop or merge one. The key
+    now carries the note uids, so both render, each with its own note."""
+    _open_review(app_page)
+
+    # Six open questions, paged five at a time.
+    expect(app_page.locator("[data-testid='review-entry']")).to_have_count(5)
+    expect(app_page.locator("[data-testid='review-more']")).to_be_visible()
+
+    # Both same-reason tasks are on the first page, adjacent, and each shows its
+    # own note uid — not one entry collapsing into the other.
+    pair = app_page.locator("[data-testid='review-entry']").filter(
+        has=app_page.locator("[data-testid='review-reason']", has_text=vf.PAIR_REASON)
+    )
+    expect(pair).to_have_count(2)
+    expect(pair.nth(0).locator("[data-testid='review-notes']")).to_have_attribute("title", vf.PAIR_A_UID)
+    expect(pair.nth(1).locator("[data-testid='review-notes']")).to_have_attribute("title", vf.PAIR_B_UID)
+    expect(pair.nth(0).locator("[data-testid='review-notes']")).to_contain_text(vf.PAIR_A_TITLE)
+    expect(pair.nth(1).locator("[data-testid='review-notes']")).to_contain_text(vf.PAIR_B_TITLE)
 
 
 def test_review_page_lists_and_answers_the_seeded_question(app_page):
-    """The page lists the one seeded review question, and answering it removes
-    the entry from the list."""
+    """The page lists the seeded review question, and answering it removes the
+    entry from the list."""
     _open_review(app_page)
 
-    # The list renders: one entry for the seeded task question.
-    entry = app_page.locator("[data-testid='review-entry']")
-    expect(entry).to_have_count(1)
+    entry = _note_entry(app_page, vf.REVIEW_UID)
     expect(entry).to_have_attribute("data-kind", "task")
-    expect(app_page.locator("[data-testid='review-reason']")).to_contain_text(vf.REVIEW_REASON)
-    expect(app_page.locator("[data-testid='review-notes']")).to_contain_text("E2E Review Task")
-    # The notes row carries the affected uid (there is exactly one).
-    expect(app_page.locator("[data-testid='review-notes']")).to_have_attribute("title", vf.REVIEW_UID)
+    expect(entry.locator("[data-testid='review-reason']")).to_have_text(vf.REVIEW_REASON)
+    expect(entry.locator("[data-testid='review-notes']")).to_contain_text("E2E Review Task")
 
     # The three answer buttons for a task question, keyed by their canonical
     # labels — never matched on the Latin/display text.
     for answer in ("Yes, keep", "Edit", "Delete"):
         expect(
-            app_page.locator(f"[data-testid='review-answer'][data-answer='{answer}']")
+            entry.locator(f"[data-testid='review-answer'][data-answer='{answer}']")
         ).to_be_visible()
 
     # Answer it. The write resolves the question and the list refreshes.
-    app_page.locator(f"[data-testid='review-answer'][data-answer='{vf.REVIEW_ANSWER}']").click()
+    entry.locator(f"[data-testid='review-answer'][data-answer='{vf.REVIEW_ANSWER}']").click()
 
-    expect(app_page.locator("[data-testid='review-entry']")).to_have_count(0)
-    expect(app_page.locator("[data-testid='review-empty']")).to_be_visible()
+    expect(app_page.locator(f"[data-testid='review-notes'][title='{vf.REVIEW_UID}']")).to_have_count(0)
+
+
+def test_delete_answer_removes_the_note_from_the_index(app_page, restore_deleted_note):
+    """Finding 5 — after a "Delete" answer the note leaves "All loci" and the rail
+    count drops, so the review page must refresh every query, not just `review`."""
+    _open_review(app_page)
+
+    count = app_page.locator("[data-testid='rail-count']")
+    expect(count).to_have_attribute("data-count", str(vf.DEFAULT_VISIBLE))
+    before = int(count.get_attribute("data-count"))
+
+    entry = _note_entry(app_page, vf.DELETE_UID)
+    expect(entry.locator("[data-testid='review-reason']")).to_have_text(vf.DELETE_REASON)
+    entry.locator("[data-testid='review-answer'][data-answer='Delete']").click()
+
+    # The review entry is gone, and the note left the index: the rail count
+    # dropped by exactly one.
+    expect(app_page.locator(f"[data-testid='review-notes'][title='{vf.DELETE_UID}']")).to_have_count(0)
+    expect(count).to_have_attribute("data-count", str(before - 1))

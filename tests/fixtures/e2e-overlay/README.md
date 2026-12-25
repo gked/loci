@@ -15,6 +15,11 @@ The UI, however, has states the base vault cannot express:
 | `e2e-ghost-parent.md` | `e2e00003` | relation to a uid with **no file** → ghost node, "ghost" toggle |
 | `e2e-bookmark.md` | `e2e00010` | `source_url` → a clickable external link in `NodeDetail.jsx`'s frontmatter grid |
 | `e2e-review-task.md` | `e2e00011` | `needs_user_review` → the review page's list/answer flow in `ReviewList.jsx` |
+| `e2e-review-pair-a.md` | `e2e00012` | a task review item sharing its reason with `e2e00013`, for the key-collision spec |
+| `e2e-review-pair-b.md` | `e2e00013` | the second same-reason task review item |
+| `e2e-review-filler-one.md` | `e2e00014` | a filler review item so the list spans two pages |
+| `e2e-review-filler-two.md` | `e2e00015` | a second filler review item |
+| `e2e-review-delete.md` | `e2e00016` | a task the spec answers with "Delete", asserting the index count drops |
 | `e2e-zz-recipe.md` | `e2e00005` | a user-defined type (`recipe` extends `procedure`) → the rail's "yours" group |
 | `meta/ontology-user.yaml` | — | defines `recipe`; conftest copies it to `vault/meta/` beside the packaged `ontology.yaml` |
 
