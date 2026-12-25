@@ -174,6 +174,27 @@ def _messages(page):
     return page.evaluate("window.messages")
 
 
+# A blocking duplicate is an identical source_url; a title-only match is the non-blocking
+# `similar` hint and the save proceeds. The blocking tests therefore seed a node with this
+# URL and open the card on a draft carrying it, rather than matching a fixture title.
+DUP_SOURCE_URL = "https://example.com/duplicate-source"
+
+
+def _seed_url_duplicate(tmp_vault, url=DUP_SOURCE_URL):
+    """Write a node whose source_url matches the draft's, so propose_save reports the
+    blocking `duplicate`. Returns the seeded node's uid."""
+    return api.save(type="bookmark", title="Already saved URL", body="b",
+                    extra_fields={"source_url": url})["uid"]
+
+
+def _open_url_duplicate(card, tmp_vault, **overrides):
+    """Open the card on a draft whose source_url already exists, returning (view, uid)."""
+    uid = _seed_url_duplicate(tmp_vault)
+    overrides = dict(overrides)
+    overrides["extra_fields"] = {**DRAFT["extra_fields"], "source_url": DUP_SOURCE_URL}
+    return card(**overrides), uid
+
+
 # ---------------------------------------------------------------------------
 
 def test_the_draft_shows_as_the_node_will_be_stored(card, tmp_vault):
@@ -283,9 +304,29 @@ def test_a_draft_with_errors_cannot_be_saved(card, tmp_vault):
     assert _md_count(tmp_vault) == before
 
 
-def test_a_similar_node_makes_the_user_choose_before_saving(card, tmp_vault):
+def test_a_similar_title_is_a_hint_and_the_save_proceeds(card, tmp_vault):
+    existing = api.save(type="document", title="A note that already exists", body="x",
+                        extra_fields={"subtype": "note", "status": "evergreen"})
     before = _md_count(tmp_vault)
-    view = card(title="Central Hub Topic")
+    view = card(title="A note that already exists")
+    similar = view.locator("[data-testid=nv-similar]")
+    expect(similar).to_be_visible()
+    expect(similar).to_contain_text("Similar notes")
+    expect(similar).to_contain_text("A note that already exists")
+    expect(view.locator("[data-testid=nv-duplicate]")).to_have_count(0)
+    expect(view.locator("[data-testid=nv-save]")).to_be_enabled()
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+    assert _md_count(tmp_vault) == before + 1
+    # The save proceeds, but attaches a duplicate review item pointing at the existing node.
+    [(fm, _)] = [n for n in _nodes(tmp_vault, "A note that already exists") if n[0].get("uid") != existing["uid"]]
+    assert any(i.get("item") == "duplicate" and i.get("uid") == existing["uid"]
+               for i in fm.get("needs_user_review") or [])
+
+
+def test_a_url_duplicate_makes_the_user_choose_before_saving(card, tmp_vault):
+    view, _ = _open_url_duplicate(card, tmp_vault)
+    before = _md_count(tmp_vault)
     expect(view.locator("[data-testid=nv-duplicate]")).to_contain_text("already exists")
     expect(view.locator("[data-testid=nv-save]")).to_be_disabled()
     view.locator("[data-testid=nv-dup-new]").click()
@@ -293,24 +334,23 @@ def test_a_similar_node_makes_the_user_choose_before_saving(card, tmp_vault):
     expect(save).to_have_text("Save anyway")
     save.click()
     expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
-    assert len(_nodes(tmp_vault, "Central Hub Topic")) == 2
     assert _md_count(tmp_vault) == before + 1
 
 
 def test_updating_the_existing_node_hands_back_to_the_assistant_and_writes_nothing(card, tmp_vault, page):
+    view, uid = _open_url_duplicate(card, tmp_vault)
     before = _md_count(tmp_vault)
-    view = card(title="Central Hub Topic")
     view.locator("[data-testid=nv-dup-update]").click()
     expect(view.locator("[data-testid=nv-handoff]")).to_be_visible()
     text = _messages(page)[0]["content"]["text"]
-    assert "hub00001" in text and "Do not save a new node" in text
+    assert uid in text and "Do not save a new node" in text
     assert _md_count(tmp_vault) == before
 
 
 def test_a_duplicate_that_appears_after_the_draft_is_still_caught(card, tmp_vault):
     """The draft check ran minutes ago. write_vault is the authority and re-checks on the click."""
-    view = card()
-    api.save(type="document", title=DRAFT["title"], body="made meanwhile", extra_fields={"subtype": "note", "status": "evergreen"})
+    view = card(extra_fields={**DRAFT["extra_fields"], "source_url": DUP_SOURCE_URL})
+    api.save(type="bookmark", title="Made meanwhile", body="x", extra_fields={"source_url": DUP_SOURCE_URL})
     before = _md_count(tmp_vault)
     view.locator("[data-testid=nv-save]").click()
     expect(view.locator("[data-testid=nv-duplicate]")).to_be_visible()
@@ -348,20 +388,20 @@ def test_a_host_that_refuses_the_message_is_not_claimed_to_have_been_told(card, 
 
 
 def test_a_refused_hand_off_is_not_shown_as_sent(card, tmp_vault, page):
-    view = card(title="Central Hub Topic")
+    view, _ = _open_url_duplicate(card, tmp_vault)
     page.evaluate("window.refuse = true")
     view.locator("[data-testid=nv-dup-update]").click()
     expect(view.locator("[data-testid=nv-problem]")).to_contain_text("could not be messaged")
     expect(view.locator("[data-testid=nv-handoff]")).to_have_count(0)
 
 
-def test_a_new_title_drops_the_stale_duplicate_warning_without_losing_the_next_click(card, tmp_vault):
+def test_a_new_title_drops_the_stale_similar_hint_without_losing_the_next_click(card, tmp_vault):
     view = card(title="Central Hub Topic")
-    expect(view.locator("[data-testid=nv-duplicate]")).to_be_visible()
+    expect(view.locator("[data-testid=nv-similar]")).to_be_visible()
     view.locator("[data-testid=nv-edit]").click()
     view.locator("[data-testid=nv-title-input]").fill("A title nothing else has")
     view.locator("[data-testid=nv-tags-input]").fill("kept")        # moving focus fires the title's change
-    expect(view.locator("[data-testid=nv-duplicate]")).to_have_count(0)
+    expect(view.locator("[data-testid=nv-similar]")).to_have_count(0)
     expect(view.locator("[data-testid=nv-tags-input]")).to_have_value("kept")
     view.locator("[data-testid=nv-save]").click()
     expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
@@ -531,12 +571,13 @@ def test_a_tool_result_without_a_draft_does_not_replace_the_card(card, page):
 
 
 def test_save_anyway_does_not_carry_over_to_a_different_title(card, tmp_vault, page):
-    """The choice was about one title. A new title that collides with another node asks again."""
-    view = card(title="Central Hub Topic")
+    """The choice was about the draft as it was. Editing the title resets it, and the
+    still-present URL duplicate asks again."""
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     expect(view.locator("[data-testid=nv-save]")).to_have_text("Save anyway")
     view.locator("[data-testid=nv-edit]").click()
-    view.locator("[data-testid=nv-title-input]").fill("Distributed Systems Overview")
+    view.locator("[data-testid=nv-title-input]").fill("A different title")
     view.locator("[data-testid=nv-tags-input]").click()
     expect(view.locator("[data-testid=nv-duplicate]")).to_be_visible()
     expect(view.locator("[data-testid=nv-save]")).to_be_disabled()
@@ -544,7 +585,7 @@ def test_save_anyway_does_not_carry_over_to_a_different_title(card, tmp_vault, p
 
 
 def test_the_duplicate_choice_is_asked_again_when_write_vault_finds_one(card, tmp_vault, page):
-    view = card(title="Central Hub Topic")
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     page.evaluate("""window.override.write_vault = async () => ({content: [{type: "text", text: "{}"}],
         structuredContent: {duplicate: true, uid: "hub00001", path: "x.md", name: "Central Hub Topic"}})""")
@@ -591,8 +632,8 @@ def test_a_host_that_never_answers_does_not_leave_the_card_saving_forever(card, 
     expect(view.locator("[data-testid=nv-save]")).to_be_enabled()
 
 
-def test_the_handoff_is_sent_once_however_often_it_is_clicked(card, page):
-    view = card(title="Central Hub Topic")
+def test_the_handoff_is_sent_once_however_often_it_is_clicked(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     page.evaluate("window.messageDelay = 1500")
     button = view.locator("[data-testid=nv-dup-update]")
     button.click()
@@ -601,8 +642,8 @@ def test_the_handoff_is_sent_once_however_often_it_is_clicked(card, page):
     assert len(page.evaluate("window.messages")) == 1
 
 
-def test_the_handoff_carries_the_edited_draft(card, page):
-    view = card(title="Central Hub Topic")
+def test_the_handoff_carries_the_edited_draft(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-edit]").click()
     view.locator("[data-testid=nv-body-input]").fill("My rewritten body.")
     view.locator("[data-testid=nv-summary-input]").fill("My summary.")
@@ -727,8 +768,8 @@ def test_clearing_a_tag_field_that_was_empty_is_not_an_edit(card, page):
     assert "edited" not in _messages(page)[0]["content"]["text"].lower()
 
 
-def test_the_save_label_drops_back_when_the_title_changes(card):
-    view = card(title="Central Hub Topic")
+def test_the_save_label_drops_back_when_the_title_changes(card, tmp_vault):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     expect(view.locator("[data-testid=nv-save]")).to_have_text("Save anyway")
     view.locator("[data-testid=nv-edit]").click()
@@ -764,8 +805,8 @@ def test_a_message_the_host_is_slow_to_take_is_not_sent_twice(card, page):
     expect(view.locator("[data-testid=nv-not-notified]")).to_have_count(0)
 
 
-def test_the_handoff_says_how_to_update_and_keeps_the_relations_choice(card, page):
-    view = card(title="Central Hub Topic")
+def test_the_handoff_says_how_to_update_and_keeps_the_relations_choice(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-relation-toggle]").click()
     view.locator("[data-testid=nv-dup-update]").click()
     text = _messages(page)[0]["content"]["text"]
@@ -774,8 +815,8 @@ def test_the_handoff_says_how_to_update_and_keeps_the_relations_choice(card, pag
     assert 'I left out: "about" -> "hub00001"' in text
 
 
-def test_a_handoff_only_the_quiet_fallback_took_does_not_claim_it_was_sent(card, page):
-    view = card(title="Central Hub Topic")
+def test_a_handoff_only_the_quiet_fallback_took_does_not_claim_it_was_sent(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     page.evaluate('window.refuse = "message"')
     view.locator("[data-testid=nv-dup-update]").click()
     expect(view.locator("[data-testid=nv-handoff]")).to_contain_text("may not act until you write")
@@ -906,8 +947,8 @@ def test_a_late_answer_after_a_save_that_worked_changes_nothing(card, page):
 
 
 def test_a_handoff_in_flight_locks_the_card(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     before = _md_count(tmp_vault)
-    view = card(title="Central Hub Topic")
     page.evaluate("window.messageDelay = 1500")
     view.locator("[data-testid=nv-dup-update]").click()
     expect(view.locator("[data-testid=nv-dup-new]")).to_be_disabled()
@@ -917,8 +958,8 @@ def test_a_handoff_in_flight_locks_the_card(card, tmp_vault, page):
     assert _md_count(tmp_vault) == before
 
 
-def test_delivering_the_same_proposal_again_keeps_the_users_save_anyway(card, page):
-    view = card(title="Central Hub Topic")
+def test_delivering_the_same_proposal_again_keeps_the_users_save_anyway(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     page.evaluate("window.deliver(window.lastResult)")
     _settled(page)
@@ -971,8 +1012,8 @@ def test_thousands_of_tags_are_counted_not_listed(card, tmp_vault, page):
     assert len(text) < 3000 and "(+2970 more)" in text
 
 
-def test_the_handoff_cuts_a_long_body(card, page):
-    view = card(title="Central Hub Topic", body="word " * 20000)
+def test_the_handoff_cuts_a_long_body(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault, body="word " * 20000)
     view.locator("[data-testid=nv-dup-update]").click()
     text = _messages(page)[0]["content"]["text"]
     assert len(text) < 7000 and "cut at 4000 characters" in text
@@ -1000,8 +1041,8 @@ def test_an_untouched_card_without_tags_is_not_an_edit(card, page):
     assert "edited" not in _messages(page)[0]["content"]["text"].lower()
 
 
-def test_a_check_after_save_anyway_does_not_bring_the_duplicate_back(card, page):
-    view = card(title="Central Hub Topic")
+def test_a_check_after_save_anyway_does_not_bring_the_duplicate_back(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     view.locator("[data-testid=nv-edit]").click()
     view.locator("[data-testid=nv-tags-input]").fill("again")
@@ -1052,8 +1093,8 @@ def test_a_late_refusal_is_not_reported_as_a_save(card, tmp_vault, page):
     expect(view.locator("[data-testid=nv-duplicate]")).to_have_count(0)
 
 
-def test_a_late_refusal_does_not_undo_save_anyway(card, page):
-    view = card(title="Central Hub Topic")
+def test_a_late_refusal_does_not_undo_save_anyway(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     _shorten_timeout(page)
     page.evaluate("""window.override.write_vault = async () => {
@@ -1099,8 +1140,8 @@ def test_a_parked_answer_is_reported_when_the_second_save_succeeds(card, page):
     assert any("aaaaaaa1" in m["content"]["text"] for m in page.evaluate("window.messages"))
 
 
-def test_a_hand_off_in_flight_cannot_be_reset_or_replaced(card, page):
-    view = card(title="Central Hub Topic")                         # untouched: only the hand-off protects it
+def test_a_hand_off_in_flight_cannot_be_reset_or_replaced(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)                  # untouched: only the hand-off protects it
     page.evaluate("window.messageDelay = 1500")
     view.locator("[data-testid=nv-dup-update]").click()
     expect(view.locator("[data-testid=node-view]")).to_have_attribute("inert", "")
@@ -1109,13 +1150,13 @@ def test_a_hand_off_in_flight_cannot_be_reset_or_replaced(card, page):
              "draft": {**other["structuredContent"]["draft"], "title": "Not now"}}}
     page.evaluate("(r) => window.deliver(r)", other)
     _settled(page)
-    expect(view.locator("[data-testid=nv-title]")).to_have_text("Central Hub Topic")
+    expect(view.locator("[data-testid=nv-title]")).to_have_text(DRAFT["title"])
     expect(view.locator("[data-testid=nv-handoff]")).to_be_visible(timeout=5000)
     expect(view.locator("[data-testid=node-view]")).not_to_have_attribute("inert", "")
 
 
 def test_a_late_save_during_a_hand_off_is_reported_not_adopted(card, tmp_vault, page):
-    view = card(title="Central Hub Topic")
+    view, _ = _open_url_duplicate(card, tmp_vault)
     _shorten_timeout(page)
     page.evaluate("""(() => { window.n = 0; window.override.write_vault = async () => {
         if (++window.n === 1) { await new Promise((x) => setTimeout(x, 1500)); window.lateAt = performance.now(); return {structuredContent: {uid: "aaaaaaa1", path: "a.md"}}; }
@@ -1137,8 +1178,8 @@ def test_a_late_save_during_a_hand_off_is_reported_not_adopted(card, tmp_vault, 
     assert "went through after all" in "".join(m["content"]["text"] for m in page.evaluate("window.messages"))
 
 
-def test_a_hand_off_the_host_has_not_confirmed_says_so(card, page):
-    view = card(title="Central Hub Topic")
+def test_a_hand_off_the_host_has_not_confirmed_says_so(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     _shorten_timeout(page)
     page.evaluate("window.messageDelay = 800")
     view.locator("[data-testid=nv-dup-update]").click()
@@ -1156,8 +1197,8 @@ def test_blanking_the_title_again_brings_the_error_back(card):
     expect(view.locator("[data-testid=nv-save]")).to_be_disabled()
 
 
-def test_the_same_proposal_with_its_keys_in_another_order_is_not_a_new_one(card, page):
-    view = card(title="Central Hub Topic")
+def test_the_same_proposal_with_its_keys_in_another_order_is_not_a_new_one(card, tmp_vault, page):
+    view, _ = _open_url_duplicate(card, tmp_vault)
     view.locator("[data-testid=nv-dup-new]").click()
     reordered = page.evaluate("""() => { const sc = window.lastResult.structuredContent;
         return {...window.lastResult, structuredContent: Object.fromEntries(Object.entries(sc).reverse())}; }""")
