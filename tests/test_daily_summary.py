@@ -112,6 +112,63 @@ def test_clear_preserves_a_path_recorded_between_read_and_clear():
     assert session_queue.read() == ["/tmp/chat-c.jsonl"]
 
 
+def test_clear_with_as_of_keeps_a_path_re_recorded_after_read():
+    """A transcript recorded again after the read (recorded_at > as_of) survives
+    the clear and stays queued for the next run, even though its path is in the
+    cleared list."""
+    queue = session_queue.queue_path()
+    queue.parent.mkdir(parents=True, exist_ok=True)
+    queue.write_text(
+        json.dumps({"path": "/tmp/chat.jsonl", "recorded_at": "2026-01-07T12:00:00+00:00"}) + "\n"
+        + json.dumps({"path": "/tmp/chat.jsonl", "recorded_at": "2026-01-07T12:05:00+00:00"}) + "\n",
+        encoding="utf-8",
+    )
+
+    # daily_summary read at 12:03; the 12:05 re-record is after it.
+    assert session_queue.clear(["/tmp/chat.jsonl"], as_of="2026-01-07T12:03:00+00:00") == 1
+    assert session_queue.read() == ["/tmp/chat.jsonl"]
+
+    # Without as_of, clear removes by path only — the surviving line goes too.
+    assert session_queue.clear(["/tmp/chat.jsonl"]) == 1
+    assert session_queue.read() == []
+
+
+def test_clear_with_as_of_keeps_an_entry_with_no_recorded_at():
+    """With as_of given, an entry whose recorded_at is missing is kept: without
+    a time there is no way to tell whether it was recorded before the read."""
+    queue = session_queue.queue_path()
+    queue.parent.mkdir(parents=True, exist_ok=True)
+    queue.write_text(
+        json.dumps({"path": "/tmp/chat.jsonl"}) + "\n",
+        encoding="utf-8",
+    )
+    assert session_queue.clear(["/tmp/chat.jsonl"], as_of="2026-01-07T12:03:00+00:00") == 0
+    assert session_queue.read() == ["/tmp/chat.jsonl"]
+
+
+def test_record_waits_for_the_queue_lock():
+    """record and clear share one lock: a record blocks while the lock is held,
+    so a clear rewriting the queue cannot throw a concurrent record away."""
+    import threading
+
+    from filelock import FileLock
+
+    session_queue.record("/tmp/seed.jsonl")
+
+    lock = FileLock(str(session_queue.lock_path()), preserve_lock_file=True)
+    lock.acquire()
+    try:
+        t = threading.Thread(target=session_queue.record, args=("/tmp/blocked.jsonl",))
+        t.start()
+        t.join(timeout=1.0)
+        assert t.is_alive(), "record() must block while the queue lock is held"
+        assert "/tmp/blocked.jsonl" not in session_queue.read()
+    finally:
+        lock.release()
+    t.join()
+    assert "/tmp/blocked.jsonl" in session_queue.read()
+
+
 def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
     """The `loci hook session-end <path>` handler, and its usage gate."""
     import sys

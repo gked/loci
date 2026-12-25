@@ -9,28 +9,83 @@ queue lives beside config.yml (~/.config/loci/session-queue.jsonl), not in the
 vault: it is per-computer state (a transcript path is meaningless to another
 machine) and it must be recordable before a vault even exists.
 
-Every write is append-only and one line. Nothing here rewrites or truncates the
-queue, so two hooks racing at the same instant still each get their own line, and
-a crash between writes costs at most the line being appended.
+`record` is append-only and one line, so two hooks racing at the same instant
+still each get their own line and a crash between writes costs at most the line
+being appended. `clear` is the one rewrite; it and the append take the
+cross-platform lock (`session-queue.lock`, beside the queue) so a record that
+lands while a clear rewrites the file is not thrown away.
 """
 
 from __future__ import annotations
 
 import json
+import logging
 import sys
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from filelock import FileLock, Timeout
+
 from loci.tools.vault_init import config_path
 
+log = logging.getLogger(__name__)
+
 QUEUE_FILENAME = "session-queue.jsonl"
+LOCK_FILENAME = "session-queue.lock"
 LAST_SUCCESS_FILENAME = "session-queue.last-success"
+
+# How long a record or clear waits for the other process's lock before it goes
+# on without it (see _queue_lock). A session-end hook has 1.5 seconds, so a
+# record that blocked the full wait would miss its window; the wait is far
+# shorter in practice — the lock is only held for one small read/append/rewrite.
+LOCK_TIMEOUT_S = 5.0
 
 
 def queue_path() -> Path:
     """The queue file, beside config.yml. Resolved per call, like config_path."""
     return config_path().parent / QUEUE_FILENAME
+
+
+def lock_path() -> Path:
+    """The lock file serializing record/clear, beside config.yml."""
+    return config_path().parent / LOCK_FILENAME
+
+
+@contextmanager
+def _queue_lock():
+    """Hold a cross-platform lock around the queue's read-modify-write (clear)
+    and its append (record), so a record that lands while a clear is rewriting
+    the file is not thrown away.
+
+    `filelock` takes flock on macOS/Linux and a byte-range lock on Windows, so
+    the same code locks on every platform. It waits LOCK_TIMEOUT_S, then falls
+    back to running unlocked with a warning — the cost of that fallback is that
+    a clear which races a record at exactly that moment can drop that one
+    append; the `as_of` filter on clear() is what keeps a mid-run record safe in
+    the normal case, the lock closes the remaining window.
+    """
+    p = lock_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    lock = FileLock(str(p), preserve_lock_file=True)
+    try:
+        lock.acquire(timeout=LOCK_TIMEOUT_S, poll_interval=0.05)
+    except Timeout:
+        log.warning("session queue lock timed out; proceeding without it")
+        yield
+        return
+    except (OSError, NotImplementedError) as e:
+        log.warning("session queue lock unavailable, proceeding without it: %s", e)
+        yield
+        return
+    try:
+        yield
+    finally:
+        try:
+            lock.release()
+        except OSError as e:    # must not hide the error of the write itself
+            log.warning("session queue lock release failed: %s", e)
 
 
 def record(path: str) -> Path:
@@ -42,9 +97,10 @@ def record(path: str) -> Path:
     """
     entry = {"path": str(path), "recorded_at": datetime.now(timezone.utc).isoformat()}
     p = queue_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    with open(p, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    with _queue_lock():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
     return p
 
 
@@ -79,40 +135,52 @@ def read() -> list[str]:
     return paths
 
 
-def clear(paths: list[str]) -> int:
+def clear(paths: list[str], as_of: Optional[str] = None) -> int:
     """Remove only the given paths from the queue and return how many entries
     were removed.
 
-    Rewrites the file without those lines, so an entry `record`ed during the
-    run — after the caller's read() but before this clear — is preserved, and
-    the next run still sees it. This is the fix for the old clear(), which
-    truncated the whole file and threw away chats that finished mid-run. Blank
-    and unparseable lines are left in place (read() skips them anyway). Returns
-    the count of matching entries removed, 0 when there is no queue or none of
-    the paths matched.
+    Rewrites the file without those lines, under the queue lock, so an entry
+    `record`ed during the run is preserved: one that was recorded after the
+    caller's read() is not in `paths`, and one whose path matches but whose
+    `recorded_at` is after `as_of` is kept too. `as_of` is the `read_at`
+    timestamp `daily_summary` returned — pass it back so a transcript recorded
+    again mid-run (a hook that fired twice, or a retried record) survives the
+    clear and is processed by the next run.
+
+    Blank and unparseable lines are left in place (read() skips them anyway).
+    With `as_of` given, an entry whose `recorded_at` is missing is kept: without
+    a time there is no way to tell whether it was recorded before the read.
+    Returns the count of matching entries removed, 0 when there is no queue or
+    none of the paths matched.
     """
     p = queue_path()
-    if not p.is_file():
-        return 0
     wanted = {str(path) for path in paths}
-    removed = 0
-    kept: list[str] = []
-    for line in p.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
+    with _queue_lock():
+        if not p.is_file():
+            return 0
+        removed = 0
+        kept: list[str] = []
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                kept.append(line)
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                kept.append(line)
+                continue
+            if not isinstance(data, dict):
+                kept.append(line)
+                continue
+            value = data.get("path")
+            recorded_at = data.get("recorded_at")
+            if value and str(value) in wanted:
+                if as_of is None or (recorded_at is not None and str(recorded_at) <= as_of):
+                    removed += 1
+                    continue
             kept.append(line)
-            continue
-        try:
-            data = json.loads(line)
-        except json.JSONDecodeError:
-            kept.append(line)
-            continue
-        value = data.get("path") if isinstance(data, dict) else None
-        if value and str(value) in wanted:
-            removed += 1
-        else:
-            kept.append(line)
-    p.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
-    return removed
+        p.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+        return removed
 
 
 def last_success_path() -> Path:

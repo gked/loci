@@ -2283,6 +2283,9 @@ def daily_summary() -> dict:
     Returns:
         queued_transcripts  the session-end transcript paths session_queue read,
                             one per finished chat since the last drain
+        read_at             the ISO timestamp the queue was read at; pass it back
+                            to clear_session_queue's `as_of` so a transcript
+                            recorded again mid-run survives the clear
         last_success        the ISO timestamp of the last successful daily run,
                             or None when there has been none (the daily skill
                             records it with record_daily_run at the end)
@@ -2292,8 +2295,10 @@ def daily_summary() -> dict:
     """
     from loci.tools import session_queue
 
+    read_at = datetime.now(timezone.utc).isoformat()
     return {
         "queued_transcripts": session_queue.read(),
+        "read_at": read_at,
         "last_success": session_queue.last_success(),
         "stored_edits": stored_edits(),
         "review_list": review_list(offset=0, limit=1000),
