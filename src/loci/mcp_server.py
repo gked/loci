@@ -656,8 +656,9 @@ def _fill_answer_type(entry: dict, answer: str) -> str:
 
 
 def _review_list_text(result: dict) -> str:
-    """The plain-text fallback: one line per question with its answers, so the model
-    can show the list in chat. Never empty: a vault with nothing pending still says so."""
+    """The plain-text fallback: one line per question with the note and target
+    uids, so the model can apply an answer from the text list alone. Never empty:
+    a vault with nothing pending still says so."""
     entries = result.get("entries") or []
     total = result.get("total", 0)
     if not entries:
@@ -671,12 +672,20 @@ def _review_list_text(result: dict) -> str:
         answers = entry.get("answers") or []
         target_text = ""
         if target and target.get("uid"):
-            name = str(target.get("title") or target.get("uid") or "").strip()
+            name = str(target.get("title") or "").strip()
             ttype = str(target.get("type") or "").strip()
-            target_text = " (target: " + name + (f" · {ttype}" if ttype else "") + ")"
-        notes_text = ", ".join(str(n.get("title") or n.get("uid") or "") for n in notes) or "—"
+            target_text = (
+                f" (target uid {target['uid']}"
+                + (f" · \"{name}\"" if name else "")
+                + (f" · {ttype}" if ttype else "")
+                + ")"
+            )
+        notes_text = ", ".join(
+            f"note {n.get('uid') or '?'} · \"{str(n.get('title') or '').strip()}\""
+            for n in notes
+        ) or "—"
         answers_text = " | ".join(_fill_answer_type(entry, a) for a in answers)
-        lines.append(f"{i}. {kind}: {reason}{target_text} — {notes_text} — answers: {answers_text}")
+        lines.append(f"{i}. {kind} — \"{reason}\"{target_text} — {notes_text} — answers: {answers_text}")
     if result.get("next_offset") is not None:
         lines.append(
             f"(more follow: call review_list again with offset={result.get('next_offset')} "
