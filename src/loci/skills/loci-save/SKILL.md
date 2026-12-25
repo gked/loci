@@ -43,7 +43,7 @@ first? [yes / continue with save]" — otherwise show it as a one-line FYI. Don'
 
 If the type is not obvious, call `loci__read_meta(file="type-dictionary")` and
 `loci__read_meta(file="type-decision")`. When it is unambiguous (the user said "save this URL",
-or named a type), skip these. If unsure between two types, ask — type affects frontmatter fields.
+or named a type), skip these. If unsure between two types, pick the best one and record a `node` review item in `needs_user_review` — type affects frontmatter fields, so do not ask.
 
 **URL rule:** a bare URL, with or without commentary, defaults to `bookmark`. Use `article` only
 when the user asks to capture, summarise, or pull the content. When in doubt: "Save as a bookmark,
@@ -294,7 +294,7 @@ A restore is a new commit, so it loses nothing and can be undone.
 
 - **No clear title:** generate from the first sentence or ask. Never leave it blank.
 - **Unknown type:** `article` if there is a citable source (URL, author, publication);
-  `document` if there is no publication record to track. Ask only when genuinely ambiguous.
+  `document` if there is no publication record to track. Pick the best one yourself and record a `node` review item in `needs_user_review` — do not ask.
 - **Conflicted copy** (`note (conflicted copy …).md`, `lint_vault`: `conflicted-copy`): `loci__list_conflicted_copies` lists them; show the `kind`, then after the user's yes call `loci__resolve_conflicted_copy(copy, choices, token, user_confirmed=true)` with the `token` from the listing. For `conflict`, show both versions of each clash and pass the user's choices. One commit.
 - **Duplicate uid** (`lint_vault`: `duplicate-uid`): the lint message names the newer file; the older node keeps the uid. Show the user both files, then after their yes call `loci__fix_duplicate_uid(path, user_confirmed=true)` with the newer one. One commit; `loci__undo_last_vault_change` undoes it.
 - **Very long content:** summarise in `summary`, keep the full content in the body.
