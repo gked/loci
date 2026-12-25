@@ -6,9 +6,9 @@ example assumes you have told Claude once to treat "save", "remember", and
 [Teach the agent once](usage.md#teach-the-agent-once). Until then, say "loci"
 or "my vault" in the request.
 
-Each save ends the same way: Claude proposes a type, suggests links to nodes
-you already have, and asks you to confirm before writing. Say "just save it"
-if you want fewer questions.
+Each save ends the same way: Claude classifies the type and links nodes it
+recognises, flagging anything uncertain for review. A type your
+`behavior.yaml` marks ask-first is previewed before it is written.
 
 ---
 

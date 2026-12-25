@@ -61,7 +61,7 @@ sequenceDiagram
     Ag->>M: read_skill("loci-save")
     M-->>Ag: packaged procedure + your overlay
     Ag->>M: read_meta / find_nodes (ontology, link candidates)
-    Ag-->>U: proposed type + links, ask to confirm
+    Ag-->>U: ask-first type: proposed type + links, ask to confirm
     U->>Ag: confirm
     Ag->>M: write_vault(frontmatter, body)
     M->>R: validate type, fields, relations
