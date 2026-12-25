@@ -4,6 +4,8 @@ deduplicate, order, page) and `apply_review_answer` (the answer mapping, one
 undoable commit per note). Both the web page and the chat card will call these.
 """
 
+import json
+
 import pytest
 
 from loci import api as vault_api
@@ -323,6 +325,19 @@ def test_review_list_text_includes_the_question_and_types(tmp_vault):
     assert "What does it belong to?" in text
     assert "entity" in text            # the target's type
     assert "document" in text          # the note's type
+
+
+def test_review_list_text_quotes_the_reason_exactly(tmp_vault):
+    """The plain-text list prints the reason JSON-quoted, whitespace and newlines
+    intact, so the agent passes it back verbatim and the server's match holds."""
+    reason = "  keep this\nline two  "
+    _save("Exact reason", type="task", needs_user_review=[_task_item(reason, "2026-12-19")])
+
+    entry = vault_api.review_list()["entries"][0]
+    text = server._review_list_text(vault_api.review_list())
+
+    assert entry["reason"] == reason                 # the reason round-trips verbatim
+    assert json.dumps(reason, ensure_ascii=False) in text
 
 
 # ---------------------------------------------------------------------------

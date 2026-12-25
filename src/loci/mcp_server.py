@@ -685,7 +685,10 @@ def _review_list_text(result: dict) -> str:
     for i, entry in enumerate(entries, 1):
         kind = entry.get("kind", "")
         question = _question_text(str(entry.get("question") or ""), lang)
-        reason = str(entry.get("reason") or "").strip() or "(no reason)"
+        # The reason is matched verbatim by the server, so print it exactly —
+        # JSON-quoted, whitespace and newlines intact — never stripped.
+        reason = str(entry.get("reason") or "")
+        reason_text = json.dumps(reason, ensure_ascii=False) if reason else "(no reason)"
         target = entry.get("target")
         notes = entry.get("notes") or []
         answers = entry.get("answers") or []
@@ -705,7 +708,7 @@ def _review_list_text(result: dict) -> str:
             for n in notes
         ) or "—"
         answers_text = " | ".join(_fill_answer_type(entry, a) for a in answers)
-        lines.append(f"{i}. {kind} — {question} — \"{reason}\"{target_text} — {notes_text} — answers: {answers_text}")
+        lines.append(f"{i}. {kind} — {question} — reason {reason_text}{target_text} — {notes_text} — answers: {answers_text}")
     if result.get("next_offset") is not None:
         lines.append(
             f"(more follow: call review_list again with offset={result.get('next_offset')} "
