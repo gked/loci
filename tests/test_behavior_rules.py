@@ -167,6 +167,24 @@ def test_check_an_ask_first_type_with_a_node_review_item_passes(monkeypatch, tmp
     review_gate.check(fields, None)             # the note is its own review
 
 
+def test_check_applies_the_per_subtype_rule(monkeypatch, tmp_path):
+    """A subtype marked ask-first is refused without a token even when the type and the
+    global are automatic; an automatic subtype still passes."""
+    _write_policy(monkeypatch, tmp_path, (
+        "automatic_saving: true\n"
+        "types:\n"
+        "  document:\n"
+        "    automatic_saving: true\n"
+        "    subtypes:\n"
+        "      essay:\n"
+        "        automatic_saving: false\n"
+    ))
+    essay = {"type": "document", "title": "t", "body": "b", "extra_fields": {"subtype": "essay"}}
+    with pytest.raises(review_gate.ReviewRequired, match="propose_save"):
+        review_gate.check(essay, None)
+    review_gate.check({**essay, "extra_fields": {"subtype": "note"}}, None)   # no raise
+
+
 def test_check_global_force_requires_a_token_for_an_automatic_type(monkeypatch, tmp_path):
     _write_policy(monkeypatch, tmp_path, "automatic_saving: true\n")
     monkeypatch.setenv(review_gate.ENV_VAR, "1")

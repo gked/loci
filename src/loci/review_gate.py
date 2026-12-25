@@ -251,7 +251,8 @@ def check(fields: dict, token) -> None:
     if review_required():
         _require_token(fields, token)
         return
-    if behavior_rules.save_is_automatic(fields.get("type")):
+    subtype = (fields.get("extra_fields") or {}).get("subtype")
+    if behavior_rules.save_is_automatic(fields.get("type"), subtype):
         return
     if _node_review_requested(fields):
         return
