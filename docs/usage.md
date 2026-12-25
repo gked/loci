@@ -112,11 +112,14 @@ anyway* or *update the existing node instead*. If the draft would be refused
 Save stays off. A save is a recorded change in [vault history](#vault-history),
 so it can be undone like any other.
 
-The preview is not left to the agent's good will. With `review_before_save` on (the
-default, see [setup](setup.md#review-before-save)), the server refuses a
-`write_vault` that did not come through `propose_save`, so an agent that skips the
-preview gets an error that sends it back to it. With the card on, in Claude Desktop the card holds
-the save token and the agent gets none, outside a batch window (the inbox, a directory import). Set the option to `false` if you want saves without a preview.
+The preview is not left to the agent's good will when review is on. Saving is
+automatic by default, and an ask-first type is previewed through `propose_save`;
+setting `review_before_save: true` forces that preview for every note type, and
+the server refuses a `write_vault` that did not come through `propose_save`, so
+an agent that skips the preview gets an error that sends it back to it. With the
+card on, in Claude Desktop the card holds the save token and the agent gets none,
+outside a batch window (the inbox, a directory import). Leave the option unset if
+you want automatic saving for the types your `behavior.yaml` does not ask about.
 
 Other agents, any client that does not render MCP Apps (Dispatch among them), and every client while the card is off, get the draft as
 text (if a client claims the card but shows none, see

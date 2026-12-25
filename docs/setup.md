@@ -354,8 +354,12 @@ a language switch in its header, and the browser remembers your choice.
 
 ## Review before save
 
+Saving is automatic by default: a note whose type is automatic (the packaged
+default, see `vault/skills/behavior.yaml`) is written straight through
+`write_vault` with no preview, while a type marked ask-first is previewed first.
 An optional `review_before_save` key in `config.yml` (or the environment variable
-`LOCI_REVIEW_BEFORE_SAVE`) takes `true` (the default) or `false`. With it on, the
+`LOCI_REVIEW_BEFORE_SAVE`) forces review for *every* note type, automatic ones
+included, when set to `true`; it defaults to unset, i.e. off. With it on, the
 agent must show you a note before it is saved, and the server enforces this: a
 `write_vault` call that did not come through `propose_save` is refused with an
 error that says what to do. With the [review card](#review-card-experimental) on, in Claude Desktop the card holds the save token and the
@@ -370,7 +374,7 @@ an `asset`, is not checked); files and media, `patch_vault` and the inbox's file
 are not reviewed. A batch window stays open for two hours and covers any save from any
 client of the same server. The agent opens it with `begin_batch`, and the server cannot tell
 whether you approved a batch, so the check stops an agent that forgets the preview, not one
-that sets out to skip it. Set it to `false` to turn the check off.
+that sets out to skip it. Leave it unset (or set it to `false`) to keep saving automatic.
 
 ### When an agent says a card is shown and you see none
 
@@ -408,7 +412,7 @@ Read by `src/loci/mcp_server.py`:
 | `LOCI_VAULT_ROOT` | Path to the knowledge vault, overriding the config file |
 | `LOCI_CONFIG` | Path to the config file, overriding `~/.config/loci/config.yml` |
 | `LOCI_LANGUAGE` | `en` (default) or `ru-RU`, overriding `language` in the config file |
-| `LOCI_REVIEW_BEFORE_SAVE` | `true` (default) or `false`, overriding `review_before_save` in the config file |
+| `LOCI_REVIEW_BEFORE_SAVE` | `true` or `false` (default unset, i.e. off), overriding `review_before_save` in the config file |
 | `LOCI_REVIEW_CARD` | `off` (default) or `auto`, overriding `review_card` in the config file. Read when the server starts, so restart the agent after turning it on |
 | `LOCI_PORT` | SSE only, default `8000` |
 | `LOCI_TOKEN` | SSE only, optional bearer auth |
