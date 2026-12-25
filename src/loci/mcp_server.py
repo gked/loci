@@ -1057,7 +1057,7 @@ def read_meta(file: str) -> str:
           relation-dictionary | relation-dictionary-user |
           foreign-definitions | ontology | ontology-user |
           scheme-dictionary | scheme-dictionary-user | ontology-guide |
-          has-asset-guide | update-workflow | agent-instructions | config
+          has-asset-guide | update-workflow | agent-instructions | behavior | config
 
     type-decision         — the decision tree for picking a type when the content does not
                             name one. Read with type-dictionary when classifying.
@@ -1088,6 +1088,9 @@ def read_meta(file: str) -> str:
     agent-instructions    — the standing agent instructions (recall, context, save,
                             ask-first). This is the same text the server sends in the
                             connection handshake.
+    behavior              — the effective save policy (which types are automatic, which
+                            are ask-first), resolved the way the review gate reads it:
+                            vault/skills/behavior.yaml, or the packaged default.
     config                — where Loci is pointed and which version it runs. Answerable
                             with no vault configured, so it also tells you *why* the other
                             tools are refusing.

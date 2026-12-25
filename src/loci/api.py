@@ -1889,13 +1889,23 @@ def read_meta(file: str) -> str:
           relation-dictionary | relation-dictionary-user | foreign-definitions |
           ontology | ontology-user | scheme-dictionary | scheme-dictionary-user |
           ontology-guide | has-asset-guide | update-workflow | agent-instructions |
-          config
+          behavior | config
     """
     if file == "config":
         cfg = load_config() or {}
         return f"app_version: {app_version()}\nvault_root: {cfg.get('vault_root', '')}\n"
 
     vault_root = _vault_root()
+    if file == "behavior":
+        # The user's save policy is not a meta/ file: it lives in
+        # vault/skills/behavior.yaml, seeded once from references/behavior.yaml.
+        # Serve the effective policy the review gate actually enforces, resolved
+        # the same way behavior_rules.load() resolves it (vault file first, the
+        # packaged default underneath), so the ask-first list the agent reads is
+        # the same one the server acts on.
+        from loci.tools import behavior_rules
+
+        return yaml.safe_dump(behavior_rules.load(vault_root), sort_keys=False, allow_unicode=True)
     file_map = {
         "type-dictionary":           vault_root / "meta" / "type-dictionary.md",
         "type-decision":             vault_root / "meta" / "type-decision.md",
