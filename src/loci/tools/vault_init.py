@@ -29,7 +29,7 @@ from loci import skill_assembly
 LEGACY_CONFIG_PATH = Path(__file__).parent.parent.parent.parent / "config.yml"
 REFERENCES_DIR = Path(__file__).parent.parent / "skills" / "references"
 
-META_VERSION = 18
+META_VERSION = 19
 
 # Records META_VERSION inside the vault. Only env-var mode (LOCI_VAULT_ROOT)
 # relies on it; a config.yml install tracks the same number there.
@@ -104,6 +104,17 @@ USER_SKILL_OVERLAYS = [
     "loci-query",
     "loci-inbox",
     "loci-ingest-directory",
+]
+
+# Seeded once into skills/, never overwritten — the user's behaviour policy,
+# read by behavior_rules.load(). Like the skill overlays above it is *policy*,
+# not substrate: it says how agents may save notes, not what the vault holds.
+# Unlike the overlays it is not served through read_skill — it is a machine-read
+# YAML file keyed by filename, so it needs its own list rather than riding in
+# USER_SKILL_OVERLAYS (whose names map to `<name>-user.md` seeds and to
+# vault/skills/<skill>.md).
+POLICY_FILES = [
+    "behavior.yaml",
 ]
 
 
@@ -255,6 +266,13 @@ def create_vault_structure(vault_root: Path, include_siblings: bool = True) -> l
         src = REFERENCES_DIR / skill_assembly.seed_filename(skill)
         if not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
+            print(f"  Seeded (user): {dest}")
+
+    for filename in POLICY_FILES:
+        dest = vault_root / "skills" / filename
+        src = REFERENCES_DIR / filename
+        if not dest.exists():
             dest.write_text(src.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
             print(f"  Seeded (user): {dest}")
 
