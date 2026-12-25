@@ -50,22 +50,22 @@ function notesText(notes) {
   return notes.map((n) => String(n.title || n.uid || "").trim()).join(", ");
 }
 
-// A deduplicated question is answered once per note: apply the same answer to
-// every note the entry lists, one POST each. Returns the last response; throws
-// on the first failure.
+// Answers that have no one-call operation yet (duplicate "Merge"/"Update the
+// existing note"): hidden from the surface. Only "Keep both" is offered for a
+// duplicate; the merge itself is deferred work (see PR description).
+const HIDDEN_ANSWERS = new Set(["Merge", "Update the existing note"]);
+
+// Apply one answer to every note the entry lists, in one POST (the backend
+// contract: `note_uids` is the entry's full uid list, one undoable commit).
 async function applyToNotes(entry, answer, extra = null) {
-  let last;
-  for (const note of entry.notes) {
-    last = await applyReviewAnswer({
-      kind: entry.kind,
-      target_uid: entry.target?.uid ?? null,
-      answer,
-      note_uid: note.uid,
-      reason: entry.reason,
-      extra,
-    });
-  }
-  return last;
+  return applyReviewAnswer({
+    kind: entry.kind,
+    target_uid: entry.target?.uid ?? null,
+    answer,
+    note_uids: entry.notes.map((n) => n.uid),
+    reason: entry.reason,
+    extra,
+  });
 }
 
 function ReviewEntry({ entry, onResolved }) {
@@ -112,17 +112,17 @@ function ReviewEntry({ entry, onResolved }) {
     setNotice("");
     setCandidates(null);
     if (isAnother(raw)) {
-      // Fetch candidates without writing. The candidates concern the target,
-      // so one note suffices to locate the question.
-      const noteUid = entry.notes[0]?.uid;
-      if (!noteUid) { setError(t("no note to answer")); return; }
+      // Fetch candidates without writing: the backend locates the question by
+      // kind + target + reason on the entry's notes and returns the candidate
+      // list. `note_uids` carries the full list (the new contract).
+      if (!entry.notes.length) { setError(t("no note to answer")); return; }
       setPending(raw);
       setBusy(true);
       applyReviewAnswer({
         kind: entry.kind,
         target_uid: targetUid,
         answer: raw,
-        note_uid: noteUid,
+        note_uids: entry.notes.map((n) => n.uid),
         reason: entry.reason,
         extra: null,
       })
@@ -169,7 +169,7 @@ function ReviewEntry({ entry, onResolved }) {
           width: 8, height: 8, borderRadius: "50%", background: colorOf(entry.kind), flexShrink: 0,
         }}/>
         <span data-testid="review-kind" className="t-chip" style={{ fontSize: 10 }}>
-          {entry.kind}
+          {t(entry.kind)}
         </span>
       </div>
 
@@ -192,24 +192,26 @@ function ReviewEntry({ entry, onResolved }) {
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {entry.answers.filter((raw) => !isSomeoneElse(raw)).map((raw) => {
-          const active = pending === raw;
-          return (
-            <button
-              key={raw}
-              onClick={() => chooseAnswer(raw)}
-              disabled={busy}
-              data-testid="review-answer"
-              data-answer={raw}
-              data-active={active ? "true" : "false"}
-              aria-pressed={active}
-              className="t-btn"
-              style={{ padding: "4px 12px", fontSize: 11 }}
-            >
-              {fillType(entry, raw)}
-            </button>
-          );
-        })}
+        {entry.answers
+          .filter((raw) => !isSomeoneElse(raw) && !HIDDEN_ANSWERS.has(raw))
+          .map((raw) => {
+            const active = pending === raw;
+            return (
+              <button
+                key={raw}
+                onClick={() => chooseAnswer(raw)}
+                disabled={busy}
+                data-testid="review-answer"
+                data-answer={raw}
+                data-active={active ? "true" : "false"}
+                aria-pressed={active}
+                className="t-btn"
+                style={{ padding: "4px 12px", fontSize: 11 }}
+              >
+                {fillType(entry, t(raw))}
+              </button>
+            );
+          })}
       </div>
 
       {pending && needsText(pending) && (
@@ -287,7 +289,9 @@ export function ReviewList() {
 
   const refresh = () => {
     setOffset(0);
-    queryClient.invalidateQueries({ queryKey: ["review"] });
+    // Invalidate everything, as Undo does: a "Delete" answer removes a note, so
+    // the node list, the rail count and any cached node data must all drop it.
+    queryClient.invalidateQueries();
   };
 
   return (
@@ -322,7 +326,7 @@ export function ReviewList() {
         )}
         {entries.map((entry) => (
           <ReviewEntry
-            key={`${entry.kind}\u0000${entry.target?.uid ?? ""}\u0000${entry.reason}`}
+            key={`${entry.kind}\u0000${entry.target?.uid ?? ""}\u0000${entry.reason}\u0000${entry.notes.map((n) => n.uid).join(",")}`}
             entry={entry}
             onResolved={refresh}
           />

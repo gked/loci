@@ -191,9 +191,10 @@ export function getReview(params = {}) {
   return request(`/review${qs(params)}`);
 }
 
-// Apply one answer to one review question on one note. `body` is the entry's
-// kind/reason/target plus `note_uid`, `answer` and any free-form `extra`. A
-// deduplicated question is answered once per note, so callers loop over `notes`.
+// Apply one answer to one review question on every note carrying it, as a
+// single commit. `body` is the entry's kind/reason/target plus `note_uids` (the
+// full uid list), `answer` and any free-form `extra`. One call answers the whole
+// deduplicated entry — no per-note loop.
 export async function applyReviewAnswer(body, fetchImpl = fetch) {
   const res = await fetchImpl(`${BASE}/review/answer`, {
     method: "POST",
