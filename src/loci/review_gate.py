@@ -3,9 +3,18 @@ Review before save, enforced by the server instead of asked of the model.
 
 A rule in a skill is advice: a model that never loads the skill never sees it
 (Claude Desktop saved straight through `write_vault` and the review card never
-appeared). So with `review_before_save` on, `write_vault` itself refuses a save
-that did not come through `propose_save`. The refusal says what to do, so a model
-that skipped the step is steered back to it instead of being blocked for good.
+appeared). So `write_vault` itself refuses a save that did not come through
+`propose_save` — unless the note's type is automatic under `behavior.yaml`. The
+refusal says what to do, so a model that skipped the step is steered back to it
+instead of being blocked for good.
+
+The decision is made per type by `behavior_rules.save_is_automatic()`: an
+automatic type saves straight through; any other type (ask-first) needs a
+token, except that a note already carrying a `node` review item in
+`needs_user_review` is its own review and is let through. The one global
+override, `review_before_save` / `LOCI_REVIEW_BEFORE_SAVE`, forces review for
+*every* type when it is explicitly on; it defaults to unset, and is how a user
+turns automatic saving off across the board.
 
 How a save proves it was reviewed, by `review_token`:
 
@@ -28,7 +37,7 @@ drops them, which just means proposing again.
 after the user approved a whole plan (inbox, directory import). That is a door a
 model can open on purpose, no more; it exists so batches are not blocked.
 
-Setting: `review_before_save` in config.yml or LOCI_REVIEW_BEFORE_SAVE, default on.
+Setting: `review_before_save` in config.yml or LOCI_REVIEW_BEFORE_SAVE, default unset (off).
 
 A second setting, `review_card` (LOCI_REVIEW_CARD), says whether the card may be used
 at all: `off` (the default; the card is experimental) sends every client through the chat
@@ -50,6 +59,8 @@ import time
 from collections import OrderedDict
 
 import yaml
+
+from loci.tools import behavior_rules
 
 ENV_VAR = "LOCI_REVIEW_BEFORE_SAVE"
 CONFIG_KEY = "review_before_save"
@@ -103,11 +114,19 @@ def _from_config_file() -> bool | None:
 
 
 def review_required() -> bool:
-    """Env var, then config.yml, then on. An unreadable value falls through to the next source."""
+    """Env var, then config.yml, then off. Only an explicitly true value forces review
+    for every type; an unreadable or absent value means "not forced", and the per-type
+    rule in behavior.yaml decides."""
     for source in (_parse(os.environ.get(ENV_VAR)), _from_config_file()):
         if source is not None:
             return source
-    return True
+    return False
+
+
+def type_requires_review(type, subtype=None) -> bool:
+    """True when a save of `type`/`subtype` needs a review token: the global force is on,
+    or the per-type/subtype rule in behavior.yaml is ask-first."""
+    return review_required() or not behavior_rules.save_is_automatic(type, subtype)
 
 
 _CARD_ON = {"auto", "on", "true", "yes", "1"}
@@ -218,12 +237,40 @@ _NEEDS_REVIEW = (
 
 
 def check(fields: dict, token) -> None:
-    """Raise ReviewRequired unless this save may go ahead. Does nothing when the setting is off.
+    """Raise ReviewRequired unless this save may go ahead.
+
+    The batch window short-circuits first, then the global force
+    (review_before_save on) requires a token for every type; otherwise the
+    per-type rule decides: an automatic type saves without a token, an
+    ask-first type carrying a `node` review item is let through (the full note
+    is marked for review while the user is away), and anything else needs a
+    token.
 
     A token that passes is reserved until release(): a second save racing on the same token is
     refused instead of both passing before either spends it."""
-    if not review_required():
+    if review_required():
+        _require_token(fields, token)
         return
+    subtype = (fields.get("extra_fields") or {}).get("subtype")
+    if behavior_rules.save_is_automatic(fields.get("type"), subtype):
+        return
+    if _node_review_requested(fields):
+        return
+    _require_token(fields, token)
+
+
+def _node_review_requested(fields: dict) -> bool:
+    """True when the note carries a `node` item in needs_user_review: the whole note is
+    marked for review, so the save is its own review and may go through."""
+    needs = (fields.get("extra_fields") or {}).get("needs_user_review")
+    if not isinstance(needs, list):
+        return False
+    return any(isinstance(i, dict) and i.get("item") == "node" for i in needs)
+
+
+def _require_token(fields: dict, token) -> None:
+    """Refuse the save unless the batch window is open or `token` is a valid, unspent
+    review token for `fields`. This is the token path check() used to run inline."""
     with _store.lock:
         if _store.batch_until > time.monotonic():
             return

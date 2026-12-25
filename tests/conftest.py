@@ -54,9 +54,10 @@ def vault_git_off(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def review_before_save_off(monkeypatch):
-    """The gate refuses a write_vault that did not come through propose_save. The rest of the suite
-    tests what write_vault does, not that gate, so it starts with the gate off; test_review_gate.py
-    and the review-card tests turn it on (and one test checks that on is the default)."""
+    """The global force (`review_before_save`) stays unset for the rest of the suite: it
+    tests what write_vault does, not that gate. Automatic saving is what lets a write
+    through now (see the behavior.yaml seeded by tmp_vault below); test_review_gate.py and
+    the review-card tests turn the global force on to require a token."""
     from loci import review_gate
 
     monkeypatch.setenv(review_gate.ENV_VAR, "0")
@@ -114,6 +115,12 @@ def tmp_vault(tmp_path):
     """
     vault_path = tmp_path / "vault"
     shutil.copytree(FIXTURE_VAULT, vault_path)
+    # The suite writes notes through write_vault and expects them to land; it does not test
+    # the review gate (those tests turn the global force on). Make saving automatic in this
+    # vault so a write is not refused for want of a token. Tests of behavior_rules and of the
+    # gate itself build their own vaults rather than relying on this.
+    (vault_path / "skills").mkdir(exist_ok=True)
+    (vault_path / "skills" / "behavior.yaml").write_text("automatic_saving: true\n", encoding="utf-8")
     os.environ["LOCI_VAULT_ROOT"] = str(vault_path)
 
     _nx_graph._graph = None   # force rebuild from the temp vault

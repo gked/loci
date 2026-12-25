@@ -10,6 +10,7 @@ refuse the draft for is reported here first, so the user sees it before the
 click rather than after.
 """
 import asyncio
+import json
 import re
 import threading
 from types import SimpleNamespace
@@ -455,7 +456,7 @@ def test_a_config_file_that_is_not_utf8_reads_as_unset(monkeypatch, tmp_path):
     monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
     monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
     assert review_gate.card_allowed() is False
-    assert review_gate.review_required() is True
+    assert review_gate.review_required() is False
 
 
 # ---------------------------------------------------------------------------
@@ -969,3 +970,92 @@ def test_the_instructions_reach_the_client_in_the_handshake(tmp_vault):
             return (await client.initialize()).instructions
 
     assert "propose_save" in _run_async(run())
+
+
+# ---------------------------------------------------------------------------
+# save_asset: the per-type rule guards documents written from text, not only the force
+# ---------------------------------------------------------------------------
+
+def test_save_asset_refuses_a_document_from_text_when_the_type_is_ask_first(tmp_vault):
+    """review_before_save is unset here (conftest keeps it off); the per-type rule alone
+    must refuse a document written from text, exactly as write_vault would."""
+    (tmp_vault / "skills" / "behavior.yaml").write_text("automatic_saving: false\n", encoding="utf-8")
+    args = dict(format="md", mime_type="text/markdown", title="Ask first note",
+                content="# hi", node_type="document")
+    refused = json_of(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "propose_save" in json.dumps(refused)
+    assert not (tmp_vault / "ask-first-note.md").exists()
+
+
+def test_save_asset_refuses_a_document_from_base64_text_when_the_type_is_ask_first(tmp_vault):
+    """The base64 call site consults the same per-type rule, so text encoded to dodge the
+    review is still refused when the document type is ask-first."""
+    import base64
+    (tmp_vault / "skills" / "behavior.yaml").write_text("automatic_saving: false\n", encoding="utf-8")
+    args = dict(format="md", mime_type="text/markdown", title="Encoded note", node_type="document",
+                content=base64.b64encode("# hi".encode()).decode(), is_base64=True)
+    refused = json_of(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "propose_save" in json.dumps(refused)
+
+
+def test_save_asset_writes_a_document_from_text_when_the_type_is_automatic(tmp_vault):
+    """review_before_save is unset; an automatic document type writes straight through
+    (tmp_vault seeds automatic_saving: true)."""
+    args = dict(format="md", mime_type="text/markdown", title="Automatic note",
+                content="# hi", node_type="document")
+    written = json_of(_call("save_asset", args))
+    assert written.get("uid"), written
+
+
+def test_save_asset_refuses_a_subtypeless_document_from_text_when_note_is_ask_first(tmp_vault):
+    """A document with no subtype is stored as a note, so the note subtype's per-subtype
+    rule must decide: automatic_saving: true globally, but note is ask-first, so a
+    subtypeless document written from text is refused exactly as write_vault would."""
+    (tmp_vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: true\n"
+        "types:\n"
+        "  document:\n"
+        "    subtypes:\n"
+        "      note:\n"
+        "        automatic_saving: false\n",
+        encoding="utf-8",
+    )
+    args = dict(format="md", mime_type="text/markdown", title="Note ask first",
+                content="# hi", node_type="document")
+    refused = json_of(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "propose_save" in json.dumps(refused)
+    assert not (tmp_vault / "note-ask-first.md").exists()
+
+
+# ---------------------------------------------------------------------------
+# Gate-2 review fix: extra_fields.type must not bypass the per-type gate
+# ---------------------------------------------------------------------------
+
+def test_write_vault_refuses_a_type_inside_extra_fields_that_differs(tmp_vault):
+    """extra_fields merges over the frontmatter after the gate checked the `type`
+    argument, so a different type there must be refused before the gate runs."""
+    out = json_of(_call("write_vault", {
+        "type": "topic", "title": "Bypass", "body": "b",
+        "extra_fields": {"type": "project"},
+    }))
+    assert not out.get("uid")
+    assert "extra_fields.type" in out.get("error", "")
+    assert not (tmp_vault / "bypass.md").exists()
+
+
+def test_a_type_inside_extra_fields_that_matches_is_not_refused(tmp_vault):
+    """A redundant-but-agreeing extra_fields.type is harmless and still saves."""
+    out = json_of(_call("write_vault", {
+        "type": "topic", "title": "Agreeing", "body": "b",
+        "extra_fields": {"type": "topic", "status": "active"},
+    }))
+    assert out.get("uid"), out
+
+
+def test_propose_save_reports_a_type_inside_extra_fields_that_differs(tmp_vault):
+    result = api.propose_save(type="topic", title="Bypass", body="b",
+                              extra_fields={"type": "project", "status": "active"})
+    assert any("extra_fields.type" in e for e in result["errors"])
