@@ -2057,10 +2057,9 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     - notes: [{uid, title, type}] of the notes carrying this question
     - answers: the answer labels for the kind
 
-    Order: relation and duplicate items come first (they point at a node other
-    notes already use); within that group, by how many other notes link to the
-    target (desc), then by `added` (oldest first), then reason. task and node
-    items follow, by `added` then reason.
+    Order: by how many other notes use the item first (a relation/duplicate's
+    target, or a task/node's own note), descending; then by `added` (oldest
+    first), then reason, then kind.
     """
     if not isinstance(offset, int) or offset < 0:
         raise ValueError("offset must be a non-negative integer")
@@ -2139,6 +2138,10 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
         if kind in ("relation", "duplicate") and target_uid:
             target = nodes.get(target_uid) or {"uid": target_uid, "title": "", "type": ""}
             ref_count = len(refs.get(target_uid, set()) - set(note_uids))
+        else:
+            # task/node items carry no target; count the links to the note
+            # itself, so an item other notes use sorts before an unused one.
+            ref_count = sum(len(refs.get(uid, set())) for uid in note_uids)
         entries.append({
             "kind": kind,
             "question": REVIEW_QUESTIONS[kind],
@@ -2151,9 +2154,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
         })
 
     def sort_key(entry):
-        group = 0 if entry["kind"] in ("relation", "duplicate") else 1
         return (
-            group,
             -entry["_ref_count"],
             entry["added"] or "\uffff",
             entry["reason"],

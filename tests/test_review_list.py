@@ -174,7 +174,7 @@ def test_task_items_never_merge_across_notes(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "task"
 
 
-def test_review_list_orders_referenced_targets_first(tmp_vault):
+def test_review_list_orders_referenced_items_first(tmp_vault):
     matt = _entity("Matt Miller")
     jane = _entity("Jane Doe")
 
@@ -199,15 +199,36 @@ def test_review_list_orders_referenced_targets_first(tmp_vault):
     _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
     _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
 
-    kinds = [e["kind"] for e in vault_api.review_list()["entries"]]
-
-    # relation/duplicate items come before task/node; the Matt question (its
-    # target is used by another note) comes before the Jane question.
-    assert kinds[:2] == ["relation", "relation"]
-    assert set(kinds[2:]) == {"task", "node"}
     entries = vault_api.review_list()["entries"]
+
+    # Matt's target is used by another note, so its question comes first. The
+    # unreferenced items follow by `added`: node, task, then the Jane relation.
     assert entries[0]["target"]["uid"] == matt["uid"]
-    assert entries[1]["target"]["uid"] == jane["uid"]
+    assert [e["kind"] for e in entries[1:]] == ["node", "task", "relation"]
+
+
+def test_a_node_item_other_notes_use_sorts_before_an_unused_relation(tmp_vault):
+    """A project with a `node` item that three notes link to sorts before a
+    relation item with no links — the reference count orders every kind."""
+    proj = _save(
+        "Atlas",
+        type="project",
+        extra={"status": "active"},
+        needs_user_review=[_node_item("is this a project?", "2026-12-18")],
+    )
+    for i in range(3):
+        _save(f"Atlas Link {i}", relations=[{"uid": proj["uid"], "type": "relates-to"}])
+    matt = _entity("Matt Miller")
+    _save(
+        "Coffee with Matt",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    entries = vault_api.review_list()["entries"]
+
+    assert [e["kind"] for e in entries] == ["node", "relation"]
+    assert entries[0]["notes"][0]["uid"] == proj["uid"]
 
 
 def test_review_list_pages(tmp_vault):
