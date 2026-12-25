@@ -91,6 +91,14 @@ def test_an_ask_first_type_never_saves_automatically(monkeypatch, tmp_path):
     assert behavior_rules.save_is_automatic("document") is True
 
 
+def test_a_non_list_ask_first_falls_back_to_the_packaged_default(monkeypatch, tmp_path):
+    """A hand-edited `ask_first: 5` must not make the membership test raise; it is
+    treated as not overridden, so the packaged `ask_first: [project]` applies."""
+    _write_policy(monkeypatch, tmp_path, "automatic_saving: true\nask_first: 5\n")
+    assert behavior_rules.save_is_automatic("project") is False
+    assert behavior_rules.save_is_automatic("document") is True
+
+
 def test_a_per_type_override_beats_the_global(monkeypatch, tmp_path):
     _write_policy(monkeypatch, tmp_path, (
         "automatic_saving: false\n"
