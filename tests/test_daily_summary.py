@@ -237,6 +237,54 @@ def _note(uid, title, review_items):
     )
 
 
+def _doc_note(uid, title, relations, review_items):
+    """A minimal document note with relation edges and a needs_user_review list."""
+    import yaml
+
+    rel = yaml.safe_dump(relations, default_flow_style=False, sort_keys=False)
+    items = yaml.safe_dump(review_items, default_flow_style=False, sort_keys=False)
+    return (
+        "---\n"
+        f"uid: {uid}\n"
+        "type: document\n"
+        "subtype: note\n"
+        f"title: {title}\n"
+        "author: self\n"
+        "state: active\n"
+        "status: evergreen\n"
+        "created_at: '2026-01-07T00:00:00Z'\n"
+        "updated_at: '2026-01-07T00:00:00Z'\n"
+        "tags: []\n"
+        "relations:\n" + rel
+        + "needs_user_review:\n" + items
+        + "---\n\n"
+        f"# {title}\n"
+    )
+
+
+def _entity_node(uid, title):
+    """A minimal person entity node, as save() would write it."""
+    return (
+        "---\n"
+        f"uid: '{uid}'\n"
+        "type: entity\n"
+        f"title: {title}\n"
+        "author: self\n"
+        "state: active\n"
+        "created_at: '2026-01-07T00:00:00Z'\n"
+        "updated_at: '2026-01-07T00:00:00Z'\n"
+        "archived_at: null\n"
+        "subtype: person\n"
+        "tags: []\n"
+        "domains: []\n"
+        "summary: null\n"
+        "relations: []\n"
+        "references: []\n"
+        "---\n\n"
+        f"# {title}\n"
+    )
+
+
 def test_daily_summary_returns_queue_edits_and_review_list(tmp_vault):
     from loci import api as vault_api
 
@@ -332,6 +380,139 @@ def test_clear_session_queue_needs_user_confirmed_and_clears():
     done = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"], user_confirmed=True)
     assert done == {"cleared": 1}
     assert session_queue.read() == ["/tmp/chat-b.jsonl"]
+
+
+# ---------------------------------------------------------------------------
+# apply_stored_edits
+# ---------------------------------------------------------------------------
+
+def test_apply_stored_edits_needs_user_confirmed(tmp_vault):
+    from loci import mcp_server
+
+    refused = mcp_server.apply_stored_edits()
+    assert "error" in refused and "Ask the user first" in refused["error"]
+
+
+def test_apply_stored_edits_creates_one_entity_and_relinks_all_notes(tmp_vault):
+    """A relation "Someone else" edit creates ONE entity and re-points every
+    note, never leaving the old target uid edge behind."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "wrong-person.md").write_text(_entity_node("11110000", "Wrong Person"), encoding="utf-8")
+    edit = {"entity": "John Doe"}
+    for uid in ("aaaa0001", "aaaa0002"):
+        (tmp_vault / f"note-{uid}.md").write_text(
+            _doc_note(
+                uid,
+                f"Note {uid}",
+                [{"uid": "11110000", "type": "relates-to"}],
+                [{"item": "relation", "uid": "11110000", "reason": "who?", "added": "2026-01-07", "edit": edit}],
+            ),
+            encoding="utf-8",
+        )
+
+    result = vault_api.apply_stored_edits(user_confirmed=True)
+
+    assert result["applied"] == 2
+    assert result["unapplied"] == []
+
+    # Exactly one John Doe entity exists, and it is a person.
+    johns = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "John Doe"
+    ]
+    assert len(johns) == 1
+    assert johns[0]["type"] == "entity"
+    assert johns[0]["subtype"] == "person"
+    entity_uid = johns[0]["uid"]
+
+    # Each note links to John Doe and no longer to the old target; items resolved.
+    for uid in ("aaaa0001", "aaaa0002"):
+        fm, _ = load_frontmatter((tmp_vault / f"note-{uid}.md").read_text(encoding="utf-8"))
+        rel_uids = [r["uid"] for r in (fm.get("relations") or [])]
+        assert entity_uid in rel_uids
+        assert "11110000" not in rel_uids
+        assert not fm.get("needs_user_review")
+
+
+def test_apply_stored_edits_reuses_an_existing_entity(tmp_vault):
+    """An entity that already exists is reused, not duplicated."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "jane-doe.md").write_text(_entity_node("22220000", "Jane Doe"), encoding="utf-8")
+    (tmp_vault / "wrong-person.md").write_text(_entity_node("11110000", "Wrong Person"), encoding="utf-8")
+    (tmp_vault / "note-bbbb0001.md").write_text(
+        _doc_note(
+            "bbbb0001", "Note",
+            [{"uid": "11110000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "11110000", "reason": "who?", "added": "2026-01-07", "edit": {"entity": "Jane Doe"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits(user_confirmed=True)
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+
+    # Still exactly one Jane Doe, the existing node.
+    janes = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "Jane Doe"
+    ]
+    assert len(janes) == 1
+    assert janes[0]["uid"] == "22220000"
+
+    fm, _ = load_frontmatter((tmp_vault / "note-bbbb0001.md").read_text(encoding="utf-8"))
+    assert [r["uid"] for r in fm["relations"]] == ["22220000"]
+    assert not fm.get("needs_user_review")
+
+
+def test_apply_stored_edits_patches_type_and_resolves(tmp_vault):
+    """A node "Change type" edit patches the note's type and resolves the item."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "type-edit-note.md").write_text(
+        _note("cccc0001", "Type edit note",
+              [{"item": "node", "reason": "is this a task?", "added": "2026-01-07", "edit": {"type": "document"}}]),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits(user_confirmed=True)
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+    fm, _ = load_frontmatter((tmp_vault / "type-edit-note.md").read_text(encoding="utf-8"))
+    assert fm["type"] == "document"
+    assert not fm.get("needs_user_review")
+
+
+def test_apply_stored_edits_returns_raw_text_unapplied(tmp_vault):
+    """A task "Edit" (plain string) is returned unapplied, and left unresolved."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "raw-edit-note.md").write_text(
+        _note("dddd0001", "Raw edit note",
+              [{"item": "task", "reason": "maybe", "added": "2026-01-07", "edit": "move it to Monday"}]),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits(user_confirmed=True)
+
+    assert result["applied"] == 0
+    assert len(result["unapplied"]) == 1
+    entry = result["unapplied"][0]
+    assert entry["uid"] == "dddd0001"
+    assert entry["edit"] == "move it to Monday"
+    assert entry["item"]["item"] == "task"
+
+    # The stored item is still there for the agent to apply as a prose edit.
+    fm, _ = load_frontmatter((tmp_vault / "raw-edit-note.md").read_text(encoding="utf-8"))
+    assert fm["needs_user_review"][0]["edit"] == "move it to Monday"
 
 
 # ---------------------------------------------------------------------------

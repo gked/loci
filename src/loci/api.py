@@ -2644,6 +2644,162 @@ def apply_review_answer(
     return out
 
 
+def _normalize_entity_name(name) -> str:
+    """Case- and whitespace-insensitive key for an entity name, the same
+    normalization the graph's mention resolver uses."""
+    return re.sub(r"\s+", " ", str(name)).strip().lower()
+
+
+def _existing_entity_uid(name: str) -> Optional[str]:
+    """The uid of an existing `entity` node whose title or alias equals `name`
+    (case- and whitespace-insensitive), or None. Keeps only exact matches — a
+    partial hit ("John" inside "John Smith") is a different person and must not
+    be linked."""
+    graph.get(_vault_root())
+    for hit in graph.resolve_mentions([name], types=["entity"])["found"]:
+        if hit.get("via") in ("title", "alias"):
+            return hit["uid"]
+    return None
+
+
+def _build_entity_file(name: str):
+    """Construct the entity node `save` would write, without writing it, so the
+    entity and the notes that link to it land in ONE commit. Returns
+    (uid, path, content_bytes)."""
+    from loci.tools.write_file import free_filename
+
+    uid = _generate_uid()
+    root = _vault_root()
+    path = root / free_filename(root, name)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    frontmatter = {
+        "uid": uid,
+        "type": "entity",
+        "title": str(name),
+        "author": "self",
+        "state": "active",
+        "created_at": now,
+        "updated_at": now,
+        "archived_at": None,
+        "tags": [],
+        "domains": [],
+        "summary": None,
+        "relations": [],
+        "references": [],
+        "subtype": "person",
+    }
+    content = serialize_frontmatter(frontmatter) + "\n" + f"# {name}\n"
+    return uid, path, content.encode("utf-8")
+
+
+@_serialized
+def apply_stored_edits(user_confirmed: bool = False) -> dict:
+    """Apply the stored edits `stored_edits()` returns, as ONE commit per edit
+    group, and return ``{"applied": N, "unapplied": [...]}``.
+
+    This is the correct application of the edits the web app stored with
+    ``apply_review_answer(..., store_edit=True)`` — the wrong-link and
+    duplicate-entity bugs the agent hit by applying them by hand are what this
+    fixes:
+
+      * ``{"entity": <name>}`` (relation "Someone else" / "Another <type>"):
+        grouped by normalized name AND by the item's target uid. For each group
+        an existing `entity` node with that name is reused, or ONE entity node
+        (type `entity`, subtype `person`, title = name) is created — never one
+        per note. Every note in the group then has its relation edge whose uid
+        equals the item's uid re-pointed to that entity uid (duplicates
+        dropped), and the review item is resolved. The old target uid edge is
+        never left behind.
+      * ``{"type": X}`` (node "Change type"): the note's `type` is patched to X
+        and the item resolved.
+      * a plain string (task "Edit"): NOT applied — returned under
+        ``unapplied`` as ``{"uid", "item", "edit"}`` for the agent to apply as a
+        prose edit.
+
+    Raises ValueError unless user_confirmed=True (nothing is written without
+    the user's yes).
+    """
+    if not user_confirmed:
+        raise ValueError(
+            "Ask the user first. Show them the stored edits, then call again "
+            "with user_confirmed=True once they agree. Nothing was changed."
+        )
+
+    entity_groups: dict = {}   # (normalized name, target uid) -> {"name", "target_uid", "notes": [...]}
+    type_edits: list = []      # [(entry, new_type), ...]
+    unapplied: list = []
+
+    for entry in stored_edits():
+        edit = entry["item"].get("edit")
+        if isinstance(edit, dict) and "entity" in edit:
+            name = str(edit["entity"])
+            target_uid = str(entry["item"].get("uid") or "")
+            key = (_normalize_entity_name(name), target_uid)
+            group = entity_groups.setdefault(
+                key, {"name": name, "target_uid": target_uid, "notes": []}
+            )
+            group["notes"].append(entry)
+        elif isinstance(edit, dict) and "type" in edit:
+            type_edits.append((entry, str(edit["type"])))
+        elif isinstance(edit, str):
+            unapplied.append({"uid": entry["uid"], "item": entry["item"], "edit": edit})
+
+    applied = 0
+    entity_uid_cache: dict = {}   # normalized name -> uid, so one name never makes two entities
+    created_files: dict = {}      # uid -> (path, bytes) for entities created this call
+
+    for key in sorted(entity_groups):
+        group = entity_groups[key]
+        name = group["name"]
+        target_uid = group["target_uid"]
+        norm = _normalize_entity_name(name)
+        entity_uid = entity_uid_cache.get(norm)
+        if entity_uid is None:
+            entity_uid = _existing_entity_uid(name)
+            if entity_uid is None:
+                entity_uid, entity_path, entity_bytes = _build_entity_file(name)
+                created_files[entity_uid] = (entity_path, entity_bytes)
+            entity_uid_cache[norm] = entity_uid
+
+        writes: dict = {}
+        notes: list = []
+        for note in group["notes"]:
+            p = _resolve_vault_path(note["uid"])
+            if not p.exists():
+                raise FileNotFoundError(f"Vault file not found: {p}")
+            fm, body = _read_note(p)
+            _repoint_relations(fm, target_uid, entity_uid)
+            _drop_review_items_from_fm(fm, note["item"])
+            writes[p] = _bump_and_serialize(fm, body)
+            notes.append({"uid": note["uid"], "path": str(p), "linked_to": entity_uid})
+
+        entity_file = created_files.pop(entity_uid, None)   # write it exactly once
+        out = {
+            "entity": name,
+            "entity_uid": entity_uid,
+            "created_entity": entity_file is not None,
+            "note_uids": [n["uid"] for n in notes],
+            "notes": notes,
+        }
+        if entity_file is not None:
+            writes[entity_file[0]] = entity_file[1]
+        _commit_note_writes(writes, f"Apply stored relation edit: link to {name} ({entity_uid})", out)
+        applied += len(notes)
+
+    for entry, new_type in type_edits:
+        p = _resolve_vault_path(entry["uid"])
+        if not p.exists():
+            raise FileNotFoundError(f"Vault file not found: {p}")
+        fm, body = _read_note(p)
+        fm["type"] = new_type
+        _drop_review_items_from_fm(fm, entry["item"])
+        out = {"uid": entry["uid"], "path": str(p), "type": new_type}
+        _commit_note_writes({p: _bump_and_serialize(fm, body)}, f"Apply stored type edit on {p.name}", out)
+        applied += 1
+
+    return {"applied": applied, "unapplied": unapplied}
+
+
 def app_version() -> str:
     """
     The installed distribution's version.
