@@ -19,7 +19,7 @@ import pytest
 
 from loci import api, mcp_server as server
 from loci import review_gate
-from loci.mcp_apps import NODE_VIEW_URI, UI_MIME, node_view_html
+from loci.mcp_apps import NODE_VIEW_URI, REVIEW_LIST_URI, UI_MIME, node_view_html, review_list_html
 
 GOOD = dict(
     type="document",
@@ -1087,3 +1087,128 @@ def test_propose_save_reports_a_type_inside_extra_fields_that_differs(tmp_vault)
     result = api.propose_save(type="topic", title="Bypass", body="b",
                               extra_fields={"type": "project", "status": "active"})
     assert any("extra_fields.type" in e for e in result["errors"])
+
+
+# ---------------------------------------------------------------------------
+# the review-list card
+# ---------------------------------------------------------------------------
+
+def _seed_review_question():
+    """A task with one open review question, through the real write path, so
+    review_list has something to show and the fallback is never empty."""
+    result = api.save(
+        type="task",
+        title="Send the plan",
+        body="Body for Send the plan.",
+        relations=[],
+        extra_fields={
+            "status": "todo",
+            "subtype": "chore",
+            "needs_user_review": [{"item": "task", "reason": "user said 'maybe'", "added": "2026-12-19"}],
+        },
+    )
+    assert "errors" not in result, result
+    return result
+
+
+def test_review_list_is_a_tool_with_the_view_attached(card_on):
+    tool = _tools()["review_list"]
+    assert tool.meta["ui"]["resourceUri"] == REVIEW_LIST_URI
+    assert tool.meta["ui/resourceUri"] == REVIEW_LIST_URI
+
+
+def test_review_list_is_guarded_like_every_tool_that_touches_the_vault():
+    fn = server.mcp._tool_manager.get_tool("review_list").fn
+    assert getattr(fn, "__loci_guarded__", False)
+
+
+def test_review_list_is_marked_read_only():
+    assert _tools()["review_list"].annotations.readOnlyHint is True
+
+
+def test_with_the_card_off_review_list_carries_no_view_link(card_off):
+    assert _tools()["review_list"].meta is None
+
+
+def test_with_the_card_off_the_review_list_view_is_not_listed_as_a_resource(card_off):
+    assert REVIEW_LIST_URI not in _resources_listed()
+
+
+def test_with_the_card_on_the_review_list_view_is_listed_as_a_resource(card_on):
+    assert REVIEW_LIST_URI in _resources_listed()
+
+
+def test_review_list_returns_plain_text_without_apps(tmp_vault):
+    _seed_review_question()
+    result = server.review_list(offset=0, limit=5)          # card off by default → text
+    assert result.structuredContent is None
+    text = result.content[0].text
+    assert "open review question" in text
+    assert "user said 'maybe'" in text
+    assert "task" in text
+    assert "Yes, keep" in text and "Edit" in text and "Delete" in text
+
+
+def test_review_list_text_fallback_is_never_empty(tmp_vault):
+    """An empty vault is not an error: the model gets a readable answer either way."""
+    assert server.review_list(offset=0, limit=5).content[0].text == "No open review questions."
+
+
+def test_review_list_returns_the_card_when_apps_are_supported(tmp_vault, monkeypatch):
+    monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
+    _seed_review_question()
+    result = server.review_list(offset=0, limit=5)
+    assert result.structuredContent["review"] == "shown"
+    assert result.structuredContent["total"] == 1
+    assert result.structuredContent["entries"][0]["kind"] == "task"
+    assert result.meta == {"loci/language": "en"}
+
+
+def test_the_review_list_card_is_offered_only_to_a_client_that_declared_it(tmp_vault, card_on):
+    tools, out = _handshake(APPS)
+    meta = next(t for t in tools if t.name == "review_list").meta
+    assert meta["ui"]["resourceUri"] == REVIEW_LIST_URI
+    assert out["review"] == "shown"
+    # A client that declares no extension gets the text list, not a card.
+    text = _call("review_list", {}).content[0].text
+    assert "open review question" in text or "No open review questions" in text
+
+
+def test_the_review_list_view_is_served_as_an_mcp_app_resource(card_on):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return await client.read_resource(REVIEW_LIST_URI)
+    content = _run_async(run()).contents[0]
+    assert content.mimeType == UI_MIME == "text/html;profile=mcp-app"
+    assert content.text == review_list_html()
+    assert "<!doctype html>" in content.text.lower()
+
+
+def test_the_review_list_view_ships_inside_the_package():
+    from pathlib import Path
+    import loci
+    assert Path(loci.__file__).parent in Path(__import__("loci.mcp_apps", fromlist=["x"]).__file__).parents
+    assert len(review_list_html()) > 2000
+
+
+def test_the_review_list_view_makes_no_network_requests():
+    html = review_list_html()
+    for needle in ("http://", "https://", "fetch(", "XMLHttpRequest", "WebSocket", "<script src", "@import"):
+        assert needle not in html, needle
+
+
+def test_the_review_list_view_has_answer_buttons_and_a_freeform_box():
+    html = review_list_html()
+    for testid in ("rl-card", "rl-entry", "rl-question", "rl-kind", "rl-answer",
+                   "rl-freeform-input", "rl-freeform-submit", "rl-target", "rl-notes"):
+        assert testid in html, testid
+
+
+def test_the_review_list_view_speaks_english_and_russian():
+    html = review_list_html()
+    for needle in ("Review", "Send", "No open review questions"):
+        assert needle in html, needle
+    for needle in ("Проверка", "Отправить", "открытых вопросов"):
+        assert needle in html, needle
