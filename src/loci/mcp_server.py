@@ -42,7 +42,15 @@ import yaml
 from loci import api as vault
 from loci import review_gate
 from loci.console import use_utf8_output
-from loci.mcp_apps import NODE_VIEW_URI, UI_EXTENSION, UI_MIME, node_view_html
+from loci.language import get_language
+from loci.mcp_apps import (
+    NODE_VIEW_URI,
+    REVIEW_LIST_URI,
+    UI_EXTENSION,
+    UI_MIME,
+    node_view_html,
+    review_list_html,
+)
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
 from loci.tools import notice_state
@@ -609,6 +617,117 @@ def propose_save(
     )
 
 
+# The review-list card is the same shape as propose_save: a `ui` link attached to the tool while
+# the card is on, and a plain-text list for every other client. Nothing is written here — the
+# answer the user picks comes back as a message, and the model applies it through the apply path.
+_REVIEW_LIST_SHOWN = (
+    "The user is looking at the list of open review questions in a card. Nothing has been "
+    "applied. Do not apply any answer yourself: the user picks one on the card, and a message "
+    "will arrive with their choice. Say in one line that the questions are ready to review, "
+    "then stop and wait. When the answer message arrives, apply it for every note listed with "
+    "`apply_review_answer`, then continue."
+)
+_REVIEW_LIST_UI_META = {"ui": {"resourceUri": REVIEW_LIST_URI}, "ui/resourceUri": REVIEW_LIST_URI}
+
+
+@mcp.resource(
+    REVIEW_LIST_URI,
+    name="Review list",
+    description="Interactive card listing open review questions with answer buttons.",
+    mime_type=UI_MIME,
+)
+def review_list_view() -> str:
+    return review_list_html()
+
+
+# Kept so apply_review_card_setting can take the view out of resources/list while the card is
+# off and put it back when it is on, exactly like the node view.
+_REVIEW_LIST_RESOURCE = mcp._resource_manager._resources[REVIEW_LIST_URI]
+
+
+def _fill_answer_type(entry: dict, answer: str) -> str:
+    """Fill the relation answer's `<type>` placeholder with the target's type
+    (the same substitution the card makes before showing it)."""
+    if "<type>" not in answer:
+        return answer
+    target = entry.get("target") or {}
+    t = str(target.get("type") or "").strip() or "node"
+    return answer.replace("<type>", t)
+
+
+def _review_list_text(result: dict) -> str:
+    """The plain-text fallback: one line per question with its answers, so the model
+    can show the list in chat. Never empty: a vault with nothing pending still says so."""
+    entries = result.get("entries") or []
+    total = result.get("total", 0)
+    if not entries:
+        return "No open review questions."
+    lines = [f"{total} open review question{'s' if total != 1 else ''}."]
+    for i, entry in enumerate(entries, 1):
+        kind = entry.get("kind", "")
+        reason = str(entry.get("reason") or "").strip() or "(no reason)"
+        target = entry.get("target")
+        notes = entry.get("notes") or []
+        answers = entry.get("answers") or []
+        target_text = ""
+        if target and target.get("uid"):
+            name = str(target.get("title") or target.get("uid") or "").strip()
+            ttype = str(target.get("type") or "").strip()
+            target_text = " (target: " + name + (f" · {ttype}" if ttype else "") + ")"
+        notes_text = ", ".join(str(n.get("title") or n.get("uid") or "") for n in notes) or "—"
+        answers_text = " | ".join(_fill_answer_type(entry, a) for a in answers)
+        lines.append(f"{i}. {kind}: {reason}{target_text} — {notes_text} — answers: {answers_text}")
+    if result.get("next_offset") is not None:
+        lines.append(
+            f"(more follow: call review_list again with offset={result.get('next_offset')} "
+            "to see the next page)"
+        )
+    return "\n".join(lines)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@requires_vault
+def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToolResult:
+    """
+    List the user's open review questions — notes waiting for a decision — on a
+    card, or as plain text where no card can be shown. Writes nothing.
+
+    Each entry is one question the vault is holding: a relation that may point
+    at the wrong node, a duplicate title, a task the user was unsure about, or a
+    node whose type is in doubt. `reason` is the question; `notes` are the notes
+    it affects; `target` is the node a relation/duplicate item points at (else
+    null); `answers` are the three answer labels.
+
+    On a client that can render the card, the card lists every question with its
+    answers as buttons and a text box for the free-form answers ("Edit", "Change
+    type", "Another <type>"). The user picks an answer there, and a message
+    arrives with their choice: the kind, reason, target uid (when there is one),
+    the affected notes, the answer, and any free-form text. Apply that answer for
+    each note listed with `apply_review_answer` (kind, target_uid, answer,
+    note_uid, reason, extra=…). The apply path is a separate step: if it is not
+    exposed as a tool yet, tell the user you received the answer and will apply
+    it once it is.
+
+    On a client that cannot render the card, the same list comes back as plain
+    text, one line per question with its answers; show it in chat and ask the
+    user, then apply the answer the same way.
+
+    Returns {review: "shown", message, entries, total, offset, limit, next_offset}
+    on the card, or the plain-text list otherwise. Page with offset/limit.
+    """
+    result = vault.review_list(offset=offset, limit=limit)
+    if _client_supports_apps(ctx):
+        out = dict(result)
+        out["review"] = "shown"
+        out["message"] = _REVIEW_LIST_SHOWN
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+            structuredContent=out,
+            _meta={"loci/language": get_language()},
+        )
+    return CallToolResult(content=[TextContent(type="text", text=_review_list_text(result))])
+
+
 @mcp.tool()
 def begin_batch(reason: str) -> dict:
     """
@@ -647,11 +766,16 @@ def apply_review_card_setting() -> bool:
     mcp._tool_manager.get_tool("propose_save").meta = (
         {**_PROPOSE_SAVE_UI_META, "ui": dict(_PROPOSE_SAVE_UI_META["ui"])} if _review_card_on else None
     )
+    mcp._tool_manager.get_tool("review_list").meta = (
+        {**_REVIEW_LIST_UI_META, "ui": dict(_REVIEW_LIST_UI_META["ui"])} if _review_card_on else None
+    )
     resources = mcp._resource_manager._resources
     if _review_card_on:
         resources[NODE_VIEW_URI] = _NODE_VIEW_RESOURCE
+        resources[REVIEW_LIST_URI] = _REVIEW_LIST_RESOURCE
     else:
         resources.pop(NODE_VIEW_URI, None)
+        resources.pop(REVIEW_LIST_URI, None)
     return _review_card_on
 
 
