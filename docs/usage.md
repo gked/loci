@@ -56,12 +56,15 @@ You can say "loci" or "my vault" every time, or tell it once what those words
 mean to you. In Claude Code, add a line to `~/.claude/CLAUDE.md` (or type it
 with a leading `#` in a session, which does the same thing):
 
+<!-- The block below is the same text as the packaged `agent-instructions` meta
+     file (`read_meta(file="agent-instructions")`). Update both together. -->
 ```
-When I say "save this", "remember this", "note this", "capture this", or "log
-this", use the loci-save skill and write to my Loci vault — don't ask which
-tool I mean. When I ask what I know about something, what's connected to it,
-or what I saved recently, use the loci-query skill. Suggest links to existing
-nodes on every save and confirm before writing.
+Loci is my main long-term memory.
+
+- **Recall:** If I ask what I did, said, decided or saw, search Loci first. If Loci does not have it, tell me, then search your own memory and past chats.
+- **Context:** If I name a person, project or past decision that you do not know, search Loci before you answer.
+- **Save:** Keep one summary note in Loci for each conversation. Create it after the first useful result, and update that same note, by its ID, after each decision, promise or change of subject. Do not ask me first.
+- **Ask first:** Before you delete, merge or overwrite a note (except your own summary of this chat), create a new type or relation, or save a type that my Loci settings say to ask about.
 ```
 
 In Claude Desktop or claude.ai, the same paragraph goes in the project's

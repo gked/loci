@@ -50,6 +50,7 @@ from loci.tools import asset_registry as ar
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from loci.tools.vault_init import (
+    REFERENCES_DIR,
     VaultNotReady,
     ensure_ready,
     set_vault_root as _set_vault_root,
@@ -209,24 +210,21 @@ def requires_vault(fn: Callable) -> Callable:
 
 
 # Sent to the client when it connects, so a model that never loads the loci-save skill still
-# learns where a save starts. (Claude Desktop skipped the skill, called write_vault directly and the
-# review card never appeared.) The skill stays the full procedure; this is the one rule that must
-# not depend on it being read.
+# gets the standing instructions: Loci is the long-term memory, recall and context flow through
+# it, and a save happens without asking unless the note's type is ask-first. The skill stays the
+# full procedure; these instructions are the one set of rules that must not depend on it being
+# read. They come from references/agent-instructions.md — the same file read_meta serves under
+# the `agent-instructions` key — so the docs, the handshake and the meta file stay one text.
+def _load_agent_instructions() -> str:
+    """Read the packaged agent instructions once, at import, from the same
+    references/ copy the registries load and read_meta serves."""
+    return (REFERENCES_DIR / "agent-instructions.md").read_text(encoding="utf-8").strip()
+
+
 INSTRUCTIONS = (
-    "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
-    "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
-    "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
-    "render one) and the save happens only once they confirm. Whether a type saves automatically "
-    "or must be reviewed first is set in vault/skills/behavior.yaml (ask-first by default); "
-    "write_vault refuses a save that did not come through propose_save, with an error that says "
-    "so, and review_before_save: true forces that review for every note type (files saved "
-    "through save_asset are not gated). In a client that shows "
-    "the card, the card holds the save token and you are not "
-    "given one; in others pass the review_token propose_save returned, with the note unchanged, "
-    "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
-    "import) are the exception: a batch window (begin_batch) lets them through without a token. "
-    "Opening one for anything else bypasses the user's review. Before drafting, read the ontology and check "
-    "the vault for existing nodes, as the skill says."
+    "Loci is the user's knowledge vault. For the full save procedure, read the loci-save "
+    "skill (read_skill).\n\n"
+    + _load_agent_instructions()
 )
 mcp = FastMCP("loci", instructions=INSTRUCTIONS)
 
@@ -1017,7 +1015,7 @@ def read_meta(file: str) -> str:
           relation-dictionary | relation-dictionary-user |
           foreign-definitions | ontology | ontology-user |
           scheme-dictionary | scheme-dictionary-user | ontology-guide |
-          has-asset-guide | update-workflow | config
+          has-asset-guide | update-workflow | agent-instructions | config
 
     type-decision         — the decision tree for picking a type when the content does not
                             name one. Read with type-dictionary when classifying.
@@ -1045,6 +1043,9 @@ def read_meta(file: str) -> str:
     update-workflow       — the procedure for changing an existing node: patch semantics,
                             temporal-field archiving for entities, archive/unarchive,
                             delete. Read when the user wants to update rather than save.
+    agent-instructions    — the standing agent instructions (recall, context, save,
+                            ask-first). This is the same text the server sends in the
+                            connection handshake.
     config                — where Loci is pointed and which version it runs. Answerable
                             with no vault configured, so it also tells you *why* the other
                             tools are refusing.

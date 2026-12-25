@@ -1811,7 +1811,8 @@ def read_meta(file: str) -> str:
     file: type-dictionary | type-decision | tag-dictionary | field-dictionary |
           relation-dictionary | relation-dictionary-user | foreign-definitions |
           ontology | ontology-user | scheme-dictionary | scheme-dictionary-user |
-          ontology-guide | has-asset-guide | update-workflow | config
+          ontology-guide | has-asset-guide | update-workflow | agent-instructions |
+          config
     """
     if file == "config":
         cfg = load_config() or {}
@@ -1833,6 +1834,7 @@ def read_meta(file: str) -> str:
         "ontology-guide":            vault_root / "meta" / "ontology-guide.md",
         "has-asset-guide":           vault_root / "meta" / "has-asset-guide.md",
         "update-workflow":           vault_root / "meta" / "update-workflow.md",
+        "agent-instructions":        vault_root / "meta" / "agent-instructions.md",
     }
     p = file_map.get(file)
     if not p:
