@@ -1865,6 +1865,449 @@ def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> 
     return out
 
 
+# ---------------------------------------------------------------------------
+# Review list — the single source both the web page and the chat card read, and
+# the answer-application logic they call. Part 2 of the agent-behaviors plan.
+# ---------------------------------------------------------------------------
+
+# The three answer labels per review-item kind, in render order. The surface
+# shows these and sends one back verbatim; for a relation the surface fills the
+# "<type>" placeholder (with the target's type or name) before showing it.
+REVIEW_ANSWERS = {
+    "relation": ["Yes", "Another <type>", "Remove the link"],
+    "duplicate": ["Keep both", "Merge", "Update the existing note"],
+    "task": ["Yes, keep", "Edit", "Delete"],
+    "node": ["Yes, it is this type", "Change type", "Edit"],
+}
+
+
+def _canonical_answer(kind: str, answer: str) -> str:
+    """Normalize an answer to one of the kind's labels, or raise ValueError."""
+    labels = REVIEW_ANSWERS[kind]
+    lowered = (answer or "").strip().lower()
+    for label in labels:
+        if lowered == label.lower():
+            return label
+    # A surface may have filled the "<type>" placeholder before sending it back.
+    if kind == "relation" and lowered.startswith("another"):
+        return "Another <type>"
+    raise ValueError(
+        f"Unknown answer {answer!r} for a {kind} item; expected one of {labels}. "
+        "Nothing was changed."
+    )
+
+
+def _read_note(p: Path) -> tuple[dict, str]:
+    """A note's (frontmatter, body), raising ValueError when it has no readable
+    frontmatter — the same refusal resolve_review_item gives."""
+    text = p.read_text(encoding="utf-8")
+    fm, body = load_frontmatter(text)
+    if fm is None:
+        raise ValueError(
+            f"{p.name} has no readable frontmatter (it is missing, not closed, "
+            "not valid YAML, or not a mapping); nothing was changed."
+        )
+    return fm, body
+
+
+def _find_review_item(p: Path, kind: str, target_uid: Optional[str], reason: str) -> Optional[dict]:
+    """The note's stored review item matching kind + uid + reason, ignoring
+    `added` (the caller does not carry it). Returns the full stored mapping, so a
+    later resolve_review_item can match by value including `added`."""
+    try:
+        fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    value = (fm or {}).get("needs_user_review")
+    if isinstance(value, dict):
+        items = [value]
+    elif isinstance(value, list):
+        items = value
+    else:
+        return None
+    want_uid = str(target_uid or "")
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("item") or "") != kind:
+            continue
+        if str(item.get("uid") or "") != want_uid:
+            continue
+        if str(item.get("reason") or "") != reason:
+            continue
+        return item
+    return None
+
+
+def _drop_review_item_from_fm(fm: dict, item: dict) -> Optional[dict]:
+    """Remove `item` (matched by value) from fm['needs_user_review'] in place,
+    deleting the field when the list becomes empty. Returns the removed item, or
+    None when no stored item matches."""
+    value = fm.get("needs_user_review")
+    if isinstance(value, dict):
+        items = [value]
+    elif isinstance(value, list):
+        items = list(value)
+    else:
+        items = []
+    target = _review_item_key(item)
+    removed = None
+    for position, candidate in enumerate(items):
+        if _review_item_key(candidate) == target:
+            removed = items.pop(position)
+            break
+    if removed is None:
+        return None
+    if items:
+        fm["needs_user_review"] = json_safe(items)
+    else:
+        fm.pop("needs_user_review", None)
+    return removed
+
+
+def _rewrite_note(p: Path, fm: dict, body: str, message: str, out: dict) -> dict:
+    """Write `fm` + `body` back to `p` as one recorded change, then reindex the
+    graph. `out` receives the commit hash and is returned."""
+    fm["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    for key, val in fm.items():
+        if isinstance(val, datetime):
+            fm[key] = val.strftime("%Y-%m-%dT%H:%M:%SZ")
+    content = serialize_frontmatter(fm) + "\n" + body.lstrip("\n")
+    _before_write(p)
+    _apply_files({p: content.encode("utf-8")}, message, out)
+    _reindex_quietly(p)
+    return out
+
+
+def _relation_candidates(target_uid: Optional[str]) -> dict:
+    """Entity nodes with a matching name, for a relation "Another <type>" answer:
+    entities whose title equals the target's, or shares its first word (the
+    first-name case — "Another Matt"). Excludes the target itself. No write."""
+    g = graph.get(_vault_root())
+    target = g.nodes.get(target_uid) if target_uid and g.has_node(target_uid) else {}
+    title = str(target.get("title") or "").strip()
+    first = title.split()[0].lower() if title else ""
+    out = []
+    for uid, attrs in g.nodes(data=True):
+        if uid == target_uid:
+            continue
+        if str(attrs.get("type") or "") != "entity":
+            continue
+        t = str(attrs.get("title") or "")
+        tl = t.strip().lower()
+        if tl == title.lower() or (first and tl.split() and tl.split()[0] == first):
+            out.append({"uid": uid, "title": t, "type": "entity"})
+    out.sort(key=lambda x: x["title"])
+    return {"candidates": out}
+
+
+def review_list(offset: int = 0, limit: int = 5) -> dict:
+    """
+    Every open review question, flattened from the notes' `needs_user_review`
+    lists and deduplicated across notes: two notes carrying the same question
+    (same item kind, same target uid for relation/duplicate, same reason)
+    become one entry whose `notes` list holds both notes, so Loci asks once and
+    corrects all of them.
+
+    Read from a direct frontmatter walk (not the graph), so it always sees the
+    files as they are; notes in any lifecycle state are included — a pending
+    question does not disappear when its note is archived.
+
+    Returns {entries, total, offset, limit, next_offset}. `entries` is the page
+    of at most `limit` items from `offset`; `next_offset` is None on the last
+    page. Each entry:
+        {kind, reason, added, target, notes, answers}
+    - kind: relation | duplicate | task | node
+    - reason, added: the item's reason and date-only `added` (the earliest across
+      the merged notes)
+    - target: {uid, title, type} of the existing node a relation/duplicate item
+      points at, else None
+    - notes: [{uid, title, type}] of the notes carrying this question
+    - answers: the three answer labels for the kind
+
+    Order: relation and duplicate items come first (they point at a node other
+    notes already use); within that group, by how many other notes link to the
+    target (desc), then by `added` (oldest first), then reason. task and node
+    items follow, by `added` then reason.
+    """
+    if not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset must be a non-negative integer")
+    if not isinstance(limit, int) or limit < 1:
+        raise ValueError("limit must be a positive integer")
+
+    root = _vault_root()
+    nodes: dict = {}            # uid -> {uid, title, type}
+    refs: dict = {}             # target uid -> set of note uids that link to it
+    groups: dict = {}           # (kind, target_uid, reason) -> [(added, uid)]
+
+    for md_file in sorted(root.rglob("*.md")):
+        if (
+            md_file.parent.name in NON_NODE_DIRS
+            or node_merge.is_conflicted_copy(md_file)
+            or is_appledouble(md_file)
+        ):
+            continue
+        try:
+            fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if not fm or not fm.get("uid"):
+            continue
+        uid = str(fm["uid"])
+        nodes[uid] = {
+            "uid": uid,
+            "title": str(fm.get("title") or ""),
+            "type": str(fm.get("type") or ""),
+        }
+        for rel in fm.get("relations") or []:
+            if isinstance(rel, dict) and rel.get("uid"):
+                refs.setdefault(str(rel["uid"]), set()).add(uid)
+        value = fm.get("needs_user_review")
+        if isinstance(value, dict):
+            review_items = [value]
+        elif isinstance(value, list):
+            review_items = value
+        else:
+            review_items = []
+        for item in review_items:
+            if not isinstance(item, dict):
+                continue
+            kind = str(item.get("item") or "")
+            if kind not in REVIEW_ANSWERS:
+                continue
+            target_uid = str(item["uid"]) if item.get("uid") else None
+            reason = str(item.get("reason") or "")
+            added = str(item.get("added") or "")[:10]
+            groups.setdefault((kind, target_uid, reason), []).append((added, uid))
+
+    entries = []
+    for (kind, target_uid, reason), members in groups.items():
+        note_uids = sorted({uid for _, uid in members})
+        added = ""
+        for a, _ in members:
+            if a and (not added or a < added):
+                added = a
+        notes_list = [nodes[uid] for uid in note_uids if uid in nodes]
+        target = None
+        ref_count = 0
+        if kind in ("relation", "duplicate") and target_uid:
+            target = nodes.get(target_uid) or {"uid": target_uid, "title": "", "type": ""}
+            ref_count = len(refs.get(target_uid, set()) - set(note_uids))
+        entries.append({
+            "kind": kind,
+            "reason": reason,
+            "added": added,
+            "target": target,
+            "notes": notes_list,
+            "answers": list(REVIEW_ANSWERS[kind]),
+            "_ref_count": ref_count,
+        })
+
+    def sort_key(entry):
+        group = 0 if entry["kind"] in ("relation", "duplicate") else 1
+        return (
+            group,
+            -entry["_ref_count"],
+            entry["added"] or "\uffff",
+            entry["reason"],
+            entry["kind"],
+        )
+
+    entries.sort(key=sort_key)
+    for entry in entries:
+        entry.pop("_ref_count", None)
+
+    total = len(entries)
+    page = entries[offset:offset + limit]
+    next_offset = offset + limit if offset + limit < total else None
+    return {
+        "entries": page,
+        "total": total,
+        "offset": offset,
+        "limit": limit,
+        "next_offset": next_offset,
+    }
+
+
+def _store_edit(p: Path, item: dict, note_uid: str, edit_value: str, is_type: bool) -> dict:
+    """Add an `edit` field to one stored review item (matched by value) and leave
+    the item unresolved, as a single `patch`. The daily run (PR 5) applies it.
+    `is_type` stores ``{"type": ...}`` (a node "Change type"); otherwise the raw
+    text (task/node "Edit")."""
+    fm, _ = _read_note(p)
+    value = fm.get("needs_user_review")
+    if isinstance(value, dict):
+        items = [value]
+    elif isinstance(value, list):
+        items = list(value)
+    else:
+        items = []
+    target = _review_item_key(item)
+    for candidate in items:
+        if isinstance(candidate, dict) and _review_item_key(candidate) == target:
+            if is_type:
+                candidate["edit"] = {"type": str(edit_value or "")}
+            else:
+                candidate["edit"] = str(edit_value or "")
+            break
+    else:
+        raise ValueError(
+            "No stored review item matches the question. Re-read the review list "
+            "and pass the entry exactly as it is listed. Nothing was changed."
+        )
+    result = patch(note_uid, {"needs_user_review": json_safe(items)})
+    result["stored_edit"] = True
+    result["edit"] = {"type": str(edit_value or "")} if is_type else str(edit_value or "")
+    return result
+
+
+def _relink_relation(p: Path, item: dict, target_uid: Optional[str], extra: str) -> dict:
+    """Re-point the note's relation edge from `target_uid` to `extra` and resolve
+    the item, as one commit."""
+    fm, body = _read_note(p)
+    relations = [dict(r) for r in (fm.get("relations") or []) if isinstance(r, dict)]
+    repointed = False
+    for rel in relations:
+        if str(rel.get("uid") or "") == str(target_uid or ""):
+            rel["uid"] = extra
+            repointed = True
+    if not repointed:
+        relations.append({"uid": extra, "type": "relates-to"})
+    fm["relations"] = relations
+    _drop_review_item_from_fm(fm, item)
+    out = {
+        "relinked": True,
+        "from": target_uid,
+        "to": extra,
+        "uid": str(fm.get("uid") or ""),
+        "path": str(p),
+    }
+    _rewrite_note(p, fm, body, f"Re-link review relation on {p.name}", out)
+    return out
+
+
+def _unlink_relation(p: Path, item: dict, target_uid: Optional[str]) -> dict:
+    """Drop the note's relation edge to `target_uid` and resolve the item, as one
+    commit."""
+    fm, body = _read_note(p)
+    relations = [dict(r) for r in (fm.get("relations") or []) if isinstance(r, dict)]
+    fm["relations"] = [r for r in relations if str(r.get("uid") or "") != str(target_uid or "")]
+    _drop_review_item_from_fm(fm, item)
+    out = {
+        "unlinked": True,
+        "from": target_uid,
+        "uid": str(fm.get("uid") or ""),
+        "path": str(p),
+    }
+    _rewrite_note(p, fm, body, f"Remove review relation on {p.name}", out)
+    return out
+
+
+@_serialized
+def apply_review_answer(
+    kind: str,
+    target_uid: Optional[str],
+    answer: str,
+    note_uid: str,
+    reason: str,
+    extra: Optional[str] = None,
+) -> dict:
+    """
+    Apply one user answer to one review question on one note, as one undoable
+    commit per note. A deduplicated question is answered per note: the surface
+    calls this once for each note in the entry's `notes` list.
+
+    This call IS the user's action — invoke it only on an explicit answer from
+    the user. The HTTP endpoint guards it with the origin + token check, and the
+    chat card is a user click; the writes here call resolve_review_item and
+    delete with user_confirmed=True internally.
+
+    Signature (the contract the review card and web page depend on):
+        kind       one of relation | duplicate | task | node
+        target_uid the uid a relation/duplicate item points at, else None
+        answer     one of the labels review_list returned in `answers`
+        note_uid   the note carrying the item (its uid)
+        reason     the item's reason (from the entry)
+        extra      relation "Yes": a replacement target uid chosen from the
+                   candidates an "Another <type>" call returned — re-points the
+                   link. task/node "Edit": the edit text. node "Change type":
+                   the requested type. Omitted otherwise.
+
+    Answer map:
+        relation  "Yes"                 keep the link: resolve_review_item
+                  "Yes" + extra         re-point the relation edge to `extra`,
+                                        then resolve (one commit)
+                  "Another <type>"      return {"candidates": [...]}, no write
+                  "Remove the link"     drop the relation edge, then resolve
+                                        (one commit)
+        duplicate "Keep both"           resolve_review_item
+                  "Merge" / "Update the existing note"
+                                        return {"handoff": ...} — no one-call
+                                        merge exists yet, nothing is written
+        task      "Yes, keep"           resolve_review_item
+                  "Delete"              delete the note (the item goes with it)
+                  "Edit"                store the text as `edit` on the item,
+                                        unresolved — {"stored_edit": True}
+        node      "Yes, it is this type" resolve_review_item
+                  "Change type"         store {"type": ...} as `edit`, unresolved
+                  "Edit"                store the text as `edit`, unresolved
+
+    Any other answer raises ValueError.
+    """
+    kind = str(kind or "").strip().lower()
+    if kind not in REVIEW_ANSWERS:
+        raise ValueError(
+            f"Unknown review kind {kind!r}; expected one of relation, duplicate, task, node."
+        )
+    normalized = _canonical_answer(kind, answer)
+    p = _resolve_vault_path(note_uid)
+    if not p.exists():
+        raise FileNotFoundError(f"Vault file not found: {p}")
+    if p.is_dir():
+        raise ValueError(f"{p.name} is a folder, not a note; nothing was changed.")
+    item = _find_review_item(p, kind, target_uid, reason)
+    if item is None:
+        raise ValueError(
+            "No stored review item matches the question. Re-read the review list "
+            "and pass the entry exactly as it is listed. Nothing was changed."
+        )
+
+    if kind == "relation":
+        if normalized == "Yes":
+            if extra:
+                return _relink_relation(p, item, target_uid, extra)
+            return resolve_review_item(note_uid, item, user_confirmed=True)
+        if normalized == "Another <type>":
+            return _relation_candidates(target_uid)
+        return _unlink_relation(p, item, target_uid)
+
+    if kind == "duplicate":
+        if normalized == "Keep both":
+            return resolve_review_item(note_uid, item, user_confirmed=True)
+        return {
+            "handoff": (
+                f"'{normalized}' needs a merge that has no one-call operation yet. "
+                f"Merge note {note_uid} into {target_uid} (or update {target_uid} "
+                f"from {note_uid}), then resolve the item on {note_uid}. "
+                "Nothing was changed."
+            ),
+        }
+
+    if kind == "task":
+        if normalized == "Yes, keep":
+            return resolve_review_item(note_uid, item, user_confirmed=True)
+        if normalized == "Delete":
+            return delete(note_uid)
+        return _store_edit(p, item, note_uid, extra or "", is_type=False)
+
+    # kind == "node"
+    if normalized == "Yes, it is this type":
+        return resolve_review_item(note_uid, item, user_confirmed=True)
+    if normalized == "Change type":
+        return _store_edit(p, item, note_uid, extra or "", is_type=True)
+    return _store_edit(p, item, note_uid, extra or "", is_type=False)
+
+
 def app_version() -> str:
     """
     The installed distribution's version.
