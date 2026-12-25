@@ -1127,6 +1127,27 @@ def test_mcp_tool_is_marked_destructive():
     assert tools["apply_review_answer"].annotations.destructiveHint is True
 
 
+def test_mcp_tool_accepts_null_target_uid_and_extra(tmp_vault):
+    """The docstring says "else None" for target_uid/extra; an explicit JSON null
+    for either must be accepted, not refused as the wrong type."""
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "target_uid": None,
+        "answer": "Yes, keep",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+        "extra": None,
+        "user_confirmed": True,
+    }))
+
+    assert "error" not in out
+    assert out["resolved"] is True
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
 def _frontmatter(uid):
     from loci.tools.frontmatter import load_frontmatter
 
