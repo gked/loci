@@ -197,6 +197,16 @@ def test_find_needs_review_none_returns_all(monkeypatch):
     assert {r["uid"] for r in g.find(needs_review=None)} == {"r001", "r002"}
 
 
+def test_find_needs_review_treats_malformed_value_as_empty(monkeypatch):
+    dg = nx.DiGraph()
+    dg.add_node("r001", **_node("Bad bool", needs=True))
+    dg.add_node("r002", **_node("Bad string", needs="relation: x"))
+    dg.add_node("r003", **_node("Good", needs=[{"item": "task"}]))
+    monkeypatch.setattr(g, "_graph", dg)
+    assert [r["uid"] for r in g.find(needs_review=True)] == ["r003"]
+    assert {r["uid"] for r in g.find(needs_review=False)} == {"r001", "r002"}
+
+
 # ---------------------------------------------------------------------------
 # neighbors needs_review edge flag
 # ---------------------------------------------------------------------------
@@ -254,6 +264,18 @@ def test_neighbors_needs_review_false_when_no_review_field(monkeypatch):
     assert out[0]["needs_review"] is False
 
 
+def test_neighbors_needs_review_bool_does_not_raise(monkeypatch):
+    # A hand-edited note whose needs_user_review is a bare bool must not crash
+    # the review-item scan; the edge is simply not flagged.
+    dg = nx.DiGraph()
+    dg.add_node("n001", **_node("From", needs=True))
+    dg.add_node("n002", **_node("To"))
+    dg.add_edge("n001", "n002", rel_type="relates-to")
+    monkeypatch.setattr(g, "_graph", dg)
+    out = [r for r in g.neighbors("n001") if r["direction"] == "out"]
+    assert out[0]["needs_review"] is False
+
+
 # ---------------------------------------------------------------------------
 # resolve_review_item, patch guard, and write/patch round-trip
 # ---------------------------------------------------------------------------
@@ -297,6 +319,26 @@ def test_save_round_trips_needs_user_review(tmp_vault):
     assert [i["item"] for i in items] == ["relation", "task"]
     assert items[0]["uid"] == "deadbeef"
     assert items[0]["reason"] == "accept?"
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        True,
+        ["task"],
+        {"item": "task", "reason": "why", "added": "2026-12-23"},
+    ],
+    ids=["bool", "list-of-strings", "single-mapping"],
+)
+def test_save_refuses_malformed_needs_user_review(tmp_vault, bad):
+    with pytest.raises(ValueError, match="must be a list"):
+        api.save(
+            type="task",
+            title="Bad review",
+            body="body",
+            extra_fields={"status": "todo", "subtype": "feature",
+                          "needs_user_review": bad},
+        )
 
 
 def test_patch_round_trips_needs_user_review(tmp_vault):
@@ -432,6 +474,26 @@ def test_patch_refuses_single_mapping_review_value(tmp_vault):
     with pytest.raises(ValueError, match="must be a list"):
         api.patch(saved["uid"], {"needs_user_review": {"item": "task", "reason": "why", "added": "2026-12-23"}})
     assert Path(saved["path"]).read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"item": "task", "reason": "why", "added": "2026-12-23"},
+        True,
+    ],
+    ids=["single-mapping", "bool"],
+)
+def test_patch_repairs_malformed_current_value(tmp_vault, bad):
+    # A note whose stored needs_user_review is already wrong can still be repaired:
+    # the drop guard skips a malformed current value and the patch replaces it.
+    p = tmp_vault / "malformed-review.md"
+    fm = _valid_task(uid="d00df00d")
+    fm["needs_user_review"] = bad
+    p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
+    replacement = [{"item": "task", "reason": "fixed", "added": "2026-12-24"}]
+    api.patch(str(p), {"needs_user_review": replacement})
+    assert _review_on_disk(str(p)) == replacement
 
 
 def test_patch_guard_ignores_time_and_timezone_in_added(tmp_vault):
