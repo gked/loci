@@ -48,7 +48,7 @@ test("every Russian entry keeps the placeholders of its English key", () => {
 test("review answer labels and kinds are translated for display only", () => {
   const labels = [
     "Yes", "Another <type>", "Remove the link", "Keep both", "Merge",
-    "Update the existing note", "Yes, keep", "Edit", "Delete", "Someone else",
+    "Yes, keep", "Edit", "Delete", "Someone else",
     "Yes, it is this type", "Change type",
   ];
   for (const en of labels) {

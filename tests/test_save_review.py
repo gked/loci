@@ -1225,7 +1225,6 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         ("Remove the link", "Убрать связь"),
         ("Keep both", "Оставить оба"),
         ("Merge", "Объединить"),
-        ("Update the existing note", "Обновить существующую заметку"),
         ("Yes, keep", "Да, оставить"),
         ("Edit", "Изменить"),
         ("Delete", "Удалить"),
@@ -1242,10 +1241,20 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         assert ru in html, ru
 
 
-def test_the_review_list_view_hides_the_deferred_duplicate_answers():
-    """"Merge" / "Update the existing note" are deferred (no one-call operation
-    yet), so the card must not offer them as buttons — only "Keep both"."""
+def test_the_review_list_view_offers_merge_and_no_update_button():
+    """"Merge" is a live one-call operation now, so the card offers it; "Update
+    the existing note" is gone entirely (Merge covers it)."""
     html = review_list_html()
-    assert "HIDDEN_ANSWERS" in html
-    assert '"Merge"' in html and '"Update the existing note"' in html   # listed, then filtered
     assert "Keep both" in html
+    assert "Merge" in html
+    assert "Update the existing note" not in html
+    assert "HIDDEN_ANSWERS" not in html
+
+
+def test_the_review_list_view_sends_the_exact_reason_and_every_note_uid():
+    """The answer message must carry the reason exactly as stored (the server
+    matches on it) and every note uid — no 300-char clip, no 30-note truncation."""
+    html = review_list_html()
+    assert "exact(entry.reason)" in html
+    assert "line(entry.reason, 300)" not in html
+    assert "some(entry.notes" not in html

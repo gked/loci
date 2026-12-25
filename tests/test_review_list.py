@@ -115,7 +115,7 @@ def test_review_list_flattens_and_dedupes(tmp_vault):
     assert note_uids == {call["uid"], followup["uid"]}   # two notes, one question
 
     assert by_kind["task"]["answers"] == ["Yes, keep", "Edit", "Delete"]
-    assert by_kind["node"]["answers"] == ["Yes, it is this type", "Change type", "Edit"]
+    assert by_kind["node"]["answers"] == ["Yes, it is this type", "Change type", "Delete"]
 
 
 def test_task_items_never_merge_across_notes(tmp_vault):
@@ -374,6 +374,46 @@ def test_relation_another_lists_same_type_nodes_not_only_entities(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "relation"
 
 
+def test_relation_another_does_not_offer_the_note_itself(tmp_vault):
+    """A note whose own type/name match the target must not be offered as its own
+    replacement: a relation cannot be re-pointed at the note carrying it."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Matt Smith",
+        type="entity",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert matt["uid"] not in uids       # the target itself
+    assert note["uid"] not in uids       # the note asking the question
+
+
+def test_relation_yes_refuses_a_self_link(tmp_vault):
+    """A relation "Yes" `extra` equal to the note's own uid is a self-link and is
+    refused before any write."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    with pytest.raises(ValueError, match="different note"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra=note["uid"]
+        )
+    # Nothing was changed.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
 def test_relation_another_with_extra_stores_the_typed_name(tmp_vault):
     matt = _entity("Matt Miller")
     note = _save(
@@ -463,6 +503,22 @@ def test_relation_someone_else_stores_the_entity_name(tmp_vault):
     assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
 
 
+def test_relation_someone_else_refuses_empty_text(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    with pytest.raises(ValueError, match="needs the new entity's name"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Someone else", [note["uid"]], "only first name 'Matt'", extra="   "
+        )
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
 # ---------------------------------------------------------------------------
 # apply_review_answer — duplicate
 # ---------------------------------------------------------------------------
@@ -485,26 +541,42 @@ def test_duplicate_keep_both_resolves(tmp_vault):
     assert "needs_user_review" not in fm
 
 
-def test_duplicate_merge_is_a_handoff(tmp_vault):
+def test_duplicate_merge_combines_bodies_and_leaves_one_note(tmp_vault):
+    """A duplicate "Merge" appends the duplicate's body to the target's, keeps the
+    target's frontmatter, deletes the duplicate — all as ONE undoable commit."""
     original = _save("The Original", type="document")
     note = _save(
         "The Original",
         needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
         allow_duplicate=True,
     )
+    before = len(vault_api.history(original["uid"]))
 
     result = vault_api.apply_review_answer(
         "duplicate", original["uid"], "Merge", [note["uid"]], "a note with this title already exists"
     )
 
-    assert "handoff" in result
-    assert result["handoff"].startswith("'Merge'")
-    # No write.
-    fm, _ = _frontmatter(note["uid"])
-    assert fm["needs_user_review"][0]["item"] == "duplicate"
+    assert result["merged"] is True
+    assert result["merged_into"] == original["uid"]
+    assert result["merged_note"] == note["uid"]
+
+    # The duplicate note is gone; the target survives with the combined body.
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(note["uid"])
+    raw = vault_api.get(original["uid"])
+    assert raw.count("Body for The Original.") == 2   # target's + duplicate's
+    assert "\n\n---\n\n" in raw                        # the separator rule
+
+    # The target's frontmatter is unchanged (same uid, no review item); one commit.
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["uid"] == original["uid"]
+    assert fm["title"] == "The Original"
+    assert "needs_user_review" not in fm
+    assert len(vault_api.history(original["uid"])) == before + 1
 
 
-def test_duplicate_update_existing_is_a_handoff(tmp_vault):
+def test_duplicate_update_existing_is_unknown(tmp_vault):
+    """"Update the existing note" is no longer an answer: "Merge" covers it."""
     original = _save("The Original", type="document")
     note = _save(
         "The Original",
@@ -512,12 +584,11 @@ def test_duplicate_update_existing_is_a_handoff(tmp_vault):
         allow_duplicate=True,
     )
 
-    result = vault_api.apply_review_answer(
-        "duplicate", original["uid"], "Update the existing note", [note["uid"]],
-        "a note with this title already exists",
-    )
-
-    assert "handoff" in result
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer(
+            "duplicate", original["uid"], "Update the existing note", [note["uid"]],
+            "a note with this title already exists",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -560,6 +631,17 @@ def test_task_edit_stores_and_keeps_the_item(tmp_vault):
     assert items[0]["edit"] == "move it to Monday"
 
 
+def test_task_edit_refuses_empty_text(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    with pytest.raises(ValueError, match="needs the edit text"):
+        vault_api.apply_review_answer(
+            "task", None, "Edit", [note["uid"]], "user said 'maybe'", extra=""
+        )
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
 def test_node_yes_resolves(tmp_vault):
     note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
 
@@ -584,15 +666,27 @@ def test_node_change_type_stores_type_and_keeps_the_item(tmp_vault):
     assert fm["needs_user_review"][0]["edit"] == {"type": "project"}
 
 
-def test_node_edit_stores_text_and_keeps_the_item(tmp_vault):
+def test_node_delete_removes_the_note(tmp_vault):
+    """A node-item "Delete" removes exactly that note, like a task Delete."""
     note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
 
     result = vault_api.apply_review_answer(
-        "node", None, "Edit", [note["uid"]], "is this a document?", extra="fix the date"
+        "node", None, "Delete", [note["uid"]], "is this a document?"
     )
 
-    assert result["stored_edit"] is True
-    assert result["edit"] == "fix the date"
+    assert result["deleted"] is True
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(note["uid"])
+
+
+def test_node_edit_is_no_longer_an_answer(tmp_vault):
+    """"Edit" left the node answer list; "Change type" is the type edit."""
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer(
+            "node", None, "Edit", [note["uid"]], "is this a document?", extra="fix the date"
+        )
 
 
 # ---------------------------------------------------------------------------

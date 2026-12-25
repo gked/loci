@@ -164,7 +164,6 @@ const ANSWER_RU = {
   "Remove the link": "Убрать связь",
   "Keep both": "Оставить оба",
   "Merge": "Объединить",
-  "Update the existing note": "Обновить существующую заметку",
   "Yes, keep": "Да, оставить",
   "Edit": "Изменить",
   "Delete": "Удалить",
@@ -402,7 +401,7 @@ function entryBlock(entry) {
 
   const answers = el("div", { class: "answers" });
   (entry.answers || []).forEach((a) => {
-    if (a === "Someone else" || HIDDEN_ANSWERS.has(a)) return;   // picker-only / deferred
+    if (a === "Someone else") return;   // picker-only: appears in the candidate box
     answers.append(el("button", {
       class: "btn ans" + (needsText(a) ? " free" : ""),
       testid: "rl-answer",
