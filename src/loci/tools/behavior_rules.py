@@ -118,14 +118,14 @@ def _inheritance_chain(type) -> list[str]:
 def save_is_automatic(type, subtype=None) -> bool:
     """Resolve whether a save of `type` (and optional `subtype`) may go straight
     through. Custom types inherit their parent's rule: the decision walks the
-    inheritance chain from the concrete type upward, most-specific rule first:
+    inheritance chain from the concrete type upward, most-specific rule first.
+    For each chain element (concrete type first, then its parents), in order:
 
-      1. on the concrete type only, a per-subtype override for (type, subtype)
-         with an explicit `automatic_saving`;
-      2. else, for each type in the chain (concrete first), a per-type override
-         for that chain element with an explicit `automatic_saving`;
-      3. else `chain element in ask_first` -> False;
-      4. else the global `automatic_saving`.
+      1. if a subtype is named and that element has a per-subtype override for
+         it with an explicit `automatic_saving`, that decides;
+      2. else that element's own per-type `automatic_saving`, if any, decides;
+      3. else `element in ask_first` -> False;
+      4. else continue up the chain, finally the global `automatic_saving`.
 
     The vault root is resolved here (LOCI_VAULT_ROOT / config.yml), so callers
     only name the note.
@@ -136,21 +136,18 @@ def save_is_automatic(type, subtype=None) -> bool:
     ask_first = rules.get("ask_first") or []
     chain = _inheritance_chain(type)
 
-    # 1. The per-subtype override is concrete-only: a subtype belongs to its own
-    #    type, so it must not leak onto a parent the way ask_first does.
-    concrete = chain[0]
-    concrete_rule = overrides.get(concrete) if isinstance(overrides, dict) else None
-    if subtype is not None and isinstance(concrete_rule, dict):
-        subtypes = concrete_rule.get("subtypes") or {}
-        if isinstance(subtypes, dict):
-            sub_rule = subtypes.get(subtype)
-            sub_override = _automatic_override(sub_rule)
-            if sub_override is not None:
-                return sub_override
-
-    # 2+3+4. Walk from the concrete type up through its parents.
+    # Walk from the concrete type up through its parents. Each element is
+    # consulted in turn for its per-subtype override, its per-type override, and
+    # ask_first membership — so a custom type inherits the subtype rules of the
+    # type it extends, not only the type and ask_first rules.
     for element in chain:
         type_rule = overrides.get(element) if isinstance(overrides, dict) else None
+        if subtype is not None and isinstance(type_rule, dict):
+            subtypes = type_rule.get("subtypes") or {}
+            if isinstance(subtypes, dict):
+                sub_override = _automatic_override(subtypes.get(subtype))
+                if sub_override is not None:
+                    return sub_override
         type_override = _automatic_override(type_rule)
         if type_override is not None:
             return type_override
