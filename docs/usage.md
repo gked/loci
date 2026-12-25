@@ -65,6 +65,7 @@ Loci is my main long-term memory.
 - **Context:** If I name a person, project or past decision that you do not know, search Loci before you answer.
 - **Save:** Keep one summary note in Loci for each conversation. Create it after the first useful result, and update that same note, by its ID, after each decision, promise or change of subject. Do not ask me first.
 - **Ask first:** Before you delete, merge or overwrite a note (except your own summary of this chat), create a new type or relation, or save a type that my Loci settings say to ask about.
+- **Privacy:** Never save passwords, keys or secrets. If the user says 'do not save this chat', do not save it — and if a note for this chat already exists, delete it (this request is the yes for that note only).
 ```
 
 In Claude Desktop or claude.ai, the same paragraph goes in the project's
