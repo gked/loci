@@ -60,12 +60,12 @@ def _installed(skills_root, name="loci-save"):
 # ---------------------------------------------------------------------------
 
 def test_every_packaged_skill_is_discovered():
-    """All four skills, and never references/ — that directory holds the
+    """All five skills, and never references/ — that directory holds the
     ontology YAML the registries read, and installing it as a skill would put
     a SKILL.md-less directory in front of Claude Code."""
     names = [s.name for s in skills_install.packaged_skills()]
 
-    assert names == ["loci-inbox", "loci-ingest-directory", "loci-query", "loci-save"]
+    assert names == ["loci-daily", "loci-inbox", "loci-ingest-directory", "loci-query", "loci-save"]
     assert "references" not in names
 
 

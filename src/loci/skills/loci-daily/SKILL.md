@@ -1,0 +1,127 @@
+---
+name: loci-daily
+description: >
+  Run the Loci daily summary: collect from the sources the user named, update
+  each conversation's summary note from the session queue, apply stored review
+  edits, save what was collected, and show the day's summary with the open
+  review questions. Use when a scheduled task says "read the Loci skill
+  loci-daily and follow it", or when the user asks for the daily summary.
+---
+
+# Loci Daily Skill
+
+Runs the daily summary once a day. It has five parts: collect from the user's
+sources, update each conversation's summary note, apply stored edits, save what
+was collected, and show the summary with the review list.
+
+---
+
+## Step 0 — Verify the vault is reachable
+
+Call `loci__list_vault` with no arguments. If it errors, relay the error text
+verbatim — it says what is wrong and what to do — and stop; on
+`LOCI_NOT_CONFIGURED`, ask the user where the vault should live (never guess a
+path or offer a default) and call `loci__set_vault_root`.
+
+If the result has a `_notice` key that mentions lint errors, show it as a one-line
+FYI and continue — the daily summary must not stall on them.
+
+---
+
+## Step 1 — Read the sources to collect
+
+The user's additions (the "Your additions" section at the end of this document,
+from `vault/skills/loci-daily.md`) name the sources to collect each day — Slack
+channels, meeting notes, inbox folders, and the like. Follow them. If none are
+named yet, collect only the missed chats from the session queue (Step 2).
+
+---
+
+## Step 2 — Start from the daily state
+
+Call `loci__daily_summary()`. It returns three things:
+
+- `queued_transcripts` — the session-end transcript paths recorded by
+  `loci hook session-end`, one per finished chat.
+- `stored_edits` — notes with an edit the user typed in the web app, waiting to
+  be applied (Step 4).
+- `review_list` — the open review questions.
+
+Keep the result; Steps 3 and 4 work from it.
+
+---
+
+## Step 3 — Update each conversation's summary note
+
+For each path in `queued_transcripts`:
+
+1. Read the transcript file at that path.
+2. Find the Loci note ID for this conversation: the `uid` a `loci__write_vault`
+   or `loci__patch_vault` result returned during the session — usually a
+   `conversation` note. Search the transcript for an 8-hex uid and any mention
+   of Loci.
+3. If you find the ID, call `loci__read_vault(path=<uid>)` and update that same
+   note with the session's new decisions, promises and changes of subject, with
+   `loci__patch_vault(path=<uid>, updates={...})`. One note per conversation:
+   never save a second one.
+4. If you find no ID, save a new `conversation` note with `loci__write_vault`,
+   and add a `duplicate` item to its `needs_user_review` (pointing at the closest
+   existing conversation note if there is one) — the note may already exist under
+   a different ID.
+
+Saving here follows the usual rules (Step 5): a `conversation` saves
+automatically unless the user's settings say otherwise.
+
+---
+
+## Step 4 — Apply the stored edits
+
+For each entry in `stored_edits`, apply the edit the user already typed, then
+clear the review item. The edit was stored by the user in the web app, so it is
+their instruction — you are applying it, not deciding it.
+
+- `item.item == "task"` and `item.edit` is text — apply the change to the note
+  (its fields or body) with `loci__patch_vault`.
+- `item.item == "node"` and `item.edit` is `{"type": ...}` — change the note's
+  type with `loci__patch_vault`.
+- `item.item == "relation"` and `item.edit` is `{"entity": <name>}` — save the
+  new entity with `loci__write_vault` (following Step 5), then link the note to
+  it with `loci__patch_vault`.
+
+After each edit is applied, clear that item: call `loci__resolve_review_item`
+with `path=<uid>`, the stored `item`, and `user_confirmed=true`. Pass
+`user_confirmed=true` because the edit itself is the user's stored "yes". Read
+the note first (`loci__read_vault`) when the stored `item` no longer matches;
+pass the item exactly as stored.
+
+---
+
+## Step 5 — Save what you collected
+
+For everything collected from the user's sources (Step 1) or the transcripts
+(Step 3), save with the usual rules. Read `loci__read_meta(file="behavior")` to
+resolve whether a type saves automatically or asks first:
+
+- Automatic type — save with `loci__write_vault`. When unsure of a link, type or
+  possible duplicate, save anyway and record the uncertainty in
+  `needs_user_review` rather than asking.
+- Ask-first type — call `loci__propose_save` and ask the user.
+
+---
+
+## 🔒 Safety
+
+Never save passwords, keys or secrets — in any note, from any source. Deletes,
+merges and overwrites still need the user's yes, whatever the daily run would
+otherwise do. The stored edits in Step 4 are the one exception: the user already
+gave that instruction in the web app.
+
+---
+
+## Step 6 — Show the summary
+
+Show one short line: what was saved today and how many items wait for review.
+Then call `loci__review_list()` and present the list (the card if the client can
+show one, otherwise the text) — and stop. Do not answer the review questions
+yourself; wait for the user's choices and apply them with
+`loci__apply_review_answer`.
