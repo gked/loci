@@ -12,9 +12,9 @@ method of loci walks a room.
 Four habits follow from that:
 
 1. **Capture at the moment, not later.** Edges are cheapest to record when the
-   connection is still in your head. The `loci-save` skill suggests links on
-   every save and asks you to confirm them, so the cleanup pass you would never
-   get to happens at write time instead.
+   connection is still in your head. The `loci-save` skill links what it is
+   sure of automatically and flags the rest for review, so the cleanup pass you
+   would never get to happens at write time instead.
 2. **Let the type do the sorting.** Every node is one of a small set of types
    (`document`, `article`, `task`, `asset`, `entity`, `log`, `topic`, …) with
    fields declared in a registry. Pick the type, and the fields, the folder,
