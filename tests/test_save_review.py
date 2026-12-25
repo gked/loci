@@ -1202,7 +1202,9 @@ def test_the_review_list_view_makes_no_network_requests():
 def test_the_review_list_view_has_answer_buttons_and_a_freeform_box():
     html = review_list_html()
     for testid in ("rl-card", "rl-entry", "rl-question", "rl-kind", "rl-answer",
-                   "rl-freeform-input", "rl-freeform-submit", "rl-target", "rl-notes"):
+                   "rl-freeform-input", "rl-freeform-submit", "rl-target", "rl-notes",
+                   "rl-candidate-box", "rl-candidates", "rl-candidate", "rl-no-candidates",
+                   "rl-someone-else"):
         assert testid in html, testid
 
 
@@ -1212,3 +1214,38 @@ def test_the_review_list_view_speaks_english_and_russian():
         assert needle in html, needle
     for needle in ("Проверка", "Отправить", "открытых вопросов"):
         assert needle in html, needle
+
+
+def test_the_review_list_view_translates_answer_labels_and_kinds():
+    """The card shows the same RU answer-label translations as the web app
+    (app/src/lib/i18n.js), keeping the English label as the value it sends."""
+    html = review_list_html()
+    for en, ru in (
+        ("Yes", "Да"),
+        ("Remove the link", "Убрать связь"),
+        ("Keep both", "Оставить оба"),
+        ("Merge", "Объединить"),
+        ("Update the existing note", "Обновить существующую заметку"),
+        ("Yes, keep", "Да, оставить"),
+        ("Edit", "Изменить"),
+        ("Delete", "Удалить"),
+        ("Someone else", "Кто-то ещё"),
+        ("Yes, it is this type", "Да, это этот тип"),
+        ("Change type", "Сменить тип"),
+        ("Another <type>", "Другой <type>"),
+        ("relation", "связь"),
+        ("duplicate", "дубликат"),
+        ("task", "задача"),
+        ("node", "заметка"),
+    ):
+        assert en in html, en
+        assert ru in html, ru
+
+
+def test_the_review_list_view_hides_the_deferred_duplicate_answers():
+    """"Merge" / "Update the existing note" are deferred (no one-call operation
+    yet), so the card must not offer them as buttons — only "Keep both"."""
+    html = review_list_html()
+    assert "HIDDEN_ANSWERS" in html
+    assert '"Merge"' in html and '"Update the existing note"' in html   # listed, then filtered
+    assert "Keep both" in html
