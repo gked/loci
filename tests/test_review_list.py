@@ -199,6 +199,24 @@ def test_review_list_rejects_bad_page_args(tmp_vault):
         vault_api.review_list(limit=0)
 
 
+def test_review_list_text_fallback_includes_uids(tmp_vault):
+    """The plain-text fallback carries the note and target uids, so the agent can
+    apply an answer from the text list alone (not only from the card)."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert matt["uid"] in text          # the target uid
+    assert note["uid"] in text          # the note uid
+    assert "target uid" in text
+    assert "note " in text
+
+
 # ---------------------------------------------------------------------------
 # apply_review_answer — relation
 # ---------------------------------------------------------------------------
