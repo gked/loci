@@ -741,39 +741,41 @@ def apply_review_answer(
     kind: str,
     target_uid: str = None,
     answer: str = None,
-    note_uid: str = None,
+    note_uids: list = None,
     reason: str = None,
     extra: str = None,
 ) -> dict:
     """
-    Apply one review-card answer to one note. The `review_list` card sends the
-    user's choice back to you as a message; apply it by calling this once for
-    each note in the entry's `notes` list, with the entry's `kind`, `reason` and
-    `target_uid` (when there is one) unchanged, and the `answer` label the card
-    returned.
+    Apply one review-card answer to every note in an entry, as one undoable
+    commit. The `review_list` card sends the user's choice back to you as a
+    message; apply it by calling this once with the entry's `kind`, `reason` and
+    `target_uid` (when there is one) unchanged, the `answer` label the card
+    returned, and all of the entry's notes as `note_uids`.
 
     This call IS the user's action — invoke it only on an explicit answer, never
-    to pick an answer for them. Each call is one undoable commit (history_vault
-    shows it; undo_last_vault_change undoes it).
+    to pick an answer for them. One call is one undoable commit across all the
+    notes (history_vault shows it; undo_last_vault_change undoes it).
 
     Args:
         kind: relation | duplicate | task | node (from the entry).
         target_uid: The uid a relation/duplicate entry points at, else None.
         answer: One of the answer labels the entry's `answers` returned.
-        note_uid: The uid of one note in the entry's `notes` list.
+        note_uids: The uids of the entry's notes — pass them all in one call.
         reason: The entry's `reason`.
         extra: relation "Yes" — a replacement target uid (from the candidates an
                "Another <type>" call returned). relation "Someone else" — the new
                entity's name. task/node "Edit" — the edit text. node "Change
                type" — the requested type. Omitted otherwise.
 
-    A duplicate "Merge" / "Update the existing note" answer is a handoff
-    ({"handoff": ...}): the merge has no one-call operation yet, so nothing is
-    written. An unknown answer or a question that no longer matches the note
-    returns {"error": ...}.
+    An edit answer ("Edit", "Change type", "Someone else", "Another <type>" with
+    a name) is not stored here: the call returns {"edit": ..., "apply": true,
+    "note_uids": [...], "kind": ..., "target_uid": ...} telling you to apply the
+    change and then resolve the item on each note. A duplicate "Merge" / "Update
+    the existing note" answer is a handoff ({"handoff": ...}). An unknown answer
+    or a question that no longer matches a note returns {"error": ...}.
     """
     try:
-        return vault.apply_review_answer(kind, target_uid, answer, note_uid, reason, extra)
+        return vault.apply_review_answer(kind, target_uid, answer, note_uids, reason, extra, store_edit=False)
     except (FileNotFoundError, ValueError, HistoryError) as e:
         return {"error": str(e)}
 

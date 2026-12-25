@@ -135,7 +135,7 @@ def test_task_items_never_merge_across_notes(tmp_vault):
     target = next(e for e in tasks if e["notes"][0]["title"] == "Task One")
     other = next(e for e in tasks if e["notes"][0]["title"] == "Task Two")
     result = vault_api.apply_review_answer(
-        "task", None, "Delete", target["notes"][0]["uid"], "user said 'maybe'"
+        "task", None, "Delete", [target["notes"][0]["uid"]], "user said 'maybe'"
     )
     assert result["deleted"] is True
     fm, _ = _frontmatter(other["notes"][0]["uid"])
@@ -230,11 +230,12 @@ def test_relation_yes_keeps_the_link(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Yes", note["uid"], "only first name 'Matt'"
+        "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'"
     )
 
-    assert result["removed"]["item"] == "relation"
-    assert result["remaining"] == 0
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "relation"
+    assert result["notes"][0]["remaining"] == 0
     # The relation edge stays, and the item is gone.
     fm, _ = _frontmatter(note["uid"])
     assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
@@ -251,7 +252,7 @@ def test_relation_remove_link_drops_edge_and_item(tmp_vault):
 
     before = len(vault_api.history(note["uid"]))
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Remove the link", note["uid"], "only first name 'Matt'"
+        "relation", matt["uid"], "Remove the link", [note["uid"]], "only first name 'Matt'"
     )
 
     assert result["unlinked"] is True
@@ -271,6 +272,47 @@ def test_relation_remove_link_drops_edge_and_item(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "relation"
 
 
+def test_relation_remove_link_is_one_commit_across_all_notes(tmp_vault):
+    """Three notes sharing one relation question: answering "Remove the link"
+    once makes one commit, and one undo_last_change restores all three."""
+    matt = _entity("Matt Miller")
+    notes = [
+        _save(
+            title,
+            relations=[{"uid": matt["uid"], "type": "relates-to"}],
+            needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+        )
+        for title in ("Pricing Call", "Pricing Follow-up", "Pricing Recap")
+    ]
+    note_uids = [n["uid"] for n in notes]
+
+    before = {uid: len(vault_api.history(uid)) for uid in note_uids}
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Remove the link", note_uids, "only first name 'Matt'"
+    )
+
+    assert result["unlinked"] is True
+    assert set(result["note_uids"]) == set(note_uids)
+    for uid in note_uids:
+        fm, _ = _frontmatter(uid)
+        assert fm.get("relations") == []
+        assert "needs_user_review" not in fm
+
+    # Exactly one new commit, covering every note.
+    lc = vault_api.last_change()
+    assert lc["undoable"] is True
+    assert lc["subject"].startswith("Remove review relation")
+    assert len(lc["files"]) == len(note_uids)
+    for uid in note_uids:
+        assert len(vault_api.history(uid)) == before[uid] + 1
+
+    vault_api.undo_last_change(lc["commit"])
+    for uid in note_uids:
+        fm, _ = _frontmatter(uid)
+        assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+        assert fm["needs_user_review"][0]["item"] == "relation"
+
+
 def test_relation_another_returns_candidates_without_writing(tmp_vault):
     matt = _entity("Matt Miller")
     matt_again = _entity("Matt Miller", allow_duplicate=True)
@@ -282,7 +324,7 @@ def test_relation_another_returns_candidates_without_writing(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Another <type>", note["uid"], "only first name 'Matt'", extra=None
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra=None
     )
 
     uids = {c["uid"] for c in result["candidates"]}
@@ -303,7 +345,7 @@ def test_relation_another_with_extra_stores_the_typed_name(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Another <type>", note["uid"], "only first name 'Matt'", extra="New Name"
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra="New Name"
     )
 
     assert result["stored_edit"] is True
@@ -327,7 +369,7 @@ def test_relation_yes_with_extra_relinks(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Yes", note["uid"], "only first name 'Matt'", extra=matt_again["uid"]
+        "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra=matt_again["uid"]
     )
 
     assert result["relinked"] is True
@@ -346,7 +388,7 @@ def test_relation_someone_else_stores_the_entity_name(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "relation", matt["uid"], "Someone else", note["uid"], "only first name 'Matt'", extra="Matt Jones"
+        "relation", matt["uid"], "Someone else", [note["uid"]], "only first name 'Matt'", extra="Matt Jones"
     )
 
     assert result["stored_edit"] is True
@@ -372,10 +414,11 @@ def test_duplicate_keep_both_resolves(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "duplicate", original["uid"], "Keep both", note["uid"], "a note with this title already exists"
+        "duplicate", original["uid"], "Keep both", [note["uid"]], "a note with this title already exists"
     )
 
-    assert result["removed"]["item"] == "duplicate"
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "duplicate"
     fm, _ = _frontmatter(note["uid"])
     assert "needs_user_review" not in fm
 
@@ -389,7 +432,7 @@ def test_duplicate_merge_is_a_handoff(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "duplicate", original["uid"], "Merge", note["uid"], "a note with this title already exists"
+        "duplicate", original["uid"], "Merge", [note["uid"]], "a note with this title already exists"
     )
 
     assert "handoff" in result
@@ -408,7 +451,7 @@ def test_duplicate_update_existing_is_a_handoff(tmp_vault):
     )
 
     result = vault_api.apply_review_answer(
-        "duplicate", original["uid"], "Update the existing note", note["uid"],
+        "duplicate", original["uid"], "Update the existing note", [note["uid"]],
         "a note with this title already exists",
     )
 
@@ -422,9 +465,10 @@ def test_duplicate_update_existing_is_a_handoff(tmp_vault):
 def test_task_yes_keep_resolves(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
 
-    result = vault_api.apply_review_answer("task", None, "Yes, keep", note["uid"], "user said 'maybe'")
+    result = vault_api.apply_review_answer("task", None, "Yes, keep", [note["uid"]], "user said 'maybe'")
 
-    assert result["removed"]["item"] == "task"
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "task"
     fm, _ = _frontmatter(note["uid"])
     assert "needs_user_review" not in fm
 
@@ -432,7 +476,7 @@ def test_task_yes_keep_resolves(tmp_vault):
 def test_task_delete_removes_the_note(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
 
-    result = vault_api.apply_review_answer("task", None, "Delete", note["uid"], "user said 'maybe'")
+    result = vault_api.apply_review_answer("task", None, "Delete", [note["uid"]], "user said 'maybe'")
 
     assert result["deleted"] is True
     with pytest.raises(FileNotFoundError):
@@ -443,7 +487,7 @@ def test_task_edit_stores_and_keeps_the_item(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
 
     result = vault_api.apply_review_answer(
-        "task", None, "Edit", note["uid"], "user said 'maybe'", extra="move it to Monday"
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'", extra="move it to Monday"
     )
 
     assert result["stored_edit"] is True
@@ -457,9 +501,10 @@ def test_task_edit_stores_and_keeps_the_item(tmp_vault):
 def test_node_yes_resolves(tmp_vault):
     note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
 
-    result = vault_api.apply_review_answer("node", None, "Yes, it is this type", note["uid"], "is this a document?")
+    result = vault_api.apply_review_answer("node", None, "Yes, it is this type", [note["uid"]], "is this a document?")
 
-    assert result["removed"]["item"] == "node"
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "node"
     fm, _ = _frontmatter(note["uid"])
     assert "needs_user_review" not in fm
 
@@ -468,7 +513,7 @@ def test_node_change_type_stores_type_and_keeps_the_item(tmp_vault):
     note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
 
     result = vault_api.apply_review_answer(
-        "node", None, "Change type", note["uid"], "is this a document?", extra="project"
+        "node", None, "Change type", [note["uid"]], "is this a document?", extra="project"
     )
 
     assert result["stored_edit"] is True
@@ -481,11 +526,89 @@ def test_node_edit_stores_text_and_keeps_the_item(tmp_vault):
     note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
 
     result = vault_api.apply_review_answer(
-        "node", None, "Edit", note["uid"], "is this a document?", extra="fix the date"
+        "node", None, "Edit", [note["uid"]], "is this a document?", extra="fix the date"
     )
 
     assert result["stored_edit"] is True
     assert result["edit"] == "fix the date"
+
+
+# ---------------------------------------------------------------------------
+# apply_review_answer — store_edit=False (the MCP/agent path)
+# ---------------------------------------------------------------------------
+
+def test_store_edit_false_task_edit_returns_an_apply_instruction(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'",
+        extra="move it to Monday", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == "move it to Monday"
+    assert result["note_uids"] == [note["uid"]]
+    assert result["kind"] == "task"
+    assert result["target_uid"] is None
+    assert "stored_edit" not in result
+    assert "message" in result
+    # Nothing was stored: the item is unchanged and unresolved.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "task"
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_node_change_type_returns_an_apply_instruction(tmp_vault):
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    result = vault_api.apply_review_answer(
+        "node", None, "Change type", [note["uid"]], "is this a document?",
+        extra="project", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == {"type": "project"}
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_relation_someone_else_returns_an_apply_instruction(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Someone else", [note["uid"]], "only first name 'Matt'",
+        extra="Matt Jones", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == {"entity": "Matt Jones"}
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_relation_another_returns_an_apply_instruction(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'",
+        extra="New Name", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == {"entity": "New Name"}
+    assert "candidates" not in result
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -495,18 +618,18 @@ def test_node_edit_stores_text_and_keeps_the_item(tmp_vault):
 def test_unknown_answer_raises(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
     with pytest.raises(ValueError):
-        vault_api.apply_review_answer("task", None, "Bogus answer", note["uid"], "user said 'maybe'")
+        vault_api.apply_review_answer("task", None, "Bogus answer", [note["uid"]], "user said 'maybe'")
 
 
 def test_unknown_kind_raises(tmp_vault):
     with pytest.raises(ValueError):
-        vault_api.apply_review_answer("bogus", None, "Yes", "n0000000", "reason")
+        vault_api.apply_review_answer("bogus", None, "Yes", ["n0000000"], "reason")
 
 
 def test_no_matching_item_raises(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
     with pytest.raises(ValueError):
-        vault_api.apply_review_answer("task", None, "Yes, keep", note["uid"], "a different reason")
+        vault_api.apply_review_answer("task", None, "Yes, keep", [note["uid"]], "a different reason")
 
 
 # ---------------------------------------------------------------------------
@@ -560,11 +683,12 @@ def test_mcp_tool_keep_both_resolves_the_duplicate(tmp_vault):
         "kind": "duplicate",
         "target_uid": original["uid"],
         "answer": "Keep both",
-        "note_uid": note["uid"],
+        "note_uids": [note["uid"]],
         "reason": "a note with this title already exists",
     }))
 
-    assert out["removed"]["item"] == "duplicate"
+    assert out["resolved"] is True
+    assert out["notes"][0]["removed"]["item"] == "duplicate"
     fm, _ = _frontmatter(note["uid"])
     assert "needs_user_review" not in fm
 
@@ -575,7 +699,7 @@ def test_mcp_tool_bad_answer_returns_an_error(tmp_vault):
     out = json_of(_call("apply_review_answer", {
         "kind": "task",
         "answer": "Bogus answer",
-        "note_uid": note["uid"],
+        "note_uids": [note["uid"]],
         "reason": "user said 'maybe'",
     }))
 
