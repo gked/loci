@@ -367,17 +367,14 @@ def test_record_daily_run_stores_an_explicit_timestamp():
     assert done == {"last_success": "2026-12-24T09:00:00+00:00"}
 
 
-def test_clear_session_queue_needs_user_confirmed_and_clears():
-    """The tool refuses without user_confirmed and clears only the given paths."""
+def test_clear_session_queue_clears_only_the_given_paths():
+    """The tool clears only the given paths, with no confirmation gate: the
+    queue is local scratch, and the caller has already handled each path."""
     from loci import mcp_server
 
     session_queue.record("/tmp/chat-a.jsonl")
     session_queue.record("/tmp/chat-b.jsonl")
-    refused = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"])
-    assert "error" in refused and "Ask the user first" in refused["error"]
-    assert session_queue.read() == ["/tmp/chat-a.jsonl", "/tmp/chat-b.jsonl"]
-
-    done = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"], user_confirmed=True)
+    done = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"])
     assert done == {"cleared": 1}
     assert session_queue.read() == ["/tmp/chat-b.jsonl"]
 
@@ -385,13 +382,6 @@ def test_clear_session_queue_needs_user_confirmed_and_clears():
 # ---------------------------------------------------------------------------
 # apply_stored_edits
 # ---------------------------------------------------------------------------
-
-def test_apply_stored_edits_needs_user_confirmed(tmp_vault):
-    from loci import mcp_server
-
-    refused = mcp_server.apply_stored_edits()
-    assert "error" in refused and "Ask the user first" in refused["error"]
-
 
 def test_apply_stored_edits_creates_one_entity_and_relinks_all_notes(tmp_vault):
     """A relation "Someone else" edit creates ONE entity and re-points every
@@ -412,7 +402,7 @@ def test_apply_stored_edits_creates_one_entity_and_relinks_all_notes(tmp_vault):
             encoding="utf-8",
         )
 
-    result = vault_api.apply_stored_edits(user_confirmed=True)
+    result = vault_api.apply_stored_edits()
 
     assert result["applied"] == 2
     assert result["unapplied"] == []
@@ -452,7 +442,7 @@ def test_apply_stored_edits_reuses_an_existing_entity(tmp_vault):
         encoding="utf-8",
     )
 
-    result = vault_api.apply_stored_edits(user_confirmed=True)
+    result = vault_api.apply_stored_edits()
 
     assert result["applied"] == 1
     assert result["unapplied"] == []
@@ -481,7 +471,7 @@ def test_apply_stored_edits_patches_type_and_resolves(tmp_vault):
         encoding="utf-8",
     )
 
-    result = vault_api.apply_stored_edits(user_confirmed=True)
+    result = vault_api.apply_stored_edits()
 
     assert result["applied"] == 1
     assert result["unapplied"] == []
@@ -501,7 +491,7 @@ def test_apply_stored_edits_returns_raw_text_unapplied(tmp_vault):
         encoding="utf-8",
     )
 
-    result = vault_api.apply_stored_edits(user_confirmed=True)
+    result = vault_api.apply_stored_edits()
 
     assert result["applied"] == 0
     assert len(result["unapplied"]) == 1

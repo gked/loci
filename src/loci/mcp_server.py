@@ -827,7 +827,7 @@ def record_daily_run(iso: str = None) -> dict:
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
-def clear_session_queue(paths: list[str], user_confirmed: bool = False) -> dict:
+def clear_session_queue(paths: list[str]) -> dict:
     """
     Remove only the given transcript paths from the local session queue —
     the finished-session transcript paths `loci hook session-end` recorded —
@@ -841,18 +841,13 @@ def clear_session_queue(paths: list[str], user_confirmed: bool = False) -> dict:
     processed; clearing is final for those paths.
 
     The queue is local machine state (it sits beside config.yml), not part of
-    the vault, so this tool needs no vault. It still needs your confirmation:
-    pass user_confirmed=true only after every path in `paths` has been
-    processed.
+    the vault, and clearing it applies only the paths you already handled, so
+    this tool needs no vault and no confirmation.
 
     Args:
         paths: The transcript paths to remove, exactly as daily_summary returned
                them in queued_transcripts (the ones you have processed).
-        user_confirmed: Must be true. Callers refuse without it.
     """
-    if not user_confirmed:
-        return {"error": "Ask the user first. Confirm every transcript in `paths` has been "
-                         "processed, then call again with user_confirmed=true. Nothing was cleared."}
     from loci.tools import session_queue
 
     return {"cleared": session_queue.clear(paths)}
@@ -860,7 +855,7 @@ def clear_session_queue(paths: list[str], user_confirmed: bool = False) -> dict:
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
-def apply_stored_edits(user_confirmed: bool = False) -> dict:
+def apply_stored_edits() -> dict:
     """
     Apply the stored edits `daily_summary` returned in `stored_edits` — edits
     the user typed in the web app and stored for the daily run to apply.
@@ -877,16 +872,12 @@ def apply_stored_edits(user_confirmed: bool = False) -> dict:
 
     Returns {"applied": N, "unapplied": [{uid, item, edit}, ...]}.
 
-    Ask the user first, every time: applying the edits changes the notes. Show
-    them what `daily_summary` returned in `stored_edits`, then call this with
-    `user_confirmed=true` only after they said yes. Without it nothing is
-    written and an error says why.
+    The edits are decisions the user already stored via the review UI, so this
+    needs no user_confirmed: applying them is following the user's stored
+    instruction, not deciding it.
     """
-    if not user_confirmed:
-        return {"error": "Ask the user first. Show them the stored edits, then call again "
-                         "with user_confirmed=true once they agree. Nothing was changed."}
     try:
-        return vault.apply_stored_edits(user_confirmed=True)
+        return vault.apply_stored_edits()
     except (OSError, ValueError, HistoryError) as e:
         return {"error": str(e)}
 

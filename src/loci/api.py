@@ -2693,7 +2693,7 @@ def _build_entity_file(name: str):
 
 
 @_serialized
-def apply_stored_edits(user_confirmed: bool = False) -> dict:
+def apply_stored_edits() -> dict:
     """Apply the stored edits `stored_edits()` returns, as ONE commit per edit
     group, and return ``{"applied": N, "unapplied": [...]}``.
 
@@ -2716,15 +2716,10 @@ def apply_stored_edits(user_confirmed: bool = False) -> dict:
         ``unapplied`` as ``{"uid", "item", "edit"}`` for the agent to apply as a
         prose edit.
 
-    Raises ValueError unless user_confirmed=True (nothing is written without
-    the user's yes).
+    These edits are decisions the user already stored via the review UI, so the
+    call needs no user confirmation: applying them follows the user's stored
+    instruction rather than deciding it.
     """
-    if not user_confirmed:
-        raise ValueError(
-            "Ask the user first. Show them the stored edits, then call again "
-            "with user_confirmed=True once they agree. Nothing was changed."
-        )
-
     entity_groups: dict = {}   # (normalized name, target uid) -> {"name", "target_uid", "notes": [...]}
     type_edits: list = []      # [(entry, new_type), ...]
     unapplied: list = []
