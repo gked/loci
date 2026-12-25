@@ -637,7 +637,7 @@ class ReviewAnswer(BaseModel):
     kind: str
     target_uid: str | None = None
     answer: str
-    note_uid: str
+    note_uids: list[str]
     reason: str
     extra: str | None = None
 
@@ -649,12 +649,13 @@ def review_answer(
     x_loci_token: str | None = Header(None),
     host: str | None = Header(None),
 ):
-    """Apply one user answer to one review question on one note. Writes, so it
-    takes the same origin and token check as /api/undo."""
+    """Apply one user answer to one review question on every note carrying it.
+    Writes, so it takes the same origin and token check as /api/undo. The web app
+    is the user, so it needs no user_confirmed and stores edits (store_edit=True)."""
     _authorize_local_request(origin, x_loci_token, host)
     try:
         return vault_api.apply_review_answer(
-            body.kind, body.target_uid, body.answer, body.note_uid, body.reason, body.extra
+            body.kind, body.target_uid, body.answer, body.note_uids, body.reason, body.extra, store_edit=True
         )
     except FileNotFoundError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
