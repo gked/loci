@@ -983,6 +983,18 @@ def test_read_meta_behavior_returns_the_effective_policy(tmp_vault):
     assert "project" in result
 
 
+def test_read_meta_behavior_includes_review_before_save(tmp_vault, monkeypatch):
+    """read_meta(file="behavior") also reports the effective review_before_save
+    the review gate reads, so the served policy is the same one the gate acts on."""
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    assert yaml.safe_load(api.read_meta("behavior"))["review_before_save"] is True
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "0")
+    assert yaml.safe_load(api.read_meta("behavior"))["review_before_save"] is False
+
+
 def test_read_meta_behavior_falls_back_to_the_packaged_default(tmp_vault):
     """Without a vault/skills/behavior.yaml the packaged default answers, so the
     ask-first list is still visible to the agent."""
