@@ -281,9 +281,11 @@ def check_duplicate(type: str, title: str, url: str = None) -> dict:
     """
     Check whether a similar vault item already exists.
     Returns {"duplicate": false} or {"duplicate": true, "path": "...", "name": "..."}.
-    write_vault runs this check itself and refuses on a hit, so a separate call
-    is only needed to look before building the node — e.g. to decide between a
-    new save and an update before drafting content.
+    This matches on title OR source_url, and is the check save_asset refuses on.
+    A note (write_vault / propose_save) refuses only on an identical source_url:
+    a title-only similarity is not refused — the note is saved with a `duplicate`
+    review item. A separate call is only needed to look before building the node —
+    e.g. to decide between a new save and an update before drafting content.
     """
     return vault.check_duplicate(type, title, url)
 
@@ -318,11 +320,13 @@ def write_vault(
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
 
-    Checks for duplicates itself: if a node with the same title or the same
-    extra_fields.source_url already exists, nothing is written and the result is
+    Checks for duplicates itself: if a node with the same extra_fields.source_url
+    already exists, nothing is written and the result is
     {duplicate: true, uid, path, name, message} describing the existing node.
     Ask the user whether to update that node (patch_vault) or save a new one
-    anyway, and in the latter case call again with allow_duplicate=true.
+    anyway, and in the latter case call again with allow_duplicate=true. A title
+    that only resembles an existing note is NOT refused: the note is saved with
+    a `duplicate` review item in needs_user_review pointing at the existing node.
 
     Args:
         type: document | article | bookmark | conversation | project | task | event | entity | procedure | skill | topic | asset | log
@@ -525,11 +529,14 @@ def propose_save(
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
-    duplicate, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
+    duplicate, similar, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
-    collide with; `warnings` includes relation targets that are not in the
-    vault. The check is advisory: write_vault runs its own gates on Save.
+    collide with on an identical source_url; `similar` lists nodes whose title
+    merely resembles this one (a note is not refused for that — it is saved
+    with a `duplicate` review item); `warnings` includes relation targets that
+    are not in the vault. The check is advisory: write_vault runs its own gates
+    on Save.
     Where the card cannot be shown and `errors` is empty the result also carries a `review_token`:
     pass it, with the note unchanged, to write_vault once the user confirms.
     (`review_token` as an argument is for the card re-checking its own draft.)
