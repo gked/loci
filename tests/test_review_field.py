@@ -465,6 +465,24 @@ def test_patch_refuses_to_empty_review_list(tmp_vault):
     assert len(_review_on_disk(saved["path"])) == 2
 
 
+def test_patch_none_review_value_refuses_to_drop(tmp_vault):
+    # needs_user_review=None passes the shape check (None is allowed), but it
+    # would drop every current item, so the drop guard must refuse it with the
+    # drop message — not crash iterating None.
+    saved = _save_with_review(_two_items())
+    with pytest.raises(ValueError, match="resolve_review_item"):
+        api.patch(saved["uid"], {"needs_user_review": None})
+    assert len(_review_on_disk(saved["path"])) == 2
+
+
+def test_patch_none_review_value_on_empty_note_does_not_raise(tmp_vault):
+    saved = api.save(
+        type="task", title="Review me", body="body",
+        extra_fields={"status": "todo", "subtype": "feature"},
+    )
+    api.patch(saved["uid"], {"needs_user_review": None})
+
+
 def test_patch_refuses_single_mapping_review_value(tmp_vault):
     saved = api.save(
         type="task", title="Review me", body="body",

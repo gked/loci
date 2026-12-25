@@ -561,6 +561,8 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
     if "needs_user_review" in (updates or {}):
         proposed = updates.get("needs_user_review")
         _validate_review_shape(proposed)
+        if proposed is None:
+            proposed = []
         # Review items are removed only through resolve_review_item, so a patch
         # that would drop one or more of them is refused here — even a same-length
         # replacement. Compare as multisets of date-normalized keys so a proposal
