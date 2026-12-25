@@ -779,6 +779,9 @@ def daily_summary() -> dict:
 
       queued_transcripts  the session-end transcript paths recorded by
                           `loci hook session-end` — one per finished chat.
+      read_at             the ISO timestamp the queue was read at; pass it back
+                          to `clear_session_queue` as `as_of` so a transcript
+                          recorded again mid-run survives the clear.
       last_success        the ISO timestamp of the last successful daily run,
                           or null when there has been none (record the end of
                           this run with `record_daily_run`).
@@ -827,7 +830,7 @@ def record_daily_run(iso: str = None) -> dict:
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
-def clear_session_queue(paths: list[str]) -> dict:
+def clear_session_queue(paths: list[str], as_of: str = None) -> dict:
     """
     Remove only the given transcript paths from the local session queue —
     the finished-session transcript paths `loci hook session-end` recorded —
@@ -835,10 +838,11 @@ def clear_session_queue(paths: list[str]) -> dict:
     the paths were queued).
 
     Pass only the paths you have fully processed into their conversation notes.
-    A transcript that was recorded while the run was in flight — after your
-    daily_summary read but before this call — is NOT in `paths`, so it stays
-    queued and the next run picks it up. Never clear paths you have not
-    processed; clearing is final for those paths.
+    Pass `as_of` back as the `read_at` timestamp `daily_summary` returned: an
+    entry whose path matches but whose `recorded_at` is later than `as_of` (a
+    transcript recorded again while the run was in flight) is kept, so the next
+    run picks it up. Never clear paths you have not processed; clearing is final
+    for those paths.
 
     The queue is local machine state (it sits beside config.yml), not part of
     the vault, and clearing it applies only the paths you already handled, so
@@ -847,10 +851,12 @@ def clear_session_queue(paths: list[str]) -> dict:
     Args:
         paths: The transcript paths to remove, exactly as daily_summary returned
                them in queued_transcripts (the ones you have processed).
+        as_of: The `read_at` timestamp from daily_summary; entries recorded at or
+               before it are removed, ones recorded later are kept.
     """
     from loci.tools import session_queue
 
-    return {"cleared": session_queue.clear(paths)}
+    return {"cleared": session_queue.clear(paths, as_of=as_of)}
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
