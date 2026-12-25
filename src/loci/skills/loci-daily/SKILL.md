@@ -117,7 +117,12 @@ resolve whether a type saves automatically or asks first:
 - Automatic type — save with `loci__write_vault`. When unsure of a link, type or
   possible duplicate, save anyway and record the uncertainty in
   `needs_user_review` rather than asking.
-- Ask-first type — call `loci__propose_save` and ask the user.
+- Ask-first type — if the user is present, call `loci__propose_save` and ask
+  them, as before. If the user is away or unavailable (a scheduled run with no
+  one to answer), do not call `loci__propose_save` and stall: save the note with
+  `loci__write_vault` and pass a `node` review item in `needs_user_review` (in
+  `extra_fields`) — the `node` item is the note's own review, so the save goes
+  through and the user reviews it later.
 
 ---
 
