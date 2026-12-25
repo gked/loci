@@ -282,8 +282,13 @@ def drop_node(uid: str) -> None:
 
 def _review_item_matches(attrs: dict, neighbor_uid: str) -> bool:
     """True when the node's needs_user_review holds a `relation` item whose uid
-    equals neighbor_uid — i.e. this edge is one the user has been asked to review."""
-    for item in (attrs.get("needs_user_review") or []):
+    equals neighbor_uid — i.e. this edge is one the user has been asked to review.
+    A field that is not a list (a hand-edited bool, string, or mapping) matches
+    nothing, so it can never crash the iteration."""
+    value = attrs.get("needs_user_review")
+    if not isinstance(value, list):
+        return False
+    for item in value:
         if isinstance(item, dict) and item.get("item") == "relation" \
                 and str(item.get("uid")) == str(neighbor_uid):
             return True
@@ -452,7 +457,8 @@ def find(
             if has_asset_scheme.lower() not in node_schemes:
                 continue
         if needs_review is not None:
-            node_review = attrs.get("needs_user_review") or []
+            node_review = attrs.get("needs_user_review")
+            node_review = node_review if isinstance(node_review, list) else []
             if needs_review and not node_review:
                 continue
             if not needs_review and node_review:
