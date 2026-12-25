@@ -501,6 +501,17 @@ def test_a_history_failure_after_the_file_was_written_spends_the_token(tmp_vault
         gate.check(out["draft"], out["review_token"])
 
 
+def test_save_asset_refuses_a_node_type_other_than_document_or_asset(tmp_vault):
+    """save_asset writes a file or media proxy node only; any other note type must not
+    skip the review gate by being written here."""
+    args = dict(format="md", mime_type="text/markdown", title="Entity note",
+                content="# hi", node_type="entity")
+    refused = _structured(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "node_type must be 'document' or 'asset'" in refused.get("error", "")
+    assert not (tmp_vault / "entity-note.md").exists()
+
+
 def test_save_asset_will_not_write_a_document_from_text_without_a_review(tmp_vault):
     args = dict(format="md", mime_type="text/markdown", title="Asset bypass", content="# hi", node_type="document")
     refused = _call("save_asset", args)

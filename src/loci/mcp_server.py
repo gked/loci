@@ -1532,6 +1532,12 @@ def save_asset(
         allow_duplicate: Write even though a node with this title exists. Only
                      after the user has chosen "save as new".
     """
+    if node_type not in ("document", "asset"):
+        return {"error": (
+            f"node_type must be 'document' or 'asset', not {node_type!r}. "
+            "save_asset writes a file or media proxy node; other note types go "
+            "through propose_save and write_vault so the user reviews them."
+        )}
     import base64 as _base64
     if (node_type == "document" and content is not None and not is_base64
             and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
