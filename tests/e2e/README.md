@@ -167,6 +167,15 @@ style-driven markup, so text selectors break on every design pass.
 | `palette-result` | `CommandPalette.jsx` | `data-uid` |
 | `graph-node` | `GraphView.jsx` | `data-uid`, `data-selected` |
 | `api-error` | `App.jsx` | — |
+| `review-list` | `ReviewList.jsx` | — |
+| `review-entry` | `ReviewList.jsx` | one per open question; `data-kind` (relation/duplicate/task/node) |
+| `review-kind`, `review-reason`, `review-notes` | `ReviewList.jsx` | the question's kind, reason and affected notes |
+| `review-target` | `ReviewList.jsx` | the target of a relation/duplicate question; `data-uid` |
+| `review-answer` | `ReviewList.jsx` | one per answer label; `data-answer` is the canonical label sent to the API, `data-active` |
+| `review-freeform-input`, `review-freeform-apply`, `review-freeform-cancel` | `ReviewList.jsx` | the free-form text box for "Edit"/"Change type", its apply and cancel buttons |
+| `review-candidates`, `review-candidate`, `review-no-candidates` | `ReviewList.jsx` | the relation "Another <type>" picker; candidate carries `data-uid` |
+| `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit"/handoff confirmation |
+| `review-error`, `review-empty`, `review-more` | `ReviewList.jsx` | the list-level fetch error; the empty state; the pagination "more" button |
 
 Elements with a real accessible name (`aria-label="filter tags"`, placeholders)
 use `get_by_role` / `get_by_placeholder` instead — no testid needed.
