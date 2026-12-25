@@ -696,11 +696,11 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     at the wrong node, a duplicate title, a task the user was unsure about, or a
     node whose type is in doubt. `reason` is the question; `notes` are the notes
     it affects; `target` is the node a relation/duplicate item points at (else
-    null); `answers` are the three answer labels.
+    null); `answers` are the answer labels.
 
     On a client that can render the card, the card lists every question with its
     answers as buttons and a text box for the free-form answers ("Edit", "Change
-    type", "Another <type>"). The user picks an answer there, and a message
+    type", "Another <type>", "Someone else"). The user picks an answer there, and a message
     arrives with their choice: the kind, reason, target uid (when there is one),
     the affected notes, the answer, and any free-form text. Apply that answer for
     each note listed with `apply_review_answer` (kind, target_uid, answer,
@@ -754,8 +754,9 @@ def apply_review_answer(
         note_uid: The uid of one note in the entry's `notes` list.
         reason: The entry's `reason`.
         extra: relation "Yes" — a replacement target uid (from the candidates an
-               "Another <type>" call returned). task/node "Edit" — the edit text.
-               node "Change type" — the requested type. Omitted otherwise.
+               "Another <type>" call returned). relation "Someone else" — the new
+               entity's name. task/node "Edit" — the edit text. node "Change
+               type" — the requested type. Omitted otherwise.
 
     A duplicate "Merge" / "Update the existing note" answer is a handoff
     ({"handoff": ...}): the merge has no one-call operation yet, so nothing is

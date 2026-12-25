@@ -25,13 +25,17 @@ function fillType(entry, answer) {
   return answer.replace("<type>", type);
 }
 
-// Answers that need more than one click: "Edit" / "Change type" take free-form
-// text; a relation's "Another <type>" opens the candidate picker instead.
+// Answers that need more than one click: "Edit" / "Change type" / "Someone else"
+// take free-form text; a relation's "Another <type>" opens the candidate picker
+// instead (with a "Someone else" fallback for a brand-new entity).
 function isAnother(answer) {
   return answer === "Another <type>";
 }
+function isSomeoneElse(answer) {
+  return answer === "Someone else";
+}
 function needsText(answer) {
-  return answer === "Edit" || answer === "Change type";
+  return answer === "Edit" || answer === "Change type" || isSomeoneElse(answer);
 }
 
 function targetName(target) {
@@ -136,6 +140,17 @@ function ReviewEntry({ entry, onResolved }) {
     submit(raw, null);
   };
 
+  const someoneElse = () => {
+    // "Another <type>" with no matching candidate: open the free-form box for a
+    // brand-new entity name. Submitting stores the name as an edit (stored_edit).
+    if (busy) return;
+    setError("");
+    setNotice("");
+    setCandidates(null);
+    setPending("Someone else");
+    setValue("");
+  };
+
   const submitText = () => {
     if (!pending) return;
     submit(pending, value.trim());
@@ -177,7 +192,7 @@ function ReviewEntry({ entry, onResolved }) {
       </div>
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
-        {entry.answers.map((raw) => {
+        {entry.answers.filter((raw) => !isSomeoneElse(raw)).map((raw) => {
           const active = pending === raw;
           return (
             <button
@@ -234,6 +249,11 @@ function ReviewEntry({ entry, onResolved }) {
               {c.title} <span className="key">{c.uid}</span>
             </button>
           ))}
+          <button onClick={someoneElse} disabled={busy}
+            data-testid="review-someone-else" className="t-btn"
+            style={{ padding: "3px 10px", fontSize: 11, margin: "0 6px 4px 0" }}>
+            {t("Someone else")}
+          </button>
         </div>
       )}
 

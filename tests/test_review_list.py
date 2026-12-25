@@ -110,7 +110,7 @@ def test_review_list_flattens_and_dedupes(tmp_vault):
         "title": "Matt Miller",
         "type": "entity",
     }
-    assert relation["answers"] == ["Yes", "Another <type>", "Remove the link"]
+    assert relation["answers"] == ["Yes", "Another <type>", "Remove the link", "Someone else"]
     note_uids = {n["uid"] for n in relation["notes"]}
     assert note_uids == {call["uid"], followup["uid"]}   # two notes, one question
 
@@ -294,6 +294,28 @@ def test_relation_yes_with_extra_relinks(tmp_vault):
     fm, _ = _frontmatter(note["uid"])
     assert fm.get("relations") == [{"uid": matt_again["uid"], "type": "relates-to"}]
     assert "needs_user_review" not in fm
+
+
+def test_relation_someone_else_stores_the_entity_name(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Someone else", note["uid"], "only first name 'Matt'", extra="Matt Jones"
+    )
+
+    assert result["stored_edit"] is True
+    assert result["edit"] == {"entity": "Matt Jones"}
+    fm, _ = _frontmatter(note["uid"])
+    items = fm["needs_user_review"]
+    assert items[0]["item"] == "relation"
+    assert items[0]["edit"] == {"entity": "Matt Jones"}
+    # Nothing re-linked yet: the daily run creates the entity and links it.
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
 
 
 # ---------------------------------------------------------------------------
