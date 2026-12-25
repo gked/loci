@@ -109,6 +109,7 @@ def test_review_list_flattens_and_dedupes(tmp_vault):
         "uid": matt["uid"],
         "title": "Matt Miller",
         "type": "entity",
+        "subtype": "person",
     }
     assert relation["answers"] == ["Yes", "Another <type>", "Remove the link", "Someone else"]
     note_uids = {n["uid"] for n in relation["notes"]}
@@ -465,6 +466,44 @@ def test_relation_another_lists_same_type_nodes_not_only_entities(tmp_vault):
     # No write: the item is still there.
     fm, _ = _frontmatter(note["uid"])
     assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_another_lists_only_the_targets_subtype(tmp_vault):
+    """A `person` target lists only other `person` entities — not an
+    `organization` sharing a first word."""
+    matt = _entity("Matt Miller")                     # subtype person
+    matt_smith = _entity("Matt Smith")                # subtype person → candidate
+    matt_co = _save("Matt Corporation", type="entity", extra={"subtype": "organization"})
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert matt_smith["uid"] in uids
+    assert matt_co["uid"] not in uids                # same first word, wrong subtype
+    assert matt["uid"] not in uids                   # the target itself
+
+
+def test_review_list_text_fills_the_answer_with_the_target_subtype(tmp_vault):
+    """The plain-text answer label says "Another person", not "Another entity",
+    when the target has a subtype."""
+    matt = _entity("Matt Miller")                     # subtype person
+    _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert "Another person" in text
+    assert "Another entity" not in text
 
 
 def test_relation_another_does_not_offer_the_note_itself(tmp_vault):

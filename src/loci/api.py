@@ -2008,11 +2008,14 @@ def _relation_candidates(target_uid: Optional[str], note_uids: list = None) -> d
 
     A relation's other end must be the same kind of thing, so an `entity` target
     lists other entities, a `project` target lists other projects, and so on —
-    not entities hardcoded. A target with no type (or no matching node) yields
-    no candidates."""
+    not entities hardcoded. A target that has a subtype narrows further: a
+    `person` target lists only other `person` entities, not a company sharing a
+    first word. A target with no type (or no matching node) yields no
+    candidates."""
     g = graph.get(_vault_root())
     target = g.nodes.get(target_uid) if target_uid and g.has_node(target_uid) else {}
     target_type = str(target.get("type") or "")
+    target_subtype = str(target.get("subtype") or "")
     title = str(target.get("title") or "").strip()
     first = title.split()[0].lower() if title else ""
     excluded = {str(target_uid)} | {str(uid) for uid in (note_uids or [])}
@@ -2021,6 +2024,8 @@ def _relation_candidates(target_uid: Optional[str], note_uids: list = None) -> d
         if uid in excluded:
             continue
         if str(attrs.get("type") or "") != target_type:
+            continue
+        if target_subtype and str(attrs.get("subtype") or "") != target_subtype:
             continue
         t = str(attrs.get("title") or "")
         tl = t.strip().lower()
@@ -2052,9 +2057,9 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     - question: the English question the item asks (see REVIEW_QUESTIONS)
     - reason, added: the item's reason and date-only `added` (the earliest across
       the merged notes)
-    - target: {uid, title, type} of the existing node a relation/duplicate item
-      points at, else None
-    - notes: [{uid, title, type}] of the notes carrying this question
+    - target: {uid, title, type, subtype} of the existing node a relation/duplicate
+      item points at, else None
+    - notes: [{uid, title, type, subtype}] of the notes carrying this question
     - answers: the answer labels for the kind
 
     Order: by how many other notes use the item first (a relation/duplicate's
@@ -2092,6 +2097,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             "uid": uid,
             "title": str(fm.get("title") or ""),
             "type": str(fm.get("type") or ""),
+            "subtype": str(fm.get("subtype") or ""),
         }
         # A hand-edited `relations: 5` (not a list) must not crash the walk: scan
         # only when it is a list.
@@ -2136,7 +2142,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
         target = None
         ref_count = 0
         if kind in ("relation", "duplicate") and target_uid:
-            target = nodes.get(target_uid) or {"uid": target_uid, "title": "", "type": ""}
+            target = nodes.get(target_uid) or {"uid": target_uid, "title": "", "type": "", "subtype": ""}
             ref_count = len(refs.get(target_uid, set()) - set(note_uids))
         else:
             # task/node items carry no target; count the links to the note

@@ -1253,6 +1253,14 @@ def test_the_review_list_view_translates_the_questions():
         assert ru in html, ru
 
 
+def test_the_review_list_view_fills_the_answer_type_from_the_subtype():
+    """"Another <type>" prefers the target's subtype over its type, so a person
+    target shows "Another person", not "Another entity"."""
+    html = review_list_html()
+    assert "entry.target.subtype" in html
+    assert "entry.target.type" in html
+
+
 def test_the_review_list_view_offers_only_keep_both_for_duplicates():
     """"Merge" is deferred: the duplicate question shows only "Keep both", and
     "Merge" / "Update the existing note" are gone entirely."""
