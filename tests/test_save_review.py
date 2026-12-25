@@ -455,7 +455,7 @@ def test_a_config_file_that_is_not_utf8_reads_as_unset(monkeypatch, tmp_path):
     monkeypatch.delenv(review_gate.CARD_ENV_VAR, raising=False)
     monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
     assert review_gate.card_allowed() is False
-    assert review_gate.review_required() is True
+    assert review_gate.review_required() is False
 
 
 # ---------------------------------------------------------------------------

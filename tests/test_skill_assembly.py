@@ -66,7 +66,7 @@ def test_read_skill_strips_the_frontmatter():
 
 
 def test_read_skill_appends_the_vault_overlay(tmp_vault):
-    _overlay(tmp_vault).parent.mkdir()
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
     _overlay(tmp_vault).write_text("# mine\n\n- Always tag meeting notes #meeting.\n", encoding="utf-8", newline="\n")
 
     out = api.read_skill("loci-save")
@@ -104,7 +104,7 @@ def test_read_skill_labels_the_seed_fallback_as_not_the_vault_file(tmp_vault):
 
 
 def test_read_skill_labels_a_real_overlay_as_the_vault_file(tmp_vault):
-    _overlay(tmp_vault).parent.mkdir()
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
     _overlay(tmp_vault).write_text("# mine\n", encoding="utf-8", newline="\n")
 
     out = api.read_skill("loci-save")
