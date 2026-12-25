@@ -769,6 +769,32 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     return CallToolResult(content=[TextContent(type="text", text=_review_list_text(result))])
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@requires_vault
+def daily_summary() -> dict:
+    """
+    The daily run's starting point (read-only). The `loci-daily` skill tells the
+    agent to call this first; it returns everything the daily run works from:
+
+      queued_transcripts  the session-end transcript paths recorded by
+                          `loci hook session-end` — one per finished chat.
+      stored_edits        the notes whose `needs_user_review` items carry an
+                          `edit` field — an edit the user typed in the web app
+                          and stored for the daily run to apply. Each entry is
+                          {uid, path, title, type, subtype, item}; `item` is the
+                          stored item including its `edit` value (a string for a
+                          task "Edit", {"type": ...} for a node "Change type",
+                          {"entity": <name>} for a relation "Someone else").
+      review_list         the open review questions (the same shape the
+                          review_list tool returns), flattened and deduplicated.
+
+    This call writes nothing and applies nothing. Apply the work through the
+    existing tools (read_vault, write_vault, patch_vault, apply_review_answer,
+    resolve_review_item), following the loci-daily skill.
+    """
+    return vault.daily_summary()
+
+
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def apply_review_answer(
@@ -1381,7 +1407,7 @@ def read_skill(skill: str = "loci-save") -> str:
     """
     Read a Loci skill: the packaged procedure with the user's own additions
     appended. Follow the returned document for the whole interaction.
-    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory
+    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory | loci-daily
 
     Answers without a vault too — the procedure is what tells the model to
     ask for one — but the additions only load once a vault is configured.
@@ -1398,7 +1424,7 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     """
     Write the user's additions to a Loci skill — the "Your additions" section
     read_skill returns, kept in vault/skills/<skill>.md.
-    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory
+    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory | loci-daily
 
     Replaces the whole file unless append=True, so read the current additions
     (the tail of read_skill) before rewriting them. The packaged procedure is
