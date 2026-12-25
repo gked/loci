@@ -77,22 +77,40 @@ def read() -> list[str]:
     return paths
 
 
-def clear() -> int:
-    """Empty the queue file and return how many entries it held.
+def clear(paths: list[str]) -> int:
+    """Remove only the given paths from the queue and return how many entries
+    were removed.
 
-    Counts exactly what read() would return (blank and damaged lines excluded),
-    then truncates the file to zero bytes in place. Truncation is one atomic
-    operation, so no reader ever sees a torn half-line; a record() racing the
-    clear either lands before it (counted) or after it (a whole line at the new
-    end of the same file, read by the next run). Returns the count, 0 when there
-    is no queue.
+    Rewrites the file without those lines, so an entry `record`ed during the
+    run — after the caller's read() but before this clear — is preserved, and
+    the next run still sees it. This is the fix for the old clear(), which
+    truncated the whole file and threw away chats that finished mid-run. Blank
+    and unparseable lines are left in place (read() skips them anyway). Returns
+    the count of matching entries removed, 0 when there is no queue or none of
+    the paths matched.
     """
     p = queue_path()
-    count = len(read())
-    if p.is_file():
-        with open(p, "w", encoding="utf-8"):
-            pass
-    return count
+    if not p.is_file():
+        return 0
+    wanted = {str(path) for path in paths}
+    removed = 0
+    kept: list[str] = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            kept.append(line)
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            kept.append(line)
+            continue
+        value = data.get("path") if isinstance(data, dict) else None
+        if value and str(value) in wanted:
+            removed += 1
+        else:
+            kept.append(line)
+    p.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+    return removed
 
 
 def run_hook(argv: list[str]) -> int:

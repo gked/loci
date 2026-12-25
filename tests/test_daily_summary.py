@@ -85,18 +85,31 @@ def test_read_deduplicates_paths_preserving_order(tmp_path):
     assert session_queue.read() == ["/tmp/a.jsonl", "/tmp/b.jsonl", "/tmp/c.jsonl"]
 
 
-def test_clear_empties_the_queue_and_returns_the_count():
-    """clear() removes every entry and reports how many it removed."""
+def test_clear_removes_only_the_given_paths():
+    """clear(paths) removes the named entries and leaves the rest queued."""
     session_queue.record("/tmp/chat-a.jsonl")
     session_queue.record("/tmp/chat-b.jsonl")
     session_queue.record("/tmp/chat-c.jsonl")
 
-    assert session_queue.clear() == 3
-    assert session_queue.read() == []
+    assert session_queue.clear(["/tmp/chat-a.jsonl", "/tmp/chat-c.jsonl"]) == 2
+    assert session_queue.read() == ["/tmp/chat-b.jsonl"]
 
-    # Clearing an already-empty queue reports zero, not an error.
-    assert session_queue.clear() == 0
-    assert session_queue.read() == []
+    # Paths that are not queued report zero and change nothing.
+    assert session_queue.clear(["/tmp/nope.jsonl"]) == 0
+    assert session_queue.read() == ["/tmp/chat-b.jsonl"]
+
+
+def test_clear_preserves_a_path_recorded_between_read_and_clear():
+    """A transcript recorded after read() but before clear() is not lost."""
+    session_queue.record("/tmp/chat-a.jsonl")
+    session_queue.record("/tmp/chat-b.jsonl")
+    queued = session_queue.read()
+
+    # A session ends while the daily run is mid-flight.
+    session_queue.record("/tmp/chat-c.jsonl")
+
+    session_queue.clear(queued)
+    assert session_queue.read() == ["/tmp/chat-c.jsonl"]
 
 
 def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
@@ -279,17 +292,18 @@ def test_daily_summary_is_read_only(tmp_vault):
 
 
 def test_clear_session_queue_needs_user_confirmed_and_clears():
-    """The tool refuses without user_confirmed and clears with it."""
+    """The tool refuses without user_confirmed and clears only the given paths."""
     from loci import mcp_server
 
-    session_queue.record("/tmp/chat.jsonl")
-    refused = mcp_server.clear_session_queue()
+    session_queue.record("/tmp/chat-a.jsonl")
+    session_queue.record("/tmp/chat-b.jsonl")
+    refused = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"])
     assert "error" in refused and "Ask the user first" in refused["error"]
-    assert session_queue.read() == ["/tmp/chat.jsonl"]
+    assert session_queue.read() == ["/tmp/chat-a.jsonl", "/tmp/chat-b.jsonl"]
 
-    done = mcp_server.clear_session_queue(user_confirmed=True)
+    done = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"], user_confirmed=True)
     assert done == {"cleared": 1}
-    assert session_queue.read() == []
+    assert session_queue.read() == ["/tmp/chat-b.jsonl"]
 
 
 # ---------------------------------------------------------------------------
