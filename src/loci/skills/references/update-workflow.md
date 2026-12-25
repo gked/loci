@@ -61,6 +61,10 @@ Updating: 2026-03-21-my-document.md
 Proceed? [yes / no]
 ```
 
+The summary note for the present conversation is the exception: updating it does
+not need a "Proceed?" prompt, because the user already asked you to keep that
+note. Every other update still asks first.
+
 ## U4 — Patch
 
 ```
