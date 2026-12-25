@@ -6,12 +6,22 @@ This module grows with the PR: the session-end hook's queue here; the
 them.
 """
 
+import io
 import json
 from pathlib import Path
 
 import pytest
 
 from loci.tools import session_queue
+
+
+def _stdin_text(payload: str):
+    """A stdio stand-in whose `.buffer` is byte-backed, like real process stdin.
+
+    `run_hook` reads `sys.stdin.buffer.read()` so a non-ASCII path survives
+    Windows' locale-encoded default; `io.StringIO` has no `.buffer`, so these
+    tests give stdin the same shape the OS does."""
+    return io.TextIOWrapper(io.BytesIO(payload.encode("utf-8")), encoding="utf-8")
 
 
 # ---------------------------------------------------------------------------
@@ -61,6 +71,20 @@ def test_read_skips_a_damaged_line(tmp_path):
     assert session_queue.read() == ["/tmp/ok.jsonl"]
 
 
+def test_read_deduplicates_paths_preserving_order(tmp_path):
+    """A path recorded twice is returned once, at its first occurrence."""
+    queue = session_queue.queue_path()
+    queue.parent.mkdir(parents=True, exist_ok=True)
+    queue.write_text(
+        json.dumps({"path": "/tmp/a.jsonl"}) + "\n"
+        + json.dumps({"path": "/tmp/b.jsonl"}) + "\n"
+        + json.dumps({"path": "/tmp/a.jsonl"}) + "\n"
+        + json.dumps({"path": "/tmp/c.jsonl"}) + "\n",
+        encoding="utf-8",
+    )
+    assert session_queue.read() == ["/tmp/a.jsonl", "/tmp/b.jsonl", "/tmp/c.jsonl"]
+
+
 def test_clear_empties_the_queue_and_returns_the_count():
     """clear() removes every entry and reports how many it removed."""
     session_queue.record("/tmp/chat-a.jsonl")
@@ -77,7 +101,6 @@ def test_clear_empties_the_queue_and_returns_the_count():
 
 def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
     """The `loci hook session-end <path>` handler, and its usage gate."""
-    import io
     import sys
 
     transcript = tmp_path / "chat.jsonl"
@@ -85,7 +108,7 @@ def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypa
     assert session_queue.read() == [str(transcript)]
 
     # No positional and no JSON on stdin → a clear error, not a silent no-op.
-    monkeypatch.setattr(sys, "stdin", io.StringIO(""))
+    monkeypatch.setattr(sys, "stdin", _stdin_text(""))
     assert session_queue.run_hook(["session-end"]) == 2
     assert session_queue.run_hook(["stop"]) == 2             # unknown event
     assert session_queue.read() == [str(transcript)]         # nothing extra recorded
@@ -93,7 +116,6 @@ def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypa
 
 def test_run_hook_reads_transcript_path_from_stdin_json(monkeypatch):
     """Claude Code sends the transcript path as JSON on stdin, not a positional."""
-    import io
     import sys
 
     body = json.dumps(
@@ -104,17 +126,28 @@ def test_run_hook_reads_transcript_path_from_stdin_json(monkeypatch):
             "hook_event_name": "SessionEnd",
         }
     )
-    monkeypatch.setattr(sys, "stdin", io.StringIO(body))
+    monkeypatch.setattr(sys, "stdin", _stdin_text(body))
     assert session_queue.run_hook(["session-end"]) == 0
     assert session_queue.read() == ["/tmp/from-stdin.jsonl"]
 
 
-def test_run_hook_stdin_json_without_transcript_path_errors(monkeypatch):
-    """A JSON body with no transcript_path is a clear error, not a silent no-op."""
-    import io
+def test_run_hook_reads_non_ascii_path_from_stdin(monkeypatch):
+    """A non-ASCII transcript path on stdin must survive byte-exact, the way
+    Windows' locale-encoded sys.stdin.read() would garble it."""
     import sys
 
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "abc123"})))
+    path = "/tmp/чат-сессия.jsonl"
+    body = json.dumps({"session_id": "abc123", "transcript_path": path})
+    monkeypatch.setattr(sys, "stdin", _stdin_text(body))
+    assert session_queue.run_hook(["session-end"]) == 0
+    assert session_queue.read() == [path]
+
+
+def test_run_hook_stdin_json_without_transcript_path_errors(monkeypatch):
+    """A JSON body with no transcript_path is a clear error, not a silent no-op."""
+    import sys
+
+    monkeypatch.setattr(sys, "stdin", _stdin_text(json.dumps({"session_id": "abc123"})))
     assert session_queue.run_hook(["session-end"]) == 2
     assert session_queue.read() == []
 

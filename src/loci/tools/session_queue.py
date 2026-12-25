@@ -47,16 +47,20 @@ def record(path: str) -> Path:
 
 
 def read() -> list[str]:
-    """The queued transcript paths, in recorded order.
+    """The queued transcript paths, in recorded order, each once.
 
     Tolerant of a queue that does not exist (nothing recorded yet) and of a line
     that is not valid JSON or lacks a `path` — one damaged line must not hide the
-    rest. Does not clear the queue; the daily run decides when a path is done.
+    rest. A path recorded more than once (two hook fires for one session, or a
+    retried record) is returned once, at its first occurrence, so the daily run
+    does not process the same transcript twice. Does not clear the queue; the
+    daily run decides when a path is done.
     """
     p = queue_path()
     if not p.is_file():
         return []
     paths: list[str] = []
+    seen: set[str] = set()
     for line in p.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -66,7 +70,10 @@ def read() -> list[str]:
             continue
         value = data.get("path") if isinstance(data, dict) else None
         if value:
-            paths.append(str(value))
+            path = str(value)
+            if path not in seen:
+                seen.add(path)
+                paths.append(path)
     return paths
 
 
@@ -111,7 +118,11 @@ def run_hook(argv: list[str]) -> int:
             print("error: empty transcript path", file=sys.stderr)
             return 2
     else:
-        raw = sys.stdin.read()
+        # Read the raw bytes and decode as UTF-8 explicitly. sys.stdin.read() on
+        # Windows decodes with the console's locale encoding (often cp1252 or
+        # cp866), which garbles a non-ASCII transcript path; buffer + utf-8 is
+        # byte-exact everywhere.
+        raw = sys.stdin.buffer.read().decode("utf-8")
         try:
             data = json.loads(raw) if raw.strip() else {}
         except json.JSONDecodeError:
