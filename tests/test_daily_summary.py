@@ -104,3 +104,85 @@ def test_cli_main_dispatches_the_hook_session_end(monkeypatch, tmp_path):
         cli.main()
     assert exit_.value.code == 0
     assert session_queue.read() == [str(transcript)]
+
+
+# ---------------------------------------------------------------------------
+# daily_summary
+# ---------------------------------------------------------------------------
+
+def _note(uid, title, review_items):
+    """A minimal note frontmatter string with a needs_user_review list."""
+    import yaml
+
+    items = yaml.safe_dump(review_items, default_flow_style=False, sort_keys=False)
+    return (
+        "---\n"
+        f"uid: {uid}\n"
+        "type: task\n"
+        "subtype: chore\n"
+        f"title: {title}\n"
+        "author: self\n"
+        "state: active\n"
+        "status: todo\n"
+        "created_at: '2026-01-07T00:00:00Z'\n"
+        "updated_at: '2026-01-07T00:00:00Z'\n"
+        "tags: []\n"
+        "needs_user_review:\n"
+        + items
+        + "---\n\n"
+        f"# {title}\n"
+    )
+
+
+def test_daily_summary_returns_queue_edits_and_review_list(tmp_vault):
+    from loci import api as vault_api
+
+    session_queue.record("/tmp/chat-session.jsonl")
+
+    # A note with a stored edit — the web app stored it for the daily run.
+    (tmp_vault / "task-stored-edit.md").write_text(
+        _note(
+            "ed1f0001",
+            "Stored edit task",
+            [{"item": "task", "reason": "maybe", "added": "2026-01-07", "edit": "move it to Monday"}],
+        ),
+        encoding="utf-8",
+    )
+    # A note with a plain pending item (no edit) — shows up only in the review list.
+    (tmp_vault / "task-plain-review.md").write_text(
+        _note(
+            "e51d0a01",
+            "Plain review task",
+            [{"item": "task", "reason": "is this a task?", "added": "2026-01-07"}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.daily_summary()
+
+    # (a) the queued transcript paths
+    assert result["queued_transcripts"] == ["/tmp/chat-session.jsonl"]
+
+    # (b) the notes carrying a stored edit, each with its uid + item
+    edits = result["stored_edits"]
+    assert [e["uid"] for e in edits] == ["ed1f0001"]
+    assert edits[0]["item"]["item"] == "task"
+    assert edits[0]["item"]["edit"] == "move it to Monday"
+    assert edits[0]["path"].endswith("task-stored-edit.md")
+
+    # (c) the review list — both pending items are in it (stored edit included,
+    #     because its item is still unresolved)
+    review = result["review_list"]
+    note_uids = {n["uid"] for e in review["entries"] for n in e["notes"]}
+    assert {"ed1f0001", "e51d0a01"} <= note_uids
+    assert review["total"] >= 2
+
+
+def test_daily_summary_is_read_only(tmp_vault):
+    """Calling daily_summary writes nothing to the vault."""
+    from loci import api as vault_api
+
+    before = sorted(p.name for p in tmp_vault.rglob("*.md"))
+    vault_api.daily_summary()
+    after = sorted(p.name for p in tmp_vault.rglob("*.md"))
+    assert before == after

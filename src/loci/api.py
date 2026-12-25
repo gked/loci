@@ -2222,6 +2222,80 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     }
 
 
+def stored_edits() -> list[dict]:
+    """Every stored edit waiting on the daily run: the notes whose
+    `needs_user_review` items carry an `edit` field, set by the web app's
+    `apply_review_answer` with `store_edit=True` — an edit the user typed where
+    no agent was present to apply it. The daily run (PR 5) applies each one and
+    resolves the item.
+
+    Read from a direct frontmatter walk (not the graph), so it always sees the
+    files as they are, and includes notes in any lifecycle state. Returns one
+    entry per item — a note can carry several:
+        {uid, path, title, type, subtype, item}
+    `item` is the stored review item exactly as the note holds it, including its
+    `edit` value (a string for a task "Edit", ``{"type": ...}`` for a node
+    "Change type", or ``{"entity": <name>}`` for a relation "Someone else" /
+    "Another <type>").
+    """
+    root = _vault_root()
+    out: list[dict] = []
+    for md_file in sorted(root.rglob("*.md")):
+        if (
+            md_file.parent.name in NON_NODE_DIRS
+            or node_merge.is_conflicted_copy(md_file)
+            or is_appledouble(md_file)
+        ):
+            continue
+        try:
+            fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            # A note that is gone, or one that is not UTF-8, is skipped: one
+            # unreadable file must not hide every other stored edit.
+            continue
+        if not fm or not fm.get("uid"):
+            continue
+        value = fm.get("needs_user_review")
+        if isinstance(value, dict):
+            items = [value]
+        elif isinstance(value, list):
+            items = value
+        else:
+            items = []
+        for item in items:
+            if not isinstance(item, dict) or "edit" not in item:
+                continue
+            out.append({
+                "uid": str(fm["uid"]),
+                "path": str(md_file),
+                "title": str(fm.get("title") or ""),
+                "type": str(fm.get("type") or ""),
+                "subtype": str(fm.get("subtype") or ""),
+                "item": json_safe(item),
+            })
+    return out
+
+
+def daily_summary() -> dict:
+    """The daily run's starting point (read-only): what to collect and what is
+    waiting for the user.
+
+    Returns:
+        queued_transcripts  the session-end transcript paths session_queue read,
+                            one per finished chat since the last drain
+        stored_edits        the notes carrying a stored edit (see stored_edits)
+        review_list         the full open review list (review_list with a wide
+                            limit), the same the review_list tool shows
+    """
+    from loci.tools import session_queue
+
+    return {
+        "queued_transcripts": session_queue.read(),
+        "stored_edits": stored_edits(),
+        "review_list": review_list(offset=0, limit=1000),
+    }
+
+
 def _review_remaining(fm: dict) -> int:
     """How many review items remain on `fm` after a resolve."""
     value = fm.get("needs_user_review")
