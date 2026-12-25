@@ -10,6 +10,7 @@ refuse the draft for is reported here first, so the user sees it before the
 click rather than after.
 """
 import asyncio
+import json
 import re
 import threading
 from types import SimpleNamespace
@@ -969,3 +970,40 @@ def test_the_instructions_reach_the_client_in_the_handshake(tmp_vault):
             return (await client.initialize()).instructions
 
     assert "propose_save" in _run_async(run())
+
+
+# ---------------------------------------------------------------------------
+# save_asset: the per-type rule guards documents written from text, not only the force
+# ---------------------------------------------------------------------------
+
+def test_save_asset_refuses_a_document_from_text_when_the_type_is_ask_first(tmp_vault):
+    """review_before_save is unset here (conftest keeps it off); the per-type rule alone
+    must refuse a document written from text, exactly as write_vault would."""
+    (tmp_vault / "skills" / "behavior.yaml").write_text("automatic_saving: false\n", encoding="utf-8")
+    args = dict(format="md", mime_type="text/markdown", title="Ask first note",
+                content="# hi", node_type="document")
+    refused = json_of(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "propose_save" in json.dumps(refused)
+    assert not (tmp_vault / "ask-first-note.md").exists()
+
+
+def test_save_asset_refuses_a_document_from_base64_text_when_the_type_is_ask_first(tmp_vault):
+    """The base64 call site consults the same per-type rule, so text encoded to dodge the
+    review is still refused when the document type is ask-first."""
+    import base64
+    (tmp_vault / "skills" / "behavior.yaml").write_text("automatic_saving: false\n", encoding="utf-8")
+    args = dict(format="md", mime_type="text/markdown", title="Encoded note", node_type="document",
+                content=base64.b64encode("# hi".encode()).decode(), is_base64=True)
+    refused = json_of(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "propose_save" in json.dumps(refused)
+
+
+def test_save_asset_writes_a_document_from_text_when_the_type_is_automatic(tmp_vault):
+    """review_before_save is unset; an automatic document type writes straight through
+    (tmp_vault seeds automatic_saving: true)."""
+    args = dict(format="md", mime_type="text/markdown", title="Automatic note",
+                content="# hi", node_type="document")
+    written = json_of(_call("save_asset", args))
+    assert written.get("uid"), written

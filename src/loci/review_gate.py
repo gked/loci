@@ -123,6 +123,12 @@ def review_required() -> bool:
     return False
 
 
+def type_requires_review(type, subtype=None) -> bool:
+    """True when a save of `type`/`subtype` needs a review token: the global force is on,
+    or the per-type/subtype rule in behavior.yaml is ask-first."""
+    return review_required() or not behavior_rules.save_is_automatic(type, subtype)
+
+
 _CARD_ON = {"auto", "on", "true", "yes", "1"}
 
 
