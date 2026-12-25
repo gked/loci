@@ -704,9 +704,7 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     arrives with their choice: the kind, reason, target uid (when there is one),
     the affected notes, the answer, and any free-form text. Apply that answer for
     each note listed with `apply_review_answer` (kind, target_uid, answer,
-    note_uid, reason, extra=…). The apply path is a separate step: if it is not
-    exposed as a tool yet, tell the user you received the answer and will apply
-    it once it is.
+    note_uid, reason, extra=…), once per note.
 
     On a client that cannot render the card, the same list comes back as plain
     text, one line per question with its answers; show it in chat and ask the
@@ -726,6 +724,48 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
             _meta={"loci/language": get_language()},
         )
     return CallToolResult(content=[TextContent(type="text", text=_review_list_text(result))])
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def apply_review_answer(
+    kind: str,
+    target_uid: str = None,
+    answer: str = None,
+    note_uid: str = None,
+    reason: str = None,
+    extra: str = None,
+) -> dict:
+    """
+    Apply one review-card answer to one note. The `review_list` card sends the
+    user's choice back to you as a message; apply it by calling this once for
+    each note in the entry's `notes` list, with the entry's `kind`, `reason` and
+    `target_uid` (when there is one) unchanged, and the `answer` label the card
+    returned.
+
+    This call IS the user's action — invoke it only on an explicit answer, never
+    to pick an answer for them. Each call is one undoable commit (history_vault
+    shows it; undo_last_vault_change undoes it).
+
+    Args:
+        kind: relation | duplicate | task | node (from the entry).
+        target_uid: The uid a relation/duplicate entry points at, else None.
+        answer: One of the answer labels the entry's `answers` returned.
+        note_uid: The uid of one note in the entry's `notes` list.
+        reason: The entry's `reason`.
+        extra: relation "Yes" — a replacement target uid (from the candidates an
+               "Another <type>" call returned). task/node "Edit" — the edit text.
+               node "Change type" — the requested type. Omitted otherwise.
+
+    A duplicate "Merge" / "Update the existing note" answer is a handoff
+    ({"handoff": ...}): the merge has no one-call operation yet, so nothing is
+    written. An unknown answer or a question that no longer matches the note
+    returns {"error": ...}.
+    """
+    try:
+        return vault.apply_review_answer(kind, target_uid, answer, note_uid, reason, extra)
+    except (FileNotFoundError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
 
 
 @mcp.tool()
