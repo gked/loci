@@ -133,7 +133,14 @@ def save_is_automatic(type, subtype=None) -> bool:
     rules = load()
 
     overrides = rules.get("types") or {}
-    ask_first = rules.get("ask_first") or []
+    ask_first = rules.get("ask_first")
+    if not isinstance(ask_first, list):
+        # A hand-edited non-list (e.g. `ask_first: 5`) must not make the
+        # membership test below raise; treat it as "not overridden" and fall
+        # back to the packaged default, or to no ask-first types at all.
+        ask_first = _packaged_default().get("ask_first")
+        if not isinstance(ask_first, list):
+            ask_first = []
     chain = _inheritance_chain(type)
 
     # Walk from the concrete type up through its parents. Each element is
