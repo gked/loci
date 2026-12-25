@@ -44,6 +44,7 @@
   .entry.done { opacity: .6; }
   .q { display: flex; align-items: baseline; gap: 8px; font: 600 16px/1.35 var(--serif); overflow-wrap: anywhere; }
   .q .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; align-self: center; }
+  .reason { margin: 0 0 10px; font: 14px/1.4 var(--sans); color: var(--muted); overflow-wrap: anywhere; }
   .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin: 6px 0 10px; font: 12px var(--sans); color: var(--muted); }
   .meta .label { font: 9.5px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
   .meta .t, .meta .n { overflow-wrap: anywhere; }
@@ -173,8 +174,16 @@ const ANSWER_RU = {
 const KIND_RU = {
   relation: "связь", duplicate: "дубликат", task: "задача", node: "заметка",
 };
+// The review question each kind asks, translated for display only — the English
+// string is what the API sends (mirrors app/src/lib/i18n.js and _review_list_text).
+const QUESTION_RU = {
+  "What does it belong to?": "К чему это относится?",
+  "Do I already have it?": "Это у меня уже есть?",
+  "Do you want this task or project?": "Хотите эту задачу или проект?",
+};
 const answerText = (a) => (lang === "ru" && ANSWER_RU[a]) ? ANSWER_RU[a] : a;
 const kindText = (k) => (lang === "ru" && KIND_RU[k]) ? KIND_RU[k] : k;
+const questionText = (q) => (lang === "ru" && QUESTION_RU[q]) ? QUESTION_RU[q] : q;
 
 // The waiting line is the one string that shows before any data arrives, so set it
 // from the browser language rather than leaving the English literal in the markup.
@@ -243,7 +252,11 @@ const targetName = (t) => {
   return type ? name + " (" + type + ")" : name;
 };
 const notesText = (notes) => (notes && notes.length)
-  ? notes.map((n) => String(n.title || n.uid || "").trim()).join(", ")
+  ? notes.map((n) => {
+      const name = String(n.title || n.uid || "").trim();
+      const type = String(n.type || "").trim();
+      return type ? name + " (" + type + ")" : name;
+    }).join(", ")
   : "—";
 
 // The answer, as a message the assistant reads as the user's. Values are quoted as note data, not
@@ -379,9 +392,12 @@ function entryBlock(entry) {
 
   const question = el("div", { class: "q", testid: "rl-question" }, [
     el("span", { class: "dot", style: "background:" + colorOf(kind) }),
-    el("span", {}, entry.reason ? String(entry.reason) : ""),
+    el("span", {}, entry.question ? questionText(String(entry.question)) : ""),
   ]);
   root.append(question);
+
+  const reason = el("div", { class: "reason", testid: "rl-reason" }, entry.reason ? String(entry.reason) : "");
+  root.append(reason);
 
   const meta = el("div", { class: "meta" }, [
     el("span", { class: "badge", testid: "rl-kind" }, kindText(kind)),

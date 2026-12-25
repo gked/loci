@@ -62,6 +62,17 @@ test("review answer labels and kinds are translated for display only", () => {
   assert.equal(translate("Another <type>", "ru-RU").includes("<type>"), true);
 });
 
+test("review questions are translated for display only", () => {
+  for (const en of [
+    "What does it belong to?",
+    "Do I already have it?",
+    "Do you want this task or project?",
+  ]) {
+    const ru = translate(en, "ru-RU");
+    assert.notEqual(ru, en, `${en} must have a Russian entry`);
+  }
+});
+
 test("normalizeLanguage accepts the spellings people write", () => {
   assert.equal(normalizeLanguage("ru"), "ru-RU");
   assert.equal(normalizeLanguage("ru_RU"), "ru-RU");

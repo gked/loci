@@ -1883,6 +1883,16 @@ REVIEW_ANSWERS = {
     "node": ["Yes, it is this type", "Change type", "Delete"],
 }
 
+# The question each review-item kind asks, shown above the item's `reason`.
+# `task` and `node` items are both a type-doubt on a task/project, so they share
+# one question; the entry's note type makes "this type" concrete.
+REVIEW_QUESTIONS = {
+    "relation": "What does it belong to?",
+    "duplicate": "Do I already have it?",
+    "task": "Do you want this task or project?",
+    "node": "Do you want this task or project?",
+}
+
 
 def _canonical_answer(kind: str, answer: str) -> str:
     """Normalize an answer to one of the kind's labels, or raise ValueError."""
@@ -2037,8 +2047,9 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     Returns {entries, total, offset, limit, next_offset}. `entries` is the page
     of at most `limit` items from `offset`; `next_offset` is None on the last
     page. Each entry:
-        {kind, reason, added, target, notes, answers}
+        {kind, question, reason, added, target, notes, answers}
     - kind: relation | duplicate | task | node
+    - question: the English question the item asks (see REVIEW_QUESTIONS)
     - reason, added: the item's reason and date-only `added` (the earliest across
       the merged notes)
     - target: {uid, title, type} of the existing node a relation/duplicate item
@@ -2130,6 +2141,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             ref_count = len(refs.get(target_uid, set()) - set(note_uids))
         entries.append({
             "kind": kind,
+            "question": REVIEW_QUESTIONS[kind],
             "reason": reason,
             "added": added,
             "target": target,

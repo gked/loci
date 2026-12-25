@@ -645,6 +645,22 @@ def review_list_view() -> str:
 _REVIEW_LIST_RESOURCE = mcp._resource_manager._resources[REVIEW_LIST_URI]
 
 
+# The review question, translated for the plain-text fallback (the English string
+# is the key, mirroring the card's and the web app's tables).
+_REVIEW_QUESTION_RU = {
+    "What does it belong to?": "К чему это относится?",
+    "Do I already have it?": "Это у меня уже есть?",
+    "Do you want this task or project?": "Хотите эту задачу или проект?",
+}
+
+
+def _question_text(question: str, lang: str) -> str:
+    """The review question in the configured language; English is the key."""
+    if lang == "ru-RU":
+        return _REVIEW_QUESTION_RU.get(question, question)
+    return question
+
+
 def _fill_answer_type(entry: dict, answer: str) -> str:
     """Fill the relation answer's `<type>` placeholder with the target's type
     (the same substitution the card makes before showing it)."""
@@ -663,9 +679,11 @@ def _review_list_text(result: dict) -> str:
     total = result.get("total", 0)
     if not entries:
         return "No open review questions."
+    lang = get_language()
     lines = [f"{total} open review question{'s' if total != 1 else ''}."]
     for i, entry in enumerate(entries, 1):
         kind = entry.get("kind", "")
+        question = _question_text(str(entry.get("question") or ""), lang)
         reason = str(entry.get("reason") or "").strip() or "(no reason)"
         target = entry.get("target")
         notes = entry.get("notes") or []
@@ -682,10 +700,11 @@ def _review_list_text(result: dict) -> str:
             )
         notes_text = ", ".join(
             f"note {n.get('uid') or '?'} · \"{str(n.get('title') or '').strip()}\""
+            + (f" · {str(n.get('type') or '').strip()}" if str(n.get('type') or '').strip() else "")
             for n in notes
         ) or "—"
         answers_text = " | ".join(_fill_answer_type(entry, a) for a in answers)
-        lines.append(f"{i}. {kind} — \"{reason}\"{target_text} — {notes_text} — answers: {answers_text}")
+        lines.append(f"{i}. {kind} — {question} — \"{reason}\"{target_text} — {notes_text} — answers: {answers_text}")
     if result.get("next_offset") is not None:
         lines.append(
             f"(more follow: call review_list again with offset={result.get('next_offset')} "

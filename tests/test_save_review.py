@@ -1240,6 +1240,19 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         assert ru in html, ru
 
 
+def test_the_review_list_view_translates_the_questions():
+    """The card shows the question each kind asks, English and Russian, exactly
+    as the web app (app/src/lib/i18n.js) and the plain-text fallback do."""
+    html = review_list_html()
+    for en, ru in (
+        ("What does it belong to?", "К чему это относится?"),
+        ("Do I already have it?", "Это у меня уже есть?"),
+        ("Do you want this task or project?", "Хотите эту задачу или проект?"),
+    ):
+        assert en in html, en
+        assert ru in html, ru
+
+
 def test_the_review_list_view_offers_only_keep_both_for_duplicates():
     """"Merge" is deferred: the duplicate question shows only "Keep both", and
     "Merge" / "Update the existing note" are gone entirely."""

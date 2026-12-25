@@ -169,7 +169,7 @@ style-driven markup, so text selectors break on every design pass.
 | `api-error` | `App.jsx` | — |
 | `review-list` | `ReviewList.jsx` | — |
 | `review-entry` | `ReviewList.jsx` | one per open question; `data-kind` (relation/duplicate/task/node) |
-| `review-kind`, `review-reason`, `review-notes` | `ReviewList.jsx` | the question's kind, reason and affected notes |
+| `review-kind`, `review-question`, `review-reason`, `review-notes` | `ReviewList.jsx` | the question's kind, the kind's question, its reason and the affected notes (with their types) |
 | `review-target` | `ReviewList.jsx` | the target of a relation/duplicate question; `data-uid` |
 | `review-answer` | `ReviewList.jsx` | one per answer label; `data-answer` is the canonical label sent to the API, `data-active` |
 | `review-freeform-input`, `review-freeform-apply`, `review-freeform-cancel` | `ReviewList.jsx` | the free-form text box for "Edit"/"Change type", its apply and cancel buttons |
@@ -254,7 +254,7 @@ uvicorn. It proves the relation "Another <type>" answer lists candidate names
 |---|---|---|
 | `rl-card` | `review_list.html` | `data-status` (`waiting`, `loaded`) |
 | `rl-entry` | `review_list.html` | one per question; `data-kind` (relation/duplicate/task/node) |
-| `rl-question`, `rl-kind`, `rl-target`, `rl-notes` | `review_list.html` | the question, kind badge, target and affected notes |
+| `rl-question`, `rl-reason`, `rl-kind`, `rl-target`, `rl-notes` | `review_list.html` | the kind's question, its reason, the kind badge, the target and the affected notes (with their types) |
 | `rl-answer` | `review_list.html` | one per answer label; `data-answer` is the canonical label sent to the assistant |
 | `rl-candidate-box`, `rl-candidates` | `review_list.html` | the "Another <type>" picker and its heading |
 | `rl-candidate` | `review_list.html` | one per same-type candidate; `data-uid` |
