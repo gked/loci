@@ -532,13 +532,23 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
     """
     p = _resolve_vault_path(path)
     if "needs_user_review" in (updates or {}):
+        proposed = updates.get("needs_user_review")
+        if not isinstance(proposed, list):
+            raise ValueError(
+                "needs_user_review must be a list of review-item mappings; "
+                f"got {type(proposed).__name__}. Nothing was changed."
+            )
+        if any(not isinstance(i, dict) for i in proposed):
+            raise ValueError(
+                "needs_user_review must be a list of review-item mappings; "
+                "every element must be a mapping. Nothing was changed."
+            )
         # Review items are removed only through resolve_review_item, so a patch
         # that would drop one or more of them is refused here — even a same-length
         # replacement. Compare as multisets of date-normalized keys so a proposal
         # that keeps every current item (and may add more) passes, while one that
         # loses any current item is refused.
         current = _current_review_items(p)
-        proposed = updates.get("needs_user_review") or []
         current_counts = Counter(_review_item_key(i) for i in current)
         proposed_counts = Counter(_review_item_key(i) for i in proposed)
         dropped = current_counts - proposed_counts

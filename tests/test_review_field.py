@@ -423,6 +423,31 @@ def test_patch_refuses_to_empty_review_list(tmp_vault):
     assert len(_review_on_disk(saved["path"])) == 2
 
 
+def test_patch_refuses_single_mapping_review_value(tmp_vault):
+    saved = api.save(
+        type="task", title="Review me", body="body",
+        extra_fields={"status": "todo", "subtype": "feature"},
+    )
+    before = Path(saved["path"]).read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="must be a list"):
+        api.patch(saved["uid"], {"needs_user_review": {"item": "task", "reason": "why", "added": "2026-12-23"}})
+    assert Path(saved["path"]).read_text(encoding="utf-8") == before
+
+
+def test_patch_guard_ignores_time_and_timezone_in_added(tmp_vault):
+    # Stored `added` carries a Z suffix; the sent value carries a +00:00 offset.
+    # Both are the same date, so this is not a removal and must not be refused.
+    p = tmp_vault / "timezone-added.md"
+    fm = _valid_task(uid="c0ffee00")
+    fm["needs_user_review"] = [{"item": "task", "reason": "finish", "added": "2026-12-23T10:00:00Z"}]
+    p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
+    api.patch(
+        str(p),
+        {"needs_user_review": [{"item": "task", "reason": "finish", "added": "2026-12-23T10:00:00+00:00"}]},
+    )
+    assert len(_review_on_disk(str(p))) == 1
+
+
 def test_patch_allows_adding_and_untouched_fields(tmp_vault):
     saved = _save_with_review(_two_items())
     # A patch that does not touch the list is unaffected.
