@@ -1965,10 +1965,12 @@ def _find_review_item(p: Path, kind: str, target_uid: Optional[str], reason: str
     return None
 
 
-def _drop_review_item_from_fm(fm: dict, item: dict) -> Optional[dict]:
-    """Remove `item` (matched by value) from fm['needs_user_review'] in place,
-    deleting the field when the list becomes empty. Returns the removed item, or
-    None when no stored item matches."""
+def _drop_review_items_from_fm(fm: dict, item: dict) -> Optional[list]:
+    """Remove every item matching `item`'s kind + uid + reason from
+    fm['needs_user_review'] in place, deleting the field when the list becomes
+    empty. `added` is ignored, so two items that differ only in date (which
+    review_list dedupes into one entry) are the same question and both go.
+    Returns the removed items, or None when no stored item matches."""
     value = fm.get("needs_user_review")
     if isinstance(value, dict):
         items = [value]
@@ -1976,16 +1978,25 @@ def _drop_review_item_from_fm(fm: dict, item: dict) -> Optional[dict]:
         items = list(value)
     else:
         items = []
-    target = _review_item_key(item)
-    removed = None
-    for position, candidate in enumerate(items):
-        if _review_item_key(candidate) == target:
-            removed = items.pop(position)
-            break
-    if removed is None:
+    kind = str(item.get("item") or "")
+    uid = str(item.get("uid") or "")
+    reason = str(item.get("reason") or "")
+    removed = []
+    kept = []
+    for candidate in items:
+        if (
+            isinstance(candidate, dict)
+            and str(candidate.get("item") or "") == kind
+            and str(candidate.get("uid") or "") == uid
+            and str(candidate.get("reason") or "") == reason
+        ):
+            removed.append(candidate)
+        else:
+            kept.append(candidate)
+    if not removed:
         return None
-    if items:
-        fm["needs_user_review"] = json_safe(items)
+    if kept:
+        fm["needs_user_review"] = json_safe(kept)
     else:
         fm.pop("needs_user_review", None)
     return removed
@@ -2506,9 +2517,10 @@ def apply_review_answer(
             elif normalized == "Remove the link":
                 _drop_relation_edge(fm, target_uid)
                 entry["from"] = target_uid
-        removed = _drop_review_item_from_fm(fm, item)
-        if removed is not None:
-            entry["removed"] = removed
+        removed_items = _drop_review_items_from_fm(fm, item)
+        if removed_items:
+            entry["removed"] = removed_items[0]
+            entry["removed_count"] = len(removed_items)
             entry["remaining"] = _review_remaining(fm)
         writes[p] = _bump_and_serialize(fm, body)
         notes.append(entry)
