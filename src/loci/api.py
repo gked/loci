@@ -1990,23 +1990,30 @@ def _commit_note_writes(writes: dict, message: str, out: dict) -> dict:
 
 
 def _relation_candidates(target_uid: Optional[str]) -> dict:
-    """Entity nodes with a matching name, for a relation "Another <type>" answer:
-    entities whose title equals the target's, or shares its first word (the
-    first-name case — "Another Matt"). Excludes the target itself. No write."""
+    """Nodes of the SAME type as the target with a matching name, for a relation
+    "Another <type>" answer: nodes whose title equals the target's, or shares its
+    first word (the first-name case — "Another Matt"). Excludes the target
+    itself. No write.
+
+    A relation's other end must be the same kind of thing, so an `entity` target
+    lists other entities, a `project` target lists other projects, and so on —
+    not entities hardcoded. A target with no type (or no matching node) yields
+    no candidates."""
     g = graph.get(_vault_root())
     target = g.nodes.get(target_uid) if target_uid and g.has_node(target_uid) else {}
+    target_type = str(target.get("type") or "")
     title = str(target.get("title") or "").strip()
     first = title.split()[0].lower() if title else ""
     out = []
     for uid, attrs in g.nodes(data=True):
         if uid == target_uid:
             continue
-        if str(attrs.get("type") or "") != "entity":
+        if str(attrs.get("type") or "") != target_type:
             continue
         t = str(attrs.get("title") or "")
         tl = t.strip().lower()
         if tl == title.lower() or (first and tl.split() and tl.split()[0] == first):
-            out.append({"uid": uid, "title": t, "type": "entity"})
+            out.append({"uid": uid, "title": t, "type": target_type})
     out.sort(key=lambda x: x["title"])
     return {"candidates": out}
 

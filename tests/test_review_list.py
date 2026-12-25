@@ -336,6 +336,30 @@ def test_relation_another_returns_candidates_without_writing(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "relation"
 
 
+def test_relation_another_lists_same_type_nodes_not_only_entities(tmp_vault):
+    """A relation "Another <type>" answer lists other nodes of the SAME type as
+    the target: a project target lists other projects, not just entities."""
+    proj = _save("Atlas", type="project", extra={"status": "active"})
+    proj_again = _save("Atlas", type="project", extra={"status": "active"}, allow_duplicate=True)
+    note = _save(
+        "Atlas Plan",
+        relations=[{"uid": proj["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(proj["uid"], "only first name 'Atlas'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", proj["uid"], "Another <type>", [note["uid"]], "only first name 'Atlas'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert proj_again["uid"] in uids
+    assert proj["uid"] not in uids       # the target itself is not a candidate
+    assert all(c["type"] == "project" for c in result["candidates"])
+    # No write: the item is still there.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
 def test_relation_another_with_extra_stores_the_typed_name(tmp_vault):
     matt = _entity("Matt Miller")
     note = _save(
