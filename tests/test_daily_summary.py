@@ -77,13 +77,23 @@ def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path):
 # ---------------------------------------------------------------------------
 
 def test_importing_cli_does_not_import_fastapi():
-    """The session-end hook has 1.5 seconds; the CLI must not drag in FastAPI."""
-    import sys as _sys
+    """The session-end hook has 1.5 seconds; the CLI must not drag in FastAPI.
 
-    import loci.cli  # noqa: F401
+    Run in a fresh interpreter: this test process has already imported
+    loci.http_server (and FastAPI with it) through the rest of the suite, so an
+    in-process `sys.modules` check would always fail.
+    """
+    import subprocess
+    import sys
 
-    assert "fastapi" not in _sys.modules
-    assert "uvicorn" not in _sys.modules
+    code = (
+        "import sys\n"
+        "import loci.cli\n"
+        "assert 'fastapi' not in sys.modules, 'fastapi imported by loci.cli'\n"
+        "assert 'uvicorn' not in sys.modules, 'uvicorn imported by loci.cli'\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
 
 
 def test_cli_split_command_recognises_the_hook():
