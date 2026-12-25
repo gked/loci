@@ -23,6 +23,8 @@ frontmatter, via the Loci MCP tools.
 
 Do not stall on ambiguity you can flag instead: a link you could not resolve with confidence, a title that only resembles an existing note — save the note and record the uncertainty in `needs_user_review` rather than asking. Type doubt is the one exception to "don't ask" (Step 1): pick and flag an automatic type, but an ask-first type still asks first. A new uid (`loci__fix_duplicate_uid`) and a conflicted-copy merge (`loci__resolve_conflicted_copy`) always need the user's yes first, and never a side picked for them; `loci__undo_last_vault_change` undoes either.
 
+**Privacy:** never save passwords, keys or secrets. "Do not save this chat" means do not save the conversation — and if a summary note for this chat already exists, delete it (that request is the user's yes for deleting that one note).
+
 ---
 
 ## Save Workflow
