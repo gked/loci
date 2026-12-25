@@ -136,7 +136,6 @@ const ru = {
   "Another <type>": "Другой <type>",
   "Remove the link": "Убрать связь",
   "Keep both": "Оставить оба",
-  "Merge": "Объединить",
   "Yes, keep": "Да, оставить",
   "Edit": "Изменить",
   "Delete": "Удалить",

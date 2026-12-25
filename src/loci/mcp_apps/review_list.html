@@ -163,7 +163,6 @@ const ANSWER_RU = {
   "Another <type>": "Другой <type>",
   "Remove the link": "Убрать связь",
   "Keep both": "Оставить оба",
-  "Merge": "Объединить",
   "Yes, keep": "Да, оставить",
   "Edit": "Изменить",
   "Delete": "Удалить",
@@ -232,8 +231,8 @@ const fillType = (entry, answer) => {
   return answer.replace("<type>", t);
 };
 // Answers hidden from the plain buttons: "Someone else" is picker-only (it
-// appears in the candidate box after "Another <type>"). Every other answer,
-// including a duplicate "Merge", is offered as a button.
+// appears in the candidate box after "Another <type>"). Every other answer is
+// offered as a button.
 const isAnother = (a) => a === "Another <type>";
 const needsText = (a) => a === "Edit" || a === "Change type" || a === "Someone else";
 const answerLabel = (entry, a) => fillType(entry, answerText(a));

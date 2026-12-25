@@ -1878,7 +1878,7 @@ def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> 
 # turns into a new entity and links.
 REVIEW_ANSWERS = {
     "relation": ["Yes", "Another <type>", "Remove the link", "Someone else"],
-    "duplicate": ["Keep both", "Merge"],
+    "duplicate": ["Keep both"],
     "task": ["Yes, keep", "Edit", "Delete"],
     "node": ["Yes, it is this type", "Change type", "Delete"],
 }
@@ -2285,55 +2285,6 @@ def _validate_relink_target(extra: str) -> str:
     return uid
 
 
-def _merge_duplicate(target_uid: Optional[str], dup_uid: str) -> dict:
-    """Merge one duplicate note into its existing target as ONE commit: append
-    the duplicate's body to the target's body (separated by a horizontal rule),
-    keeping the target's frontmatter, and delete the duplicate note. The
-    duplicate's review item goes with its note."""
-    if str(dup_uid) == str(target_uid):
-        raise ValueError(
-            "Merge needs a duplicate note and a distinct target; they are the "
-            "same note. Nothing was changed."
-        )
-    dup_path = _resolve_vault_path(dup_uid)
-    target_path = _resolve_vault_path(target_uid or "")
-    if not dup_path.exists():
-        raise FileNotFoundError(f"Vault file not found: {dup_path}")
-    if not target_path.exists():
-        raise FileNotFoundError(f"Vault file not found: {target_path}")
-    _dup_fm, dup_body = _read_note(dup_path)
-    target_fm, target_body = _read_note(target_path)
-
-    # Keep the target's frontmatter (its uid, title, relations stay); only its
-    # body grows. A duplicate with no body leaves the target's body unchanged.
-    separator = "\n\n---\n\n"
-    merged_body = (
-        target_body.rstrip() + separator + dup_body.lstrip("\n")
-        if dup_body.strip()
-        else target_body
-    )
-    writes = {
-        target_path: _bump_and_serialize(target_fm, merged_body),
-        dup_path: None,                       # None deletes the file in _apply_files
-    }
-    out = {
-        "merged": True,
-        "kind": "duplicate",
-        "answer": "Merge",
-        "target_uid": str(target_uid),
-        "note_uids": [str(dup_uid)],
-        "merged_into": str(target_uid),
-        "merged_note": str(dup_uid),
-    }
-    _before_write(target_path)
-    _before_write(dup_path)
-    _apply_files(writes, f"Merge duplicate into {target_path.name}", out)
-    _reindex_quietly(target_path)
-    # The deleted note must be dropped from the graph explicitly, as delete() does.
-    graph.drop_node(dup_uid)
-    return out
-
-
 @_serialized
 def apply_review_answer(
     kind: str,
@@ -2388,11 +2339,6 @@ def apply_review_answer(
                                         unresolved — {"stored_edit": True}, or
                                         return the edit to apply
         duplicate "Keep both"           resolve the item(s)
-                  "Merge"               merge the duplicate note into the target
-                                        (the target keeps its frontmatter and
-                                        gains the duplicate's body, separated by
-                                        a rule), then delete the duplicate —
-                                        one commit, single-note
         task      "Yes, keep"           resolve the item(s)
                   "Delete"              delete the note (the item goes with it);
                                         single-note, task items never merge
@@ -2479,11 +2425,6 @@ def apply_review_answer(
         if len(note_uids) != 1:
             raise ValueError("Delete applies to a single note; task/node items are never merged across notes.")
         return delete(note_uids[0])
-
-    # duplicate "Merge": merge the duplicate note (note_uids[0]) into the target
-    # as one commit.
-    if kind == "duplicate" and normalized == "Merge":
-        return _merge_duplicate(target_uid, note_uids[0])
 
     # Everything left resolves the item(s) — and, for relation answers, re-points
     # or drops the relation edge — on every note, committed together as one change.

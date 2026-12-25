@@ -1224,7 +1224,6 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         ("Yes", "Да"),
         ("Remove the link", "Убрать связь"),
         ("Keep both", "Оставить оба"),
-        ("Merge", "Объединить"),
         ("Yes, keep", "Да, оставить"),
         ("Edit", "Изменить"),
         ("Delete", "Удалить"),
@@ -1241,12 +1240,12 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         assert ru in html, ru
 
 
-def test_the_review_list_view_offers_merge_and_no_update_button():
-    """"Merge" is a live one-call operation now, so the card offers it; "Update
-    the existing note" is gone entirely (Merge covers it)."""
+def test_the_review_list_view_offers_only_keep_both_for_duplicates():
+    """"Merge" is deferred: the duplicate question shows only "Keep both", and
+    "Merge" / "Update the existing note" are gone entirely."""
     html = review_list_html()
     assert "Keep both" in html
-    assert "Merge" in html
+    assert "Merge" not in html
     assert "Update the existing note" not in html
     assert "HIDDEN_ANSWERS" not in html
 

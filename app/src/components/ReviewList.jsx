@@ -51,8 +51,7 @@ function notesText(notes) {
 }
 
 // "Someone else" is picker-only: it appears in the candidate box after "Another
-// <type>", never as a plain answer button. Every other answer — including a
-// duplicate "Merge" — is offered directly.
+// <type>", never as a plain answer button. Every other answer is offered directly.
 
 // Apply one answer to every note the entry lists, in one POST (the backend
 // contract: `note_uids` is the entry's full uid list, one undoable commit).
@@ -91,7 +90,7 @@ function ReviewEntry({ entry, onResolved }) {
         setValue("");
         return;
       }
-      // Resolved, merged, removed, unlinked, relinked or deleted: the entry is gone.
+      // Resolved, removed, unlinked, relinked or deleted: the entry is gone.
       onResolved();
     } catch (e) {
       setError(e.message);
