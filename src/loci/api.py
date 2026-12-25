@@ -115,12 +115,38 @@ def _frontmatter_uid(p: Path):
 
 
 def _current_review_items(p: Path) -> list:
-    """The note's current needs_user_review list, or [] when absent or unreadable."""
+    """The note's current needs_user_review list, or [] when absent, malformed,
+    or unreadable. A value that is not a list of mappings — a single mapping, a
+    string, a bool, or a list of non-mappings — yields [] so the patch drop
+    guard has nothing to protect and the repair path can replace it."""
     try:
         fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
     except OSError:
         return []
-    return list((fm or {}).get("needs_user_review") or [])
+    value = (fm or {}).get("needs_user_review")
+    if isinstance(value, list) and all(isinstance(item, dict) for item in value):
+        return list(value)
+    return []
+
+
+def _validate_review_shape(value) -> None:
+    """Raise ValueError when `value` is neither None nor a list of mappings.
+
+    Enforced on every write path (save and patch) so a malformed value can
+    never reach the graph, whose reader iterates the field as a list of items.
+    """
+    if value is None:
+        return
+    if not isinstance(value, list):
+        raise ValueError(
+            "needs_user_review must be a list of review-item mappings; "
+            f"got {type(value).__name__}. Nothing was changed."
+        )
+    if any(not isinstance(item, dict) for item in value):
+        raise ValueError(
+            "needs_user_review must be a list of review-item mappings; "
+            "every element must be a mapping. Nothing was changed."
+        )
 
 
 def _review_item_key(item) -> tuple:
@@ -239,6 +265,7 @@ def save(
     Only source_url takes part in the URL check. `references` are pages the
     item cites, and citing a bookmarked page is not saving it twice.
     """
+    _validate_review_shape((extra_fields or {}).get("needs_user_review"))
     source_url = (extra_fields or {}).get("source_url")
     if not allow_duplicate:
         # Validate the type first so a bad type is reported as such rather
@@ -533,21 +560,18 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
     p = _resolve_vault_path(path)
     if "needs_user_review" in (updates or {}):
         proposed = updates.get("needs_user_review")
-        if not isinstance(proposed, list):
-            raise ValueError(
-                "needs_user_review must be a list of review-item mappings; "
-                f"got {type(proposed).__name__}. Nothing was changed."
-            )
-        if any(not isinstance(i, dict) for i in proposed):
-            raise ValueError(
-                "needs_user_review must be a list of review-item mappings; "
-                "every element must be a mapping. Nothing was changed."
-            )
+        _validate_review_shape(proposed)
         # Review items are removed only through resolve_review_item, so a patch
         # that would drop one or more of them is refused here — even a same-length
         # replacement. Compare as multisets of date-normalized keys so a proposal
         # that keeps every current item (and may add more) passes, while one that
         # loses any current item is refused.
+        #
+        # The guard reads the note's *current* value through _current_review_items,
+        # which returns [] unless it is a well-formed list of mappings. A malformed
+        # current value (a mapping, string, bool, or list of non-mappings) has no
+        # items to protect, so the guard is skipped and the patch repairs it with
+        # the proposed valid list.
         current = _current_review_items(p)
         current_counts = Counter(_review_item_key(i) for i in current)
         proposed_counts = Counter(_review_item_key(i) for i in proposed)
