@@ -1007,3 +1007,24 @@ def test_save_asset_writes_a_document_from_text_when_the_type_is_automatic(tmp_v
                 content="# hi", node_type="document")
     written = json_of(_call("save_asset", args))
     assert written.get("uid"), written
+
+
+def test_save_asset_refuses_a_subtypeless_document_from_text_when_note_is_ask_first(tmp_vault):
+    """A document with no subtype is stored as a note, so the note subtype's per-subtype
+    rule must decide: automatic_saving: true globally, but note is ask-first, so a
+    subtypeless document written from text is refused exactly as write_vault would."""
+    (tmp_vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: true\n"
+        "types:\n"
+        "  document:\n"
+        "    subtypes:\n"
+        "      note:\n"
+        "        automatic_saving: false\n",
+        encoding="utf-8",
+    )
+    args = dict(format="md", mime_type="text/markdown", title="Note ask first",
+                content="# hi", node_type="document")
+    refused = json_of(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "propose_save" in json.dumps(refused)
+    assert not (tmp_vault / "note-ask-first.md").exists()

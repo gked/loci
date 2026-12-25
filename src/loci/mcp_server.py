@@ -1527,7 +1527,7 @@ def save_asset(
     """
     import base64 as _base64
     if (node_type == "document" and content is not None and not is_base64
-            and review_gate.type_requires_review("document", subtype) and not review_gate.batch_open()):
+            and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
         # A document written from text is a note: it takes the same review as write_vault.
         return dict(_DOCUMENT_FROM_TEXT)
     try:
@@ -1545,7 +1545,7 @@ def save_asset(
                 content_bytes = _base64.b64decode(normalized, validate=True)
                 # Base64 is no proof of binary: encoded text is still a note written from text.
                 if (node_type == "document" and _is_text(content_bytes, mime_type, format)
-                        and review_gate.type_requires_review("document", subtype) and not review_gate.batch_open()):
+                        and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
                     return dict(_DOCUMENT_FROM_TEXT)
             else:
                 content_bytes = content.encode("utf-8")
