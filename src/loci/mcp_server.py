@@ -809,9 +809,12 @@ def apply_review_answer(
 
     An edit answer ("Edit", "Change type", "Someone else", "Another <type>" with
     a name) is not stored here: the call returns {"edit": ..., "apply": true,
-    "note_uids": [...], "kind": ..., "target_uid": ...} telling you to apply the
-    change and then resolve the item on each note. An unknown answer or a
-    question that no longer matches a note returns {"error": ...}.
+    "note_uids": [...], "kind": ..., "target_uid": ..., "notes": [...]} telling
+    you to apply the change and then resolve the review items. Each note in
+    `notes` carries an `items` list — call resolve_review_item once for EACH item
+    in that list (a note can carry several same-key items that differ only by
+    date). An unknown answer or a question that no longer matches a note returns
+    {"error": ...}.
     """
     if not user_confirmed:
         return {"error": "Ask the user first. Show them the review question, then call again "

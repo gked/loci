@@ -1936,22 +1936,24 @@ def _read_note(p: Path) -> tuple[dict, str]:
     return fm, body
 
 
-def _find_review_item(p: Path, kind: str, target_uid: Optional[str], reason: str) -> Optional[dict]:
-    """The note's stored review item matching kind + uid + reason, ignoring
-    `added` (the caller does not carry it). Returns the full stored mapping, so a
-    later resolve_review_item can match by value including `added`."""
+def _find_review_items(p: Path, kind: str, target_uid: Optional[str], reason: str) -> list:
+    """Every stored review item matching kind + uid + reason, ignoring `added`
+    (the caller does not carry it). Returns the full stored mappings, so a later
+    resolve_review_item can match each by value including `added`. The list is
+    empty when nothing matches or the note is unreadable."""
     try:
         fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
     except OSError:
-        return None
+        return []
     value = (fm or {}).get("needs_user_review")
     if isinstance(value, dict):
         items = [value]
     elif isinstance(value, list):
         items = value
     else:
-        return None
+        return []
     want_uid = str(target_uid or "")
+    matches = []
     for item in items:
         if not isinstance(item, dict):
             continue
@@ -1961,8 +1963,17 @@ def _find_review_item(p: Path, kind: str, target_uid: Optional[str], reason: str
             continue
         if str(item.get("reason") or "") != reason:
             continue
-        return item
-    return None
+        matches.append(item)
+    return matches
+
+
+def _find_review_item(p: Path, kind: str, target_uid: Optional[str], reason: str) -> Optional[dict]:
+    """The note's stored review item matching kind + uid + reason, ignoring
+    `added` (the caller does not carry it). Returns the full stored mapping, so a
+    later resolve_review_item can match by value including `added`. Two items
+    that differ only in `added` both match; this returns the first one."""
+    matches = _find_review_items(p, kind, target_uid, reason)
+    return matches[0] if matches else None
 
 
 def _drop_review_items_from_fm(fm: dict, item: dict) -> Optional[list]:
@@ -2281,13 +2292,20 @@ def _drop_relation_edge(fm: dict, target_uid: Optional[str]) -> None:
     fm["relations"] = [r for r in relations if str(r.get("uid") or "") != str(target_uid or "")]
 
 
-def _apply_instruction(kind: str, target_uid: Optional[str], note_uids: list, paths: dict, items: dict, edit_value) -> dict:
+def _apply_instruction(kind: str, target_uid: Optional[str], reason: str, note_uids: list, paths: dict, edit_value) -> dict:
     """The store_edit=False (MCP/agent) answer for an edit: no write — return the
-    edit and an instruction to apply it, then resolve the item on each note. Each
-    note carries its matching item (with its `added`), so the agent can call
-    resolve_review_item without re-reading the note."""
+    edit and an instruction to apply it, then resolve every matching item on each
+    note. Each note carries its full list of matching items (each with its
+    `added`), so the agent can call resolve_review_item once per returned item
+    without re-reading the note. A note carrying two same-key items (same kind +
+    target + reason, different dates) lists both, so resolving one no longer
+    leaves the other behind to reappear."""
     notes = [
-        {"uid": uid, "path": str(paths[uid]), "item": json_safe(items[uid])}
+        {
+            "uid": uid,
+            "path": str(paths[uid]),
+            "items": json_safe(_find_review_items(paths[uid], kind, target_uid, reason)),
+        }
         for uid in note_uids
     ]
     return {
@@ -2299,18 +2317,18 @@ def _apply_instruction(kind: str, target_uid: Optional[str], note_uids: list, pa
         "notes": notes,
         "message": (
             "Apply this change to the note(s), then clear the question: patch "
-            "each note with the edit, then call resolve_review_item for each note "
-            "(pass its uid or path and its `item` from the `notes` list) to remove "
-            "its review item. Nothing was stored."
+            "each note with the edit, then call resolve_review_item once for EACH "
+            "item in the note's `items` list (pass its uid or path and that item) "
+            "to remove every review item. Nothing was stored."
         ),
     }
 
 
-def _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, edit_value, store_edit) -> dict:
+def _store_edit_answer(kind, normalized, target_uid, reason, note_uids, paths, items, edit_value, store_edit) -> dict:
     """An answer that records (store_edit=True) or hands off (store_edit=False) an
     edit. Storing writes every note in one commit and leaves the items unresolved."""
     if not store_edit:
-        return _apply_instruction(kind, target_uid, note_uids, paths, items, edit_value)
+        return _apply_instruction(kind, target_uid, reason, note_uids, paths, edit_value)
     writes: dict = {}
     notes: list = []
     for uid in note_uids:
@@ -2471,7 +2489,7 @@ def apply_review_answer(
     if kind == "relation":
         if normalized == "Another <type>":
             if extra:
-                return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"entity": str(extra)}, store_edit)
+                return _store_edit_answer(kind, normalized, target_uid, reason, note_uids, paths, items, {"entity": str(extra)}, store_edit)
             return _relation_candidates(target_uid, note_uids)
         if normalized == "Someone else":
             if not str(extra or "").strip():
@@ -2479,20 +2497,20 @@ def apply_review_answer(
                     "'Someone else' needs the new entity's name; type a name. "
                     "Nothing was changed."
                 )
-            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"entity": str(extra)}, store_edit)
+            return _store_edit_answer(kind, normalized, target_uid, reason, note_uids, paths, items, {"entity": str(extra)}, store_edit)
     if kind == "task" and normalized == "Edit":
         if not str(extra or "").strip():
             raise ValueError(
                 "'Edit' needs the edit text; type the change. Nothing was changed."
             )
-        return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, str(extra), store_edit)
+        return _store_edit_answer(kind, normalized, target_uid, reason, note_uids, paths, items, str(extra), store_edit)
     if kind == "node":
         if normalized == "Change type":
             if not str(extra or "").strip():
                 raise ValueError(
                     "'Change type' needs the new type; type it. Nothing was changed."
                 )
-            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"type": str(extra)}, store_edit)
+            return _store_edit_answer(kind, normalized, target_uid, reason, note_uids, paths, items, {"type": str(extra)}, store_edit)
 
     # Delete: task and node items are never merged, so exactly one note.
     if kind in ("task", "node") and normalized == "Delete":

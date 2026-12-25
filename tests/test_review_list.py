@@ -968,14 +968,15 @@ def test_store_edit_false_task_edit_returns_an_apply_instruction(tmp_vault):
     assert result["target_uid"] is None
     assert "stored_edit" not in result
     assert "message" in result
-    # Each note carries its matching item (with `added`) for resolve_review_item.
+    # Each note carries every matching item (with `added`) for resolve_review_item.
     assert len(result["notes"]) == 1
     n = result["notes"][0]
     assert n["uid"] == note["uid"]
     assert n["path"].endswith(".md")
-    assert n["item"]["item"] == "task"
-    assert n["item"]["reason"] == "user said 'maybe'"
-    assert n["item"]["added"] == "2026-12-19"
+    assert len(n["items"]) == 1
+    assert n["items"][0]["item"] == "task"
+    assert n["items"][0]["reason"] == "user said 'maybe'"
+    assert n["items"][0]["added"] == "2026-12-19"
     # Nothing was stored: the item is unchanged and unresolved.
     fm, _ = _frontmatter(note["uid"])
     assert fm["needs_user_review"][0]["item"] == "task"
@@ -993,10 +994,43 @@ def test_store_edit_false_notes_let_the_agent_resolve_without_rereading(tmp_vaul
     )
 
     item = result["notes"][0]
-    resolved = vault_api.resolve_review_item(item["path"], item["item"], user_confirmed=True)
+    resolved = vault_api.resolve_review_item(item["path"], item["items"][0], user_confirmed=True)
 
     assert resolved["uid"] == note["uid"]
     assert resolved["removed"]["item"] == "task"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_store_edit_false_task_edit_returns_every_same_key_item(tmp_vault):
+    """A note carrying two same-key task items (same reason, different dates)
+    returns both in the note's `items`, so the agent can resolve each one and the
+    question does not reappear after resolving only the first."""
+    note = _save(
+        "Send the plan",
+        type="task",
+        needs_user_review=[
+            _task_item("user said 'maybe'", "2026-12-19"),
+            _task_item("user said 'maybe'", "2026-12-20"),
+        ],
+    )
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'",
+        extra="move it to Monday", store_edit=False,
+    )
+
+    assert len(result["notes"]) == 1
+    n = result["notes"][0]
+    assert len(n["items"]) == 2
+    assert {item["added"] for item in n["items"]} == {"2026-12-19", "2026-12-20"}
+    # Nothing was stored: both items are unchanged and unresolved.
+    fm, _ = _frontmatter(note["uid"])
+    assert len(fm["needs_user_review"]) == 2
+
+    # Resolving each returned item empties the note's needs_user_review.
+    for item in n["items"]:
+        vault_api.resolve_review_item(n["path"], item, user_confirmed=True)
     fm, _ = _frontmatter(note["uid"])
     assert "needs_user_review" not in fm
 
