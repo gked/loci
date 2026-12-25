@@ -2004,10 +2004,12 @@ def _relation_candidates(target_uid: Optional[str]) -> dict:
 def review_list(offset: int = 0, limit: int = 5) -> dict:
     """
     Every open review question, flattened from the notes' `needs_user_review`
-    lists and deduplicated across notes: two notes carrying the same question
-    (same item kind, same target uid for relation/duplicate, same reason)
-    become one entry whose `notes` list holds both notes, so Loci asks once and
-    corrects all of them.
+    lists. relation/duplicate items are deduplicated across notes: two notes
+    carrying the same question (same target uid and reason) become one entry
+    whose `notes` list holds both notes, so Loci asks once and corrects all of
+    them. task/node items carry no target uid, so they are never merged across
+    notes: each note's item is its own entry, and answering "Delete" removes
+    exactly that one note.
 
     Read from a direct frontmatter walk (not the graph), so it always sees the
     files as they are; notes in any lifecycle state are included — a pending
@@ -2023,7 +2025,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     - target: {uid, title, type} of the existing node a relation/duplicate item
       points at, else None
     - notes: [{uid, title, type}] of the notes carrying this question
-    - answers: the three answer labels for the kind
+    - answers: the answer labels for the kind
 
     Order: relation and duplicate items come first (they point at a node other
     notes already use); within that group, by how many other notes link to the
@@ -2038,7 +2040,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     root = _vault_root()
     nodes: dict = {}            # uid -> {uid, title, type}
     refs: dict = {}             # target uid -> set of note uids that link to it
-    groups: dict = {}           # (kind, target_uid, reason) -> [(added, uid)]
+    groups: dict = {}           # key -> [(added, uid)]; relation/duplicate key on target, task/node on note
 
     for md_file in sorted(root.rglob("*.md")):
         if (
@@ -2078,7 +2080,14 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             target_uid = str(item["uid"]) if item.get("uid") else None
             reason = str(item.get("reason") or "")
             added = str(item.get("added") or "")[:10]
-            groups.setdefault((kind, target_uid, reason), []).append((added, uid))
+            if kind in ("relation", "duplicate"):
+                # Same target = same question across notes: merge them.
+                key = (kind, target_uid, reason)
+            else:
+                # task/node carry no target uid; key on the note so two
+                # different notes with the same generic reason stay separate.
+                key = (kind, uid, reason)
+            groups.setdefault(key, []).append((added, uid))
 
     entries = []
     for (kind, target_uid, reason), members in groups.items():
