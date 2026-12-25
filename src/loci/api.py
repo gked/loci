@@ -1870,11 +1870,14 @@ def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> 
 # the answer-application logic they call. Part 2 of the agent-behaviors plan.
 # ---------------------------------------------------------------------------
 
-# The three answer labels per review-item kind, in render order. The surface
-# shows these and sends one back verbatim; for a relation the surface fills the
+# The answer labels per review-item kind, in render order. The surface shows
+# these and sends one back verbatim; for a relation the surface fills the
 # "<type>" placeholder (with the target's type or name) before showing it.
+# "Someone else" is a relation-only fourth answer: it opens the free-form box
+# (not the candidate picker) and stores the typed name as an edit the daily run
+# turns into a new entity and links.
 REVIEW_ANSWERS = {
-    "relation": ["Yes", "Another <type>", "Remove the link"],
+    "relation": ["Yes", "Another <type>", "Remove the link", "Someone else"],
     "duplicate": ["Keep both", "Merge", "Update the existing note"],
     "task": ["Yes, keep", "Edit", "Delete"],
     "node": ["Yes, it is this type", "Change type", "Edit"],
@@ -2138,11 +2141,15 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     }
 
 
-def _store_edit(p: Path, item: dict, note_uid: str, edit_value: str, is_type: bool) -> dict:
+def _store_edit(p: Path, item: dict, note_uid: str, edit_value) -> dict:
     """Add an `edit` field to one stored review item (matched by value) and leave
     the item unresolved, as a single `patch`. The daily run (PR 5) applies it.
-    `is_type` stores ``{"type": ...}`` (a node "Change type"); otherwise the raw
-    text (task/node "Edit")."""
+
+    `edit_value` is what the daily run reads:
+      - task/node "Edit"         — the raw text (a string)
+      - node "Change type"       — ``{"type": ...}``
+      - relation "Someone else"  — ``{"entity": <name>}``: create the entity, link it
+    """
     fm, _ = _read_note(p)
     value = fm.get("needs_user_review")
     if isinstance(value, dict):
@@ -2154,10 +2161,7 @@ def _store_edit(p: Path, item: dict, note_uid: str, edit_value: str, is_type: bo
     target = _review_item_key(item)
     for candidate in items:
         if isinstance(candidate, dict) and _review_item_key(candidate) == target:
-            if is_type:
-                candidate["edit"] = {"type": str(edit_value or "")}
-            else:
-                candidate["edit"] = str(edit_value or "")
+            candidate["edit"] = edit_value
             break
     else:
         raise ValueError(
@@ -2166,7 +2170,7 @@ def _store_edit(p: Path, item: dict, note_uid: str, edit_value: str, is_type: bo
         )
     result = patch(note_uid, {"needs_user_review": json_safe(items)})
     result["stored_edit"] = True
-    result["edit"] = {"type": str(edit_value or "")} if is_type else str(edit_value or "")
+    result["edit"] = edit_value
     return result
 
 
@@ -2239,7 +2243,8 @@ def apply_review_answer(
         reason     the item's reason (from the entry)
         extra      relation "Yes": a replacement target uid chosen from the
                    candidates an "Another <type>" call returned — re-points the
-                   link. task/node "Edit": the edit text. node "Change type":
+                   link. relation "Someone else": the new entity's name.
+                   task/node "Edit": the edit text. node "Change type":
                    the requested type. Omitted otherwise.
 
     Answer map:
@@ -2249,6 +2254,8 @@ def apply_review_answer(
                   "Another <type>"      return {"candidates": [...]}, no write
                   "Remove the link"     drop the relation edge, then resolve
                                         (one commit)
+                  "Someone else" + extra  store {"entity": extra} as an edit,
+                                        unresolved — {"stored_edit": True}
         duplicate "Keep both"           resolve_review_item
                   "Merge" / "Update the existing note"
                                         return {"handoff": ...} — no one-call
@@ -2288,6 +2295,8 @@ def apply_review_answer(
             return resolve_review_item(note_uid, item, user_confirmed=True)
         if normalized == "Another <type>":
             return _relation_candidates(target_uid)
+        if normalized == "Someone else":
+            return _store_edit(p, item, note_uid, {"entity": str(extra or "")})
         return _unlink_relation(p, item, target_uid)
 
     if kind == "duplicate":
@@ -2307,14 +2316,14 @@ def apply_review_answer(
             return resolve_review_item(note_uid, item, user_confirmed=True)
         if normalized == "Delete":
             return delete(note_uid)
-        return _store_edit(p, item, note_uid, extra or "", is_type=False)
+        return _store_edit(p, item, note_uid, str(extra or ""))
 
     # kind == "node"
     if normalized == "Yes, it is this type":
         return resolve_review_item(note_uid, item, user_confirmed=True)
     if normalized == "Change type":
-        return _store_edit(p, item, note_uid, extra or "", is_type=True)
-    return _store_edit(p, item, note_uid, extra or "", is_type=False)
+        return _store_edit(p, item, note_uid, {"type": str(extra or "")})
+    return _store_edit(p, item, note_uid, str(extra or ""))
 
 
 def app_version() -> str:

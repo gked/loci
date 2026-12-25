@@ -119,6 +119,7 @@ const ru = {
   "apply": "применить",
   "choose a replacement": "выберите замену",
   "no candidates": "кандидатов нет",
+  "Someone else": "Кто-то ещё",
   "more": "ещё",
   "saved — the daily run applies it": "сохранено — ежедневный прогон применит это",
   "no note to answer": "нечего отвечать — нет заметки",

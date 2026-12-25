@@ -203,7 +203,7 @@ const fillType = (entry, answer) => {
   const t = (entry.target && entry.target.type && String(entry.target.type).trim()) || "node";
   return answer.replace("<type>", t);
 };
-const needsText = (answer) => answer === "Edit" || answer === "Change type" || answer.indexOf("Another") === 0;
+const needsText = (answer) => answer === "Edit" || answer === "Change type" || answer === "Someone else" || answer.indexOf("Another") === 0;
 const targetName = (t) => {
   if (!t) return "";
   const name = String(t.title || t.uid || "").trim();
