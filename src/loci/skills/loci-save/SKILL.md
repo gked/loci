@@ -87,7 +87,7 @@ crash-safe sequence. Pick the path by where the bytes are:
 `document` for a PDF or file that is written content) and the `subtype` from the lists in
 Step 1 — `video`, `music`, `book`, `visual`, … for an asset; `report`, `transcript`, … for a
 document (`note` when omitted). `save_asset` returns `{uid, asset_path, vault_path}` —
-confirm all three to the user. It checks for duplicates the same way `write_vault` does (Step 4):
+confirm all three to the user. It checks for duplicates the same way `write_vault` does (the 🔒 Duplicate check):
 on `duplicate: true` nothing was written; ask, and retry with `allow_duplicate=true` for "new".
 
 **Books:**
@@ -112,7 +112,7 @@ Call `loci__generate_uid` for the UID.
 **Always** call `loci__read_meta(file="ontology")` before writing. It is the schema source of
 truth — required fields, optional fields, enum values. Skipping it causes silent write failures.
 **Always** call `loci__read_meta(file="tag-dictionary")` before writing tags: prefer existing tags over synonyms, and add new recurrent tags via `loci__write_meta` first. Before proposing a new `topic`, list existing ones with `loci__find_nodes(type="topic")` and prefer them — this only avoids a duplicate; Step 3 links content to existing topics.
-In the Step 4 chat draft, append `(new)` to any tag or topic that is not already in the vault, so the user can tell new from existing.
+In the chat draft for an ask-first type, append `(new)` to any tag or topic that is not already in the vault, so the user can tell new from existing.
 
 Read these **only when needed**:
 - `field-dictionary` — for complex objects (`relations`, `references`, entity archiving,
@@ -252,8 +252,8 @@ same note by its ID after each decision, promise, or change of subject. Do not a
 
 ## Updating an existing node
 
-For "update X", "add a link to Y", "mark that task done", "archive Z", deletions, or when Step 4
-found a duplicate the user wants to update: call `loci__read_meta(file="update-workflow")` and
+For "update X", "add a link to Y", "mark that task done", "archive Z", deletions, or when the
+duplicate check found a duplicate the user wants to update: call `loci__read_meta(file="update-workflow")` and
 follow it. Its rules matter — patch replaces whole fields, `body` is a separate argument, entity
 temporal fields archive the old value before changing — so read it rather than working from
 memory.
