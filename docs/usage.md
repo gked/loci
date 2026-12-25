@@ -106,11 +106,14 @@ included. **Edit** changes the title, summary, tags and body; a relation can be
 left out with its ×. The relations, type and other fields are fixed on the card,
 so to change one of those, ask the agent for a new draft.
 
-If a similar node exists, the card says so and offers *save as a new node
-anyway* or *update the existing node instead*. If the draft would be refused
-(a missing required field, an unknown relation type), the card lists why and
-Save stays off. A save is a recorded change in [vault history](#vault-history),
-so it can be undone like any other.
+If the draft collides with an existing node (an identical `source_url`), the
+card says so and offers *save as a new node anyway* or *update the existing
+node instead*. A title that merely resembles an existing note is not a block:
+the card notes it as a `similar` hint and the note saves with a `duplicate`
+review item pointing at it. If the draft would be refused (a missing required
+field, an unknown relation type), the card lists why and Save stays off. A save
+is a recorded change in [vault history](#vault-history), so it can be undone
+like any other.
 
 The preview is not left to the agent's good will when review is on. Saving is
 automatic by default, and an ask-first type is previewed through `propose_save`;
