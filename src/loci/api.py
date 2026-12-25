@@ -2085,10 +2085,12 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             continue
         try:
             fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
+        except (OSError, UnicodeDecodeError, ValueError):
             # A note that is gone, or one that is not UTF-8 (e.g. a stray binary
             # dropped into the vault), is skipped: one unreadable file must not
-            # hide every other open question.
+            # hide every other open question. The YAML parser raises ValueError
+            # (not YAMLError) for a value it cannot build, e.g. an impossible
+            # date like `added: 2026-02-30`, so that is caught here too.
             continue
         if not fm or not fm.get("uid"):
             continue
