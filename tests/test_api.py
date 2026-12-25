@@ -969,7 +969,7 @@ def test_read_meta_agent_instructions_returns_the_global_instructions(tmp_vault)
     assert not (tmp_vault / "meta" / "agent-instructions.md").exists()
     result = api.read_meta("agent-instructions")
     assert "Loci is my main long-term memory." in result
-    assert "Do not ask me first." in result
+    assert "Do not ask me first unless my Loci settings say to ask about conversations." in result
     assert "create a new type or relation" in result
 
 

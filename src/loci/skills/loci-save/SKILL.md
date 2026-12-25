@@ -248,7 +248,7 @@ Every save ends here, whichever path it took.
 ## Conversations
 
 Keep ONE `conversation` note per chat — create it after the first useful result, and update that
-same note by its ID after each decision, promise, or change of subject. Do not ask first.
+same note by its ID after each decision, promise, or change of subject. Do not ask first unless the Loci settings say to ask about conversations.
 
 ---
 
