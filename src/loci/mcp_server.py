@@ -782,6 +782,10 @@ def daily_summary() -> dict:
       read_at             the ISO timestamp the queue was read at; pass it back
                           to `clear_session_queue` as `as_of` so a transcript
                           recorded again mid-run survives the clear.
+      transcript_notes    {transcript path: note uid} — the conversation note a
+                          previous run already made for each transcript, so a
+                          chat recorded again keeps one note. Record a new
+                          mapping with `record_transcript_note`.
       last_success        the ISO timestamp of the last successful daily run,
                           or null when there has been none (record the end of
                           this run with `record_daily_run`).
@@ -857,6 +861,32 @@ def clear_session_queue(paths: list[str], as_of: str = None) -> dict:
     from loci.tools import session_queue
 
     return {"cleared": session_queue.clear(paths, as_of=as_of)}
+
+
+@mcp.tool()
+def record_transcript_note(path: str, uid: str) -> dict:
+    """
+    Record that the conversation note for a finished chat is the vault node
+    `uid`, so a chat that is recorded again on another day keeps ONE note
+    instead of getting a new one each run. This is the per-computer
+    transcript→note map the daily run reads back in `daily_summary`'s
+    `transcript_notes`.
+
+    The map is local machine state (beside config.yml, like the session queue),
+    not part of the vault, so this tool needs no vault and no confirmation.
+    Call it after you create (or update) the note for a transcript, with the
+    note's uid.
+
+    Args:
+        path: The transcript path, exactly as daily_summary returned it in
+              queued_transcripts.
+        uid:  The uid of the conversation note that holds (or now holds) this
+              transcript's summary.
+    """
+    from loci.tools import session_queue
+
+    session_queue.record_note(path, uid)
+    return {"path": str(path), "uid": str(uid)}
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))

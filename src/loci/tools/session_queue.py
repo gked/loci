@@ -9,11 +9,11 @@ queue lives beside config.yml (~/.config/loci/session-queue.jsonl), not in the
 vault: it is per-computer state (a transcript path is meaningless to another
 machine) and it must be recordable before a vault even exists.
 
-`record` is append-only and one line, so two hooks racing at the same instant
-still each get their own line and a crash between writes costs at most the line
-being appended. `clear` is the one rewrite; it and the append take the
-cross-platform lock (`session-queue.lock`, beside the queue) so a record that
-lands while a clear rewrites the file is not thrown away.
+`record` and `record_note` are append-only and one line each, so two hooks racing
+at the same instant still each get their own line and a crash between writes
+costs at most the line being appended. `clear` is the one rewrite; it and the
+appends all take the cross-platform lock (`session-queue.lock`, beside the
+queue) so a record that lands while a clear rewrites the file is not thrown away.
 """
 
 from __future__ import annotations
@@ -33,6 +33,7 @@ from loci.tools.vault_init import config_path
 log = logging.getLogger(__name__)
 
 QUEUE_FILENAME = "session-queue.jsonl"
+NOTES_FILENAME = "session-queue.notes.jsonl"
 LOCK_FILENAME = "session-queue.lock"
 LAST_SUCCESS_FILENAME = "session-queue.last-success"
 
@@ -53,11 +54,16 @@ def lock_path() -> Path:
     return config_path().parent / LOCK_FILENAME
 
 
+def notes_path() -> Path:
+    """The transcript→note map, beside the queue (per-computer, like the queue)."""
+    return config_path().parent / NOTES_FILENAME
+
+
 @contextmanager
 def _queue_lock():
     """Hold a cross-platform lock around the queue's read-modify-write (clear)
-    and its append (record), so a record that lands while a clear is rewriting
-    the file is not thrown away.
+    and its appends (record, record_note), so a record that lands while a clear
+    is rewriting the file is not thrown away.
 
     `filelock` takes flock on macOS/Linux and a byte-range lock on Windows, so
     the same code locks on every platform. It waits LOCK_TIMEOUT_S, then falls
@@ -181,6 +187,58 @@ def clear(paths: list[str], as_of: Optional[str] = None) -> int:
             kept.append(line)
         p.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
         return removed
+
+
+def _notes_lines() -> list[dict]:
+    """The transcript→note mappings, in recorded order, one {path, uid} each.
+    Tolerant of a missing map and of a line that is not valid JSON or lacks a
+    path or uid."""
+    p = notes_path()
+    if not p.is_file():
+        return []
+    out: list[dict] = []
+    for line in p.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        try:
+            data = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and data.get("path") is not None and data.get("uid") is not None:
+            out.append({"path": str(data["path"]), "uid": str(data["uid"])})
+    return out
+
+
+def note_for(path: str) -> Optional[str]:
+    """The uid of the conversation note already recorded for this transcript, or
+    None when there is none. A path recorded more than once returns its latest
+    mapping, so a retried run reuses the note it made on the first attempt."""
+    uid: Optional[str] = None
+    for entry in _notes_lines():
+        if entry["path"] == str(path):
+            uid = entry["uid"]
+    return uid
+
+
+def read_notes() -> dict:
+    """The whole transcript→note map as {path: uid}; a path mapped more than once
+    keeps its latest uid. This is `daily_summary`'s `transcript_notes`."""
+    out: dict = {}
+    for entry in _notes_lines():
+        out[entry["path"]] = entry["uid"]
+    return out
+
+
+def record_note(path: str, uid: str) -> Path:
+    """Append one transcript→note mapping. Returns the map file path. Like
+    `record`, it only appends, so it stays cheap and never rewrites the map."""
+    entry = {"path": str(path), "uid": str(uid)}
+    p = notes_path()
+    with _queue_lock():
+        p.parent.mkdir(parents=True, exist_ok=True)
+        with open(p, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    return p
 
 
 def last_success_path() -> Path:
