@@ -108,11 +108,13 @@ def test_an_empty_title_is_an_error(tmp_vault):
     assert api.propose_save(**{**GOOD, "title": "  "})["errors"]
 
 
-def test_a_duplicate_title_is_reported_with_the_existing_node(tmp_vault):
+def test_a_duplicate_title_is_surfaced_as_similar_not_a_refusal(tmp_vault):
     result = api.propose_save(**{**GOOD, "title": "Central Hub Topic"})
-    dup = result["duplicate"]
-    assert dup["uid"] == "hub00001"
-    assert result["errors"] == []          # a duplicate is a choice, not a failure
+    assert result["duplicate"] is None
+    assert [s["uid"] for s in result["similar"]] == ["hub00001"]
+    assert result["similar"][0]["title"] == "Central Hub Topic"
+    assert result["similar"][0]["type"] == "topic"
+    assert result["errors"] == []          # a similar title is a note, not a failure
 
 
 def test_no_duplicate_is_none(tmp_vault):
@@ -812,6 +814,16 @@ def test_a_duplicate_source_url_is_reported_under_a_different_title(tmp_vault):
     r = api.propose_save(type="bookmark", title="A different title", body="y",
                          extra_fields={"source_url": "https://example.com/a", "site_name": "ex", "subtype": "link"})
     assert r["duplicate"] and r["duplicate"]["uid"] == first["uid"]
+    assert r["similar"] == []          # a URL match is a refusal, not a title similarity
+
+
+def test_a_url_match_is_not_listed_as_similar_even_when_the_title_matches(tmp_vault):
+    first = api.save(type="bookmark", title="Same title", body="x",
+                     extra_fields={"source_url": "https://example.com/same", "site_name": "ex", "subtype": "link"})
+    r = api.propose_save(type="bookmark", title="same title", body="y",
+                         extra_fields={"source_url": "https://example.com/same", "site_name": "ex", "subtype": "link"})
+    assert r["duplicate"]["uid"] == first["uid"]
+    assert r["similar"] == []          # the node is the URL refusal, not a title-only similarity
 
 
 def test_an_unknown_type_never_looks_up_a_duplicate(tmp_vault):
@@ -837,14 +849,19 @@ def test_tag_advice_knows_the_subtype_and_the_relations(tmp_vault):
 
 def test_each_review_state_gets_its_own_instruction(tmp_vault, monkeypatch):
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
+    first = api.save(type="bookmark", title="Existing bookmark", body="x",
+                     extra_fields={"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"})
     clean = _call("propose_save", GOOD).structuredContent
-    dup = _call("propose_save", {**GOOD, "title": "Central Hub Topic"}).structuredContent
+    dup = _call("propose_save", {
+        "type": "bookmark", "title": "A different bookmark", "body": "y",
+        "extra_fields": {"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"},
+    }).structuredContent
     bad = _call("propose_save", {**GOOD, "extra_fields": {}}).structuredContent
     assert clean["message"] == server._REVIEW_SHOWN
     assert dup["message"] == server._REVIEW_SHOWN_DUPLICATE and "do not ask about the duplicate" in dup["message"].lower()
     assert bad["message"] == server._REVIEW_SHOWN_WITH_ERRORS and "once more" in bad["message"]
     # the gate's own advice ("ask the user whether to update...") would send the model to ask again in chat
-    assert dup["duplicate"]["uid"] == "hub00001" and "message" not in dup["duplicate"]
+    assert dup["duplicate"]["uid"] == first["uid"] and "message" not in dup["duplicate"]
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: False)
     out = _call("propose_save", GOOD).structuredContent
     assert out["message"] == server._REVIEW_UNSUPPORTED and "do not call write_vault" not in out["message"].lower()
@@ -897,9 +914,14 @@ def test_every_shown_message_that_can_be_followed_by_a_new_proposal_warns_about_
 
 def test_a_draft_that_is_a_duplicate_and_invalid_gets_the_errors_message(tmp_vault, monkeypatch):
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
-    out = _call("propose_save", {**GOOD, "title": "Central Hub Topic", "extra_fields": {}}).structuredContent
+    first = api.save(type="document", title="Existing", body="x",
+                     extra_fields={"source_url": "https://example.com/dup-invalid", "status": "evergreen", "subtype": "note"})
+    out = _call("propose_save", {
+        "type": "document", "title": "Another", "body": "y",
+        "extra_fields": {"source_url": "https://example.com/dup-invalid"},
+    }).structuredContent
     assert out["message"] == server._REVIEW_SHOWN_WITH_ERRORS
-    assert out["duplicate"]["uid"] == "hub00001" and "message" not in out["duplicate"]
+    assert out["duplicate"]["uid"] == first["uid"] and "message" not in out["duplicate"]
 
 
 def test_the_russian_skill_says_the_same_about_the_save_flow():
