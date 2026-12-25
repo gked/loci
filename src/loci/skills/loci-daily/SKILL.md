@@ -88,23 +88,18 @@ up. `loci__daily_summary` only reads the queue; it never clears it.
 
 ## Step 4 — Apply the stored edits
 
-For each entry in `stored_edits`, apply the edit the user already typed, then
-clear the review item. The edit was stored by the user in the web app, so it is
-their instruction — you are applying it, not deciding it.
+Call `loci__apply_stored_edits()`. It applies the edits the user stored in the
+web app, correctly, as one commit per edit group: it reuses or creates ONE
+entity per name and re-points the old relation edges, patches a type change, and
+resolves each review item it applies. These are decisions the user already
+stored, so it needs no `user_confirmed`.
 
-- `item.item == "task"` and `item.edit` is text — apply the change to the note
-  (its fields or body) with `loci__patch_vault`.
-- `item.item == "node"` and `item.edit` is `{"type": ...}` — change the note's
-  type with `loci__patch_vault`.
-- `item.item == "relation"` and `item.edit` is `{"entity": <name>}` — save the
-  new entity with `loci__write_vault` (following Step 5), then link the note to
-  it with `loci__patch_vault`.
-
-After each edit is applied, clear that item: call `loci__resolve_review_item`
-with `path=<uid>`, the stored `item`, and `user_confirmed=true`. Pass
-`user_confirmed=true` because the edit itself is the user's stored "yes". Read
-the note first (`loci__read_vault`) when the stored `item` no longer matches;
-pass the item exactly as stored.
+For each entry it returns under `unapplied` (a raw-text edit the tool does not
+apply), apply the edit as a prose edit to the note's body with
+`loci__patch_vault`, then clear its review item with `loci__resolve_review_item`
+(`path=<uid>`, the stored `item`, `user_confirmed=true`) — the edit itself is
+the user's stored "yes". Read the note first (`loci__read_vault`) when the
+stored `item` no longer matches; pass the item exactly as stored.
 
 ---
 
