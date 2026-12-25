@@ -1526,6 +1526,7 @@ def save_asset(
     published_at: str = None,
     language: str = None,
     allow_duplicate: bool = False,
+    ctx: Context = None,
 ) -> dict:
     """
     Save a new binary/rich-file asset with its vault proxy node.
@@ -1547,6 +1548,12 @@ def save_asset(
     decodes to text) is refused outside an approved batch when the `document` rule
     is ask-first or `review_before_save` is on; write it with propose_save and
     write_vault so the user reviews it.
+
+    When the `document` rule is automatic, the first such document-from-text save from
+    each app returns the one-time automatic-saving notice instead of writing:
+    `{"notice": <text>, "shown": false}` — show that text and call again to write it.
+    It fires once per computer, per app and per version, and not for a batch save or
+    for a file written from source_path.
 
     Choosing the right mode:
     - Use source_path whenever the file exists on disk. The server reads it
@@ -1595,6 +1602,7 @@ def save_asset(
             return {"error": "Provide either source_path or content, not both."}
         content_bytes = None
         source_path_arg = None
+        document_from_text = False
         if source_path is not None:
             if not Path(source_path).is_absolute():
                 return {"error": "source_path must be an absolute path."}
@@ -1604,13 +1612,25 @@ def save_asset(
                 normalized = content.replace('-', '+').replace('_', '/')
                 content_bytes = _base64.b64decode(normalized, validate=True)
                 # Base64 is no proof of binary: encoded text is still a note written from text.
-                if (node_type == "document" and _is_text(content_bytes, mime_type, format)
+                document_from_text = node_type == "document" and _is_text(content_bytes, mime_type, format)
+                if (document_from_text
                         and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
                     return dict(_DOCUMENT_FROM_TEXT)
             else:
                 content_bytes = content.encode("utf-8")
+                document_from_text = node_type == "document"
         else:
             return {"error": "Provide either source_path or content."}
+        if (document_from_text
+                and not review_gate.type_requires_review("document", subtype or "note")
+                and not review_gate.batch_open()):
+            # The first automatic note written through save_asset explains the change, as
+            # write_vault does for an automatic note; the agent shows it and calls again.
+            app = _client_name(ctx) or "unknown"
+            version = vault.app_version()
+            if not notice_state.is_shown(app, version):
+                notice_state.mark_shown(app, version)
+                return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
         return vault.save_asset(
             content=content_bytes,
             source_path=source_path_arg,

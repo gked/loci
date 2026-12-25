@@ -22,7 +22,7 @@ import pytest
 from loci import api as vault
 from loci import mcp_server as server
 from loci import review_gate
-from loci.mcp_server import write_vault
+from loci.mcp_server import save_asset, write_vault
 from loci.tools import notice_state
 
 AUTOMATIC = dict(
@@ -62,6 +62,25 @@ def test_the_first_automatic_save_returns_a_notice_and_writes_nothing_then_the_s
     second = write_vault(**AUTOMATIC, ctx=ctx)
     assert second.get("uid")
     assert [n["title"] for n in server.search_vault("Automatic notice note")] == ["Automatic notice note"]
+
+
+def test_the_first_automatic_document_from_text_save_asset_returns_the_notice_then_the_second_writes(tmp_vault):
+    """save_asset writes a text document as a note, so an automatic document type must
+    get the same one-time notice write_vault's automatic saves do: the first call
+    shows the notice and writes nothing, the second writes."""
+    ctx = _ctx("assetapp")
+    args = dict(format="md", mime_type="text/markdown", title="Automatic asset note",
+                content="# hi", node_type="document")
+
+    first = save_asset(**args, ctx=ctx)
+
+    assert first == {"notice": server._AUTOMATIC_SAVING_NOTICE, "shown": False}
+    assert server.search_vault("Automatic asset note") == []      # nothing was written
+    assert notice_state.is_shown("assetapp", vault.app_version()) is True
+
+    second = save_asset(**args, ctx=ctx)
+    assert second.get("uid")
+    assert [n["title"] for n in server.search_vault("Automatic asset note")] == ["Automatic asset note"]
 
 
 def test_an_ask_first_type_still_raises_review_and_does_not_trigger_the_notice(tmp_vault):
