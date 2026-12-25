@@ -1497,9 +1497,10 @@ def save_asset(
 
     Provide either source_path OR content — not both.
 
-    Not for notes: with review before save on, a `document` whose inline content is
-    text (plain, or base64 that decodes to text) is refused outside an approved
-    batch; write it with propose_save and write_vault so the user reviews it.
+    Not for notes: a `document` whose inline content is text (plain, or base64 that
+    decodes to text) is refused outside an approved batch when the `document` rule
+    is ask-first or `review_before_save` is on; write it with propose_save and
+    write_vault so the user reviews it.
 
     Choosing the right mode:
     - Use source_path whenever the file exists on disk. The server reads it
