@@ -4,6 +4,7 @@ import { VaultRail } from "./components/VaultRail.jsx";
 import { VaultIndex } from "./components/VaultIndex.jsx";
 import { NodeDetail } from "./components/NodeDetail.jsx";
 import { GraphView } from "./components/GraphView.jsx";
+import { ReviewList } from "./components/ReviewList.jsx";
 import { CommandPalette } from "./components/CommandPalette.jsx";
 import { useI18n } from "./lib/I18nProvider.jsx";
 import { getNodes, getNode, getNodeNeighbors, getRecentNodes, getGraph, getTypes } from "./lib/api.js";
@@ -288,6 +289,10 @@ export default function App() {
           <div style={{ flex: 1, display: "grid", placeItems: "center", background: "var(--t-bg)" }}>
             <span className="tel">{t("loading topology…")}</span>
           </div>
+        )}
+
+        {section === "review" && (
+          <ReviewList/>
         )}
 
         {section === "settings" && (

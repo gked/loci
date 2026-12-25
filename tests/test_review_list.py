@@ -1,0 +1,1248 @@
+"""
+Tests for the shared review-list logic in `api.py`: `review_list` (flatten,
+deduplicate, order, page) and `apply_review_answer` (the answer mapping, one
+undoable commit per note). Both the web page and the chat card will call these.
+"""
+
+import json
+
+import pytest
+
+from loci import api as vault_api
+from loci import mcp_server as server
+from loci.tools import vault_history
+
+
+@pytest.fixture(autouse=True)
+def history_on(monkeypatch):
+    """Every write under test is a commit, so each answer is one undoable change
+    and the results carry a `commit` hash."""
+    monkeypatch.setenv("LOCI_VAULT_HISTORY", "1")
+    vault_history.set_source("api")
+    vault_history._stat_cache.clear()
+    vault_history._last_error.clear()
+    vault_history._last_walk.clear()
+    yield
+    vault_history.set_source("api")
+
+
+def _save(title, type="document", relations=None, needs_user_review=None, extra=None, allow_duplicate=False):
+    """Save a note through the real write path; assert it was written, not
+    refused by validation."""
+    extra = dict(extra or {})
+    if type == "document":
+        extra.setdefault("status", "draft")
+        extra.setdefault("subtype", "note")
+    elif type == "task":
+        extra.setdefault("status", "todo")
+        extra.setdefault("subtype", "chore")
+    elif type == "entity":
+        extra.setdefault("subtype", "person")
+    if needs_user_review:
+        extra["needs_user_review"] = needs_user_review
+    result = vault_api.save(
+        type=type,
+        title=title,
+        body=f"Body for {title}.",
+        relations=relations or [],
+        extra_fields=extra or None,
+        allow_duplicate=allow_duplicate,
+    )
+    assert "errors" not in result, result
+    return result
+
+
+def _rel_item(uid, reason, added):
+    return {"item": "relation", "uid": uid, "reason": reason, "added": added}
+
+
+def _dup_item(uid, reason, added):
+    return {"item": "duplicate", "uid": uid, "reason": reason, "added": added}
+
+
+def _task_item(reason, added):
+    return {"item": "task", "reason": reason, "added": added}
+
+
+def _node_item(reason, added):
+    return {"item": "node", "reason": reason, "added": added}
+
+
+def _entity(title, allow_duplicate=False):
+    return _save(
+        title,
+        type="entity",
+        extra={"subtype": "person"},
+        allow_duplicate=allow_duplicate,
+    )
+
+
+# ---------------------------------------------------------------------------
+# review_list
+# ---------------------------------------------------------------------------
+
+def test_review_list_flattens_and_dedupes(tmp_vault):
+    matt = _entity("Matt Miller")
+    call = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+    followup = _save(
+        "Pricing Follow-up",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-21")],
+    )
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 3          # relation (deduped to one), task, node
+    assert result["offset"] == 0
+    assert result["limit"] == 5
+    assert result["next_offset"] is None
+
+    by_kind = {e["kind"]: e for e in result["entries"]}
+
+    relation = by_kind["relation"]
+    assert relation["reason"] == "only first name 'Matt'"
+    assert relation["target"] == {
+        "uid": matt["uid"],
+        "title": "Matt Miller",
+        "type": "entity",
+        "subtype": "person",
+    }
+    assert relation["answers"] == ["Yes", "Another <type>", "Remove the link", "Someone else"]
+    note_uids = {n["uid"] for n in relation["notes"]}
+    assert note_uids == {call["uid"], followup["uid"]}   # two notes, one question
+
+    assert by_kind["task"]["answers"] == ["Yes, keep", "Edit", "Delete"]
+    assert by_kind["node"]["answers"] == ["Yes, it is this type", "Change type", "Delete"]
+
+
+def test_review_list_carries_the_question_and_note_type_per_kind(tmp_vault):
+    """Each entry carries the question its kind asks, and the target/note `type`
+    and `subtype` the surfaces render alongside the title — so a `node` entry's
+    note is concrete."""
+    matt = _entity("Matt Miller")
+    _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+    original = _save("The Original", type="document")
+    _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    by_kind = {e["kind"]: e for e in vault_api.review_list()["entries"]}
+
+    assert by_kind["relation"]["question"] == "What does it belong to?"
+    assert by_kind["duplicate"]["question"] == "Do I already have it?"
+    assert by_kind["task"]["question"] == "Do you want this task or project?"
+    assert by_kind["node"]["question"] == "Do you want to keep this note?"
+
+    assert by_kind["relation"]["target"]["type"] == "entity"
+    assert by_kind["relation"]["target"]["subtype"] == "person"
+    assert by_kind["duplicate"]["target"]["type"] == "document"
+    assert by_kind["task"]["notes"][0]["type"] == "task"
+    assert by_kind["task"]["notes"][0]["subtype"] == "chore"
+    assert by_kind["node"]["notes"][0]["type"] == "document"
+    assert by_kind["node"]["notes"][0]["subtype"] == "note"
+
+
+def test_node_question_is_neutral_for_a_non_task_or_project_note(tmp_vault):
+    """A `node` item on a note that is not a task/project — an entity the agent
+    was unsure about — asks the neutral question and carries the note's subtype,
+    so a person surfaces as "person · entity" rather than just "entity"."""
+    _save("Some Person", type="entity", needs_user_review=[_node_item("is this a person?", "2026-12-18")])
+
+    entry = vault_api.review_list()["entries"][0]
+
+    assert entry["kind"] == "node"
+    assert entry["question"] == "Do you want to keep this note?"
+    assert entry["notes"][0]["type"] == "entity"
+    assert entry["notes"][0]["subtype"] == "person"
+    # The plain-text fallback renders the subtype alongside the type.
+    assert "person · entity" in server._review_list_text(vault_api.review_list())
+
+
+def test_node_question_stays_task_project_for_a_task_or_project_note(tmp_vault):
+    """A `node` item on a project (or task) note still asks the task/project
+    question, not the neutral one."""
+    _save("Atlas", type="project", extra={"status": "active"},
+          needs_user_review=[_node_item("is this a project?", "2026-12-18")])
+
+    entry = vault_api.review_list()["entries"][0]
+
+    assert entry["kind"] == "node"
+    assert entry["question"] == "Do you want this task or project?"
+    assert entry["notes"][0]["type"] == "project"
+
+
+def test_task_items_never_merge_across_notes(tmp_vault):
+    """Two notes each carrying a `task` item with the same reason are two
+    entries, and deleting one removes only that note."""
+    one = _save("Task One", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    two = _save("Task Two", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    tasks = [e for e in vault_api.review_list()["entries"] if e["kind"] == "task"]
+
+    assert len(tasks) == 2
+    for entry in tasks:
+        assert len(entry["notes"]) == 1          # each note's item is its own entry
+    assert {e["notes"][0]["title"] for e in tasks} == {"Task One", "Task Two"}
+
+    # Delete one entry; only that note goes, the other keeps its item.
+    target = next(e for e in tasks if e["notes"][0]["title"] == "Task One")
+    other = next(e for e in tasks if e["notes"][0]["title"] == "Task Two")
+    result = vault_api.apply_review_answer(
+        "task", None, "Delete", [target["notes"][0]["uid"]], "user said 'maybe'"
+    )
+    assert result["deleted"] is True
+    fm, _ = _frontmatter(other["notes"][0]["uid"])
+    assert fm["needs_user_review"][0]["item"] == "task"
+
+
+def test_review_list_orders_referenced_items_first(tmp_vault):
+    matt = _entity("Matt Miller")
+    jane = _entity("Jane Doe")
+
+    # Two notes share one question about Matt; a third note links to Matt for real.
+    _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+    _save(
+        "Pricing Follow-up",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-21")],
+    )
+    _save("Matt's Bio", relations=[{"uid": matt["uid"], "type": "mentions"}])
+    # Jane is referenced by nobody else.
+    _save(
+        "Coffee with Jane",
+        relations=[{"uid": jane["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(jane["uid"], "first name 'Jane'", "2026-12-22")],
+    )
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    entries = vault_api.review_list()["entries"]
+
+    # Matt's target is used by another note, so its question comes first. The
+    # unreferenced items follow by `added`: node, task, then the Jane relation.
+    assert entries[0]["target"]["uid"] == matt["uid"]
+    assert [e["kind"] for e in entries[1:]] == ["node", "task", "relation"]
+
+
+def test_a_node_item_other_notes_use_sorts_before_an_unused_relation(tmp_vault):
+    """A project with a `node` item that three notes link to sorts before a
+    relation item with no links — the reference count orders every kind."""
+    proj = _save(
+        "Atlas",
+        type="project",
+        extra={"status": "active"},
+        needs_user_review=[_node_item("is this a project?", "2026-12-18")],
+    )
+    for i in range(3):
+        _save(f"Atlas Link {i}", relations=[{"uid": proj["uid"], "type": "relates-to"}])
+    matt = _entity("Matt Miller")
+    _save(
+        "Coffee with Matt",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    entries = vault_api.review_list()["entries"]
+
+    assert [e["kind"] for e in entries] == ["node", "relation"]
+    assert entries[0]["notes"][0]["uid"] == proj["uid"]
+
+
+def test_review_list_pages(tmp_vault):
+    for i in range(6):
+        _save(f"Task {i}", type="task", needs_user_review=[_task_item(f"maybe {i}", "2026-12-19")])
+
+    page1 = vault_api.review_list(offset=0, limit=5)
+    assert page1["total"] == 6
+    assert len(page1["entries"]) == 5
+    assert page1["next_offset"] == 5
+
+    page2 = vault_api.review_list(offset=5, limit=5)
+    assert len(page2["entries"]) == 1
+    assert page2["next_offset"] is None
+
+
+def test_review_list_rejects_bad_page_args(tmp_vault):
+    with pytest.raises(ValueError):
+        vault_api.review_list(offset=-1)
+    with pytest.raises(ValueError):
+        vault_api.review_list(limit=0)
+
+
+def test_review_list_skips_a_non_utf8_file(tmp_vault):
+    """One non-UTF-8 .md file must not hide every other open question: the walk
+    skips it and lists the readable notes."""
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    # A .md whose bytes are not valid UTF-8, dropped straight into the vault.
+    (tmp_vault / "binary-note.md").write_bytes(b"\xff\xfe\x00\x01not text")
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    assert result["entries"][0]["kind"] == "task"
+    assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
+
+
+def test_review_list_skips_a_non_list_relations_field(tmp_vault):
+    """A hand-edited `relations: 5` (not a list) must not crash the walk: the
+    relation scan is skipped and the other open questions still list."""
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    (tmp_vault / "bad-relations.md").write_text(
+        "---\n"
+        "uid: bad00001\n"
+        "type: document\n"
+        "subtype: note\n"
+        "title: Hand-edited relations\n"
+        "relations: 5\n"
+        "---\n\n"
+        "Body.\n",
+        encoding="utf-8",
+    )
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    assert result["entries"][0]["kind"] == "task"
+    assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
+
+
+def test_review_list_skips_an_impossible_date(tmp_vault):
+    """An impossible YAML date (`added: 2026-02-30`) parses to a ValueError, not a
+    YAMLError; the walk must skip that file too, not crash the whole list."""
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    (tmp_vault / "bad-date.md").write_text(
+        "---\n"
+        "uid: 0bad0001\n"
+        "type: document\n"
+        "subtype: note\n"
+        "title: Impossible date\n"
+        "needs_user_review:\n"
+        "  - item: task\n"
+        "    reason: user said 'maybe'\n"
+        "    added: 2026-02-30\n"
+        "---\n\n"
+        "Body.\n",
+        encoding="utf-8",
+    )
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    assert result["entries"][0]["kind"] == "task"
+    assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
+
+
+def test_review_list_text_fallback_includes_uids(tmp_vault):
+    """The plain-text fallback carries the note and target uids, so the agent can
+    apply an answer from the text list alone (not only from the card)."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert matt["uid"] in text          # the target uid
+    assert note["uid"] in text          # the note uid
+    assert "target uid" in text
+    assert "note " in text
+
+
+def test_review_list_text_includes_the_question_and_types(tmp_vault):
+    """The plain-text fallback shows the question and both the target's and the
+    note's type, so an agent reading only text still sees what it is asking."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert "What does it belong to?" in text
+    assert "entity" in text            # the target's type
+    assert "document" in text          # the note's type
+
+
+def test_review_list_text_quotes_the_reason_exactly(tmp_vault):
+    """The plain-text list prints the reason JSON-quoted, whitespace and newlines
+    intact, so the agent passes it back verbatim and the server's match holds."""
+    reason = "  keep this\nline two  "
+    _save("Exact reason", type="task", needs_user_review=[_task_item(reason, "2026-12-19")])
+
+    entry = vault_api.review_list()["entries"][0]
+    text = server._review_list_text(vault_api.review_list())
+
+    assert entry["reason"] == reason                 # the reason round-trips verbatim
+    assert json.dumps(reason, ensure_ascii=False) in text
+
+
+# ---------------------------------------------------------------------------
+# apply_review_answer — relation
+# ---------------------------------------------------------------------------
+
+def test_relation_yes_keeps_the_link(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'"
+    )
+
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "relation"
+    assert result["notes"][0]["remaining"] == 0
+    # The relation edge stays, and the item is gone.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+    assert "needs_user_review" not in fm
+
+
+def test_relation_remove_link_drops_edge_and_item(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    before = len(vault_api.history(note["uid"]))
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Remove the link", [note["uid"]], "only first name 'Matt'"
+    )
+
+    assert result["unlinked"] is True
+    assert result["from"] == matt["uid"]
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == []
+    assert "needs_user_review" not in fm
+    # One commit, undoable.
+    assert len(vault_api.history(note["uid"])) == before + 1
+    lc = vault_api.last_change()
+    assert lc["undoable"] is True
+    assert lc["subject"].startswith("Remove review relation")
+
+    vault_api.undo_last_change(lc["commit"])
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_remove_link_is_one_commit_across_all_notes(tmp_vault):
+    """Three notes sharing one relation question: answering "Remove the link"
+    once makes one commit, and one undo_last_change restores all three."""
+    matt = _entity("Matt Miller")
+    notes = [
+        _save(
+            title,
+            relations=[{"uid": matt["uid"], "type": "relates-to"}],
+            needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+        )
+        for title in ("Pricing Call", "Pricing Follow-up", "Pricing Recap")
+    ]
+    note_uids = [n["uid"] for n in notes]
+
+    before = {uid: len(vault_api.history(uid)) for uid in note_uids}
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Remove the link", note_uids, "only first name 'Matt'"
+    )
+
+    assert result["unlinked"] is True
+    assert set(result["note_uids"]) == set(note_uids)
+    for uid in note_uids:
+        fm, _ = _frontmatter(uid)
+        assert fm.get("relations") == []
+        assert "needs_user_review" not in fm
+
+    # Exactly one new commit, covering every note.
+    lc = vault_api.last_change()
+    assert lc["undoable"] is True
+    assert lc["subject"].startswith("Remove review relation")
+    assert len(lc["files"]) == len(note_uids)
+    for uid in note_uids:
+        assert len(vault_api.history(uid)) == before[uid] + 1
+
+    vault_api.undo_last_change(lc["commit"])
+    for uid in note_uids:
+        fm, _ = _frontmatter(uid)
+        assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+        assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_another_returns_candidates_without_writing(tmp_vault):
+    matt = _entity("Matt Miller")
+    matt_again = _entity("Matt Miller", allow_duplicate=True)
+    matt_smith = _entity("Matt Smith")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert matt_again["uid"] in uids
+    assert matt_smith["uid"] in uids
+    assert matt["uid"] not in uids       # the target itself is not a candidate
+    # No write: the item is still there.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_another_lists_same_type_nodes_not_only_entities(tmp_vault):
+    """A relation "Another <type>" answer lists other nodes of the SAME type as
+    the target: a project target lists other projects, not just entities."""
+    proj = _save("Atlas", type="project", extra={"status": "active"})
+    proj_again = _save("Atlas", type="project", extra={"status": "active"}, allow_duplicate=True)
+    note = _save(
+        "Atlas Plan",
+        relations=[{"uid": proj["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(proj["uid"], "only first name 'Atlas'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", proj["uid"], "Another <type>", [note["uid"]], "only first name 'Atlas'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert proj_again["uid"] in uids
+    assert proj["uid"] not in uids       # the target itself is not a candidate
+    assert all(c["type"] == "project" for c in result["candidates"])
+    # No write: the item is still there.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_another_lists_only_the_targets_subtype(tmp_vault):
+    """A `person` target lists only other `person` entities — not an
+    `organization` sharing a first word."""
+    matt = _entity("Matt Miller")                     # subtype person
+    matt_smith = _entity("Matt Smith")                # subtype person → candidate
+    matt_co = _save("Matt Corporation", type="entity", extra={"subtype": "organization"})
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert matt_smith["uid"] in uids
+    assert matt_co["uid"] not in uids                # same first word, wrong subtype
+    assert matt["uid"] not in uids                   # the target itself
+
+
+def test_review_list_text_fills_the_answer_with_the_target_subtype(tmp_vault):
+    """The plain-text answer label says "Another person", not "Another entity",
+    when the target has a subtype."""
+    matt = _entity("Matt Miller")                     # subtype person
+    _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert "Another person" in text
+    assert "Another entity" not in text
+
+
+def test_relation_another_does_not_offer_the_note_itself(tmp_vault):
+    """A note whose own type/name match the target must not be offered as its own
+    replacement: a relation cannot be re-pointed at the note carrying it."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Matt Smith",
+        type="entity",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra=None
+    )
+
+    uids = {c["uid"] for c in result["candidates"]}
+    assert matt["uid"] not in uids       # the target itself
+    assert note["uid"] not in uids       # the note asking the question
+
+
+def test_relation_yes_refuses_a_self_link(tmp_vault):
+    """A relation "Yes" `extra` equal to the note's own uid is a self-link and is
+    refused before any write."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    with pytest.raises(ValueError, match="different note"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra=note["uid"]
+        )
+    # Nothing was changed.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_another_with_extra_stores_the_typed_name(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'", extra="New Name"
+    )
+
+    assert result["stored_edit"] is True
+    assert result["edit"] == {"entity": "New Name"}
+    assert "candidates" not in result
+    fm, _ = _frontmatter(note["uid"])
+    items = fm["needs_user_review"]
+    assert items[0]["item"] == "relation"
+    assert items[0]["edit"] == {"entity": "New Name"}
+    # Nothing re-linked yet: the daily run creates the entity and links it.
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+
+
+def test_relation_yes_with_extra_relinks(tmp_vault):
+    matt = _entity("Matt Miller")
+    matt_again = _entity("Matt Miller", allow_duplicate=True)
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra=matt_again["uid"]
+    )
+
+    assert result["relinked"] is True
+    assert result["to"] == matt_again["uid"]
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt_again["uid"], "type": "relates-to"}]
+    assert "needs_user_review" not in fm
+
+
+def test_relation_yes_with_extra_does_not_duplicate_an_existing_link(tmp_vault):
+    """A "Yes" + replacement that re-points an edge to a target the note already
+    links to must write that link once, not twice."""
+    matt = _entity("Matt Miller")
+    matt_again = _entity("Matt Miller", allow_duplicate=True)
+    note = _save(
+        "Pricing Call",
+        relations=[
+            {"uid": matt["uid"], "type": "relates-to"},
+            {"uid": matt_again["uid"], "type": "relates-to"},
+        ],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra=matt_again["uid"]
+    )
+
+    assert result["relinked"] is True
+    assert result["to"] == matt_again["uid"]
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt_again["uid"], "type": "relates-to"}]
+    assert "needs_user_review" not in fm
+
+
+def test_relation_yes_extra_must_be_an_existing_uid(tmp_vault):
+    """A relation "Yes" `extra` is a replacement target: refuse anything that is
+    not the 8-hex uid of an existing note."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    with pytest.raises(ValueError, match="8-hex uid"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra="not a uid"
+        )
+    with pytest.raises(ValueError, match="8-hex uid"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra="deadbeef"
+        )
+    # Nothing was changed.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
+def test_relation_someone_else_stores_the_entity_name(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Someone else", [note["uid"]], "only first name 'Matt'", extra="Matt Jones"
+    )
+
+    assert result["stored_edit"] is True
+    assert result["edit"] == {"entity": "Matt Jones"}
+    fm, _ = _frontmatter(note["uid"])
+    items = fm["needs_user_review"]
+    assert items[0]["item"] == "relation"
+    assert items[0]["edit"] == {"entity": "Matt Jones"}
+    # Nothing re-linked yet: the daily run creates the entity and links it.
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+
+
+def test_relation_someone_else_refuses_empty_text(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    with pytest.raises(ValueError, match="needs the new entity's name"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Someone else", [note["uid"]], "only first name 'Matt'", extra="   "
+        )
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+# ---------------------------------------------------------------------------
+# apply_review_answer — duplicate
+# ---------------------------------------------------------------------------
+
+def test_duplicate_keep_both_resolves(tmp_vault):
+    original = _save("The Original", type="document")
+    note = _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Keep both", [note["uid"]], "a note with this title already exists"
+    )
+
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "duplicate"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_duplicate_merge_is_now_an_unknown_answer(tmp_vault):
+    """"Merge" is deferred: it is no longer an answer, so answering "Merge" is
+    refused as unknown and nothing is written — the duplicate note and its
+    review item stay put."""
+    original = _save("The Original", type="document")
+    note = _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+    before = len(vault_api.history(original["uid"]))
+
+    with pytest.raises(ValueError, match="Unknown answer"):
+        vault_api.apply_review_answer(
+            "duplicate", original["uid"], "Merge", [note["uid"]], "a note with this title already exists"
+        )
+
+    # Nothing changed: both notes survive and the duplicate's review item is intact.
+    vault_api.get(original["uid"])
+    raw = vault_api.get(note["uid"])
+    assert raw.count("Body for The Original.") == 1
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "duplicate"
+    assert len(vault_api.history(original["uid"])) == before
+
+
+def test_duplicate_update_existing_is_unknown(tmp_vault):
+    """"Update the existing note" is not an answer: only "Keep both" is offered."""
+    original = _save("The Original", type="document")
+    note = _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer(
+            "duplicate", original["uid"], "Update the existing note", [note["uid"]],
+            "a note with this title already exists",
+        )
+
+
+# ---------------------------------------------------------------------------
+# apply_review_answer — task and node
+# ---------------------------------------------------------------------------
+
+def test_task_yes_keep_resolves(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer("task", None, "Yes, keep", [note["uid"]], "user said 'maybe'")
+
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "task"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_task_yes_keep_resolves_all_same_key_items(tmp_vault):
+    """A note with two task items sharing kind+reason (different dates) is one
+    entry; "Yes, keep" removes both in the one commit, not just the first."""
+    note = _save(
+        "Send the plan",
+        type="task",
+        needs_user_review=[
+            _task_item("user said 'maybe'", "2026-12-18"),
+            _task_item("user said 'maybe'", "2026-12-19"),
+        ],
+    )
+
+    entries = vault_api.review_list()["entries"]
+    assert len(entries) == 1
+    assert entries[0]["kind"] == "task"
+    assert len(entries[0]["notes"]) == 1
+
+    result = vault_api.apply_review_answer("task", None, "Yes, keep", [note["uid"]], "user said 'maybe'")
+
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "task"
+    assert result["notes"][0]["removed_count"] == 2
+    assert result["notes"][0]["remaining"] == 0
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_task_delete_removes_the_note(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer("task", None, "Delete", [note["uid"]], "user said 'maybe'")
+
+    assert result["deleted"] is True
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(note["uid"])
+
+
+def test_task_edit_stores_and_keeps_the_item(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'", extra="move it to Monday"
+    )
+
+    assert result["stored_edit"] is True
+    assert result["edit"] == "move it to Monday"
+    fm, _ = _frontmatter(note["uid"])
+    items = fm["needs_user_review"]
+    assert items[0]["item"] == "task"
+    assert items[0]["edit"] == "move it to Monday"
+
+
+def test_task_edit_refuses_empty_text(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    with pytest.raises(ValueError, match="needs the edit text"):
+        vault_api.apply_review_answer(
+            "task", None, "Edit", [note["uid"]], "user said 'maybe'", extra=""
+        )
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_node_yes_resolves(tmp_vault):
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    result = vault_api.apply_review_answer("node", None, "Yes, it is this type", [note["uid"]], "is this a document?")
+
+    assert result["resolved"] is True
+    assert result["notes"][0]["removed"]["item"] == "node"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_node_change_type_stores_type_and_keeps_the_item(tmp_vault):
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    result = vault_api.apply_review_answer(
+        "node", None, "Change type", [note["uid"]], "is this a document?", extra="project"
+    )
+
+    assert result["stored_edit"] is True
+    assert result["edit"] == {"type": "project"}
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["edit"] == {"type": "project"}
+
+
+def test_node_change_type_refuses_empty_text(tmp_vault):
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    with pytest.raises(ValueError, match="needs the new type"):
+        vault_api.apply_review_answer(
+            "node", None, "Change type", [note["uid"]], "is this a document?", extra="   "
+        )
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_node_delete_removes_the_note(tmp_vault):
+    """A node-item "Delete" removes exactly that note, like a task Delete."""
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    result = vault_api.apply_review_answer(
+        "node", None, "Delete", [note["uid"]], "is this a document?"
+    )
+
+    assert result["deleted"] is True
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(note["uid"])
+
+
+def test_node_edit_is_no_longer_an_answer(tmp_vault):
+    """"Edit" left the node answer list; "Change type" is the type edit."""
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer(
+            "node", None, "Edit", [note["uid"]], "is this a document?", extra="fix the date"
+        )
+
+
+# ---------------------------------------------------------------------------
+# apply_review_answer — store_edit=False (the MCP/agent path)
+# ---------------------------------------------------------------------------
+
+def test_store_edit_false_task_edit_returns_an_apply_instruction(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'",
+        extra="move it to Monday", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == "move it to Monday"
+    assert result["note_uids"] == [note["uid"]]
+    assert result["kind"] == "task"
+    assert result["target_uid"] is None
+    assert "stored_edit" not in result
+    assert "message" in result
+    # Each note carries every matching item (with `added`) for resolve_review_item.
+    assert len(result["notes"]) == 1
+    n = result["notes"][0]
+    assert n["uid"] == note["uid"]
+    assert n["path"].endswith(".md")
+    assert len(n["items"]) == 1
+    assert n["items"][0]["item"] == "task"
+    assert n["items"][0]["reason"] == "user said 'maybe'"
+    assert n["items"][0]["added"] == "2026-12-19"
+    # Nothing was stored: the item is unchanged and unresolved.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "task"
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_notes_let_the_agent_resolve_without_rereading(tmp_vault):
+    """The returned note item matches what resolve_review_item needs, so the
+    agent can resolve the question with exactly that item — no re-read."""
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'",
+        extra="move it to Monday", store_edit=False,
+    )
+
+    item = result["notes"][0]
+    resolved = vault_api.resolve_review_item(item["path"], item["items"][0], user_confirmed=True)
+
+    assert resolved["uid"] == note["uid"]
+    assert resolved["removed"]["item"] == "task"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_store_edit_false_task_edit_returns_every_same_key_item(tmp_vault):
+    """A note carrying two same-key task items (same reason, different dates)
+    returns both in the note's `items`, so the agent can resolve each one and the
+    question does not reappear after resolving only the first."""
+    note = _save(
+        "Send the plan",
+        type="task",
+        needs_user_review=[
+            _task_item("user said 'maybe'", "2026-12-19"),
+            _task_item("user said 'maybe'", "2026-12-20"),
+        ],
+    )
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'",
+        extra="move it to Monday", store_edit=False,
+    )
+
+    assert len(result["notes"]) == 1
+    n = result["notes"][0]
+    assert len(n["items"]) == 2
+    assert {item["added"] for item in n["items"]} == {"2026-12-19", "2026-12-20"}
+    # Nothing was stored: both items are unchanged and unresolved.
+    fm, _ = _frontmatter(note["uid"])
+    assert len(fm["needs_user_review"]) == 2
+
+    # Resolving each returned item empties the note's needs_user_review.
+    for item in n["items"]:
+        vault_api.resolve_review_item(n["path"], item, user_confirmed=True)
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_store_edit_false_node_change_type_returns_an_apply_instruction(tmp_vault):
+    note = _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    result = vault_api.apply_review_answer(
+        "node", None, "Change type", [note["uid"]], "is this a document?",
+        extra="project", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == {"type": "project"}
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_relation_someone_else_returns_an_apply_instruction(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Someone else", [note["uid"]], "only first name 'Matt'",
+        extra="Matt Jones", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == {"entity": "Matt Jones"}
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_relation_another_returns_an_apply_instruction(tmp_vault):
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    result = vault_api.apply_review_answer(
+        "relation", matt["uid"], "Another <type>", [note["uid"]], "only first name 'Matt'",
+        extra="New Name", store_edit=False,
+    )
+
+    assert result["apply"] is True
+    assert result["edit"] == {"entity": "New Name"}
+    assert "candidates" not in result
+    fm, _ = _frontmatter(note["uid"])
+    assert "edit" not in fm["needs_user_review"][0]
+
+
+# ---------------------------------------------------------------------------
+# apply_review_answer — guards
+# ---------------------------------------------------------------------------
+
+def test_unknown_answer_raises(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer("task", None, "Bogus answer", [note["uid"]], "user said 'maybe'")
+
+
+def test_unknown_kind_raises(tmp_vault):
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer("bogus", None, "Yes", ["n0000000"], "reason")
+
+
+def test_no_matching_item_raises(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    with pytest.raises(ValueError):
+        vault_api.apply_review_answer("task", None, "Yes, keep", [note["uid"]], "a different reason")
+
+
+# ---------------------------------------------------------------------------
+# the MCP tool routes to api.apply_review_answer
+# ---------------------------------------------------------------------------
+
+def _run_async(coro):
+    """Run a coroutine to completion on its own thread (see tests/test_save_review.py)."""
+    import asyncio
+    import threading
+
+    box = {}
+
+    def target():
+        try:
+            box["value"] = asyncio.run(coro)
+        except BaseException as exc:
+            box["error"] = exc
+
+    t = threading.Thread(target=target)
+    t.start()
+    t.join()
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def _call(name, args):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return await client.call_tool(name, args)
+    return _run_async(run())
+
+
+def json_of(result):
+    import json
+    return result.structuredContent or json.loads(result.content[0].text)
+
+
+def test_mcp_tool_keep_both_resolves_the_duplicate(tmp_vault):
+    original = _save("The Original", type="document")
+    note = _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "duplicate",
+        "target_uid": original["uid"],
+        "answer": "Keep both",
+        "note_uids": [note["uid"]],
+        "reason": "a note with this title already exists",
+        "user_confirmed": True,
+    }))
+
+    assert out["resolved"] is True
+    assert out["notes"][0]["removed"]["item"] == "duplicate"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_mcp_tool_bad_answer_returns_an_error(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "answer": "Bogus answer",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+        "user_confirmed": True,
+    }))
+
+    assert "error" in out
+    assert "Unknown answer" in out["error"]
+
+
+def test_mcp_tool_requires_user_confirmation(tmp_vault):
+    """Without user_confirmed the MCP tool refuses and writes nothing; with it the
+    answer applies."""
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    refused = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "answer": "Yes, keep",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+    }))
+    assert "error" in refused
+    assert "user_confirmed" in refused["error"]
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "task"   # nothing changed
+
+    done = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "answer": "Yes, keep",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+        "user_confirmed": True,
+    }))
+    assert "error" not in done
+    assert done["resolved"] is True
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_mcp_tool_is_marked_destructive():
+    tools = {t.name: t for t in server.mcp._tool_manager.list_tools()}
+    assert tools["apply_review_answer"].annotations.destructiveHint is True
+
+
+def test_mcp_tool_accepts_null_target_uid_and_extra(tmp_vault):
+    """The docstring says "else None" for target_uid/extra; an explicit JSON null
+    for either must be accepted, not refused as the wrong type."""
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "target_uid": None,
+        "answer": "Yes, keep",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+        "extra": None,
+        "user_confirmed": True,
+    }))
+
+    assert "error" not in out
+    assert out["resolved"] is True
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def _frontmatter(uid):
+    from loci.tools.frontmatter import load_frontmatter
+
+    raw = vault_api.get(uid)
+    return load_frontmatter(raw)

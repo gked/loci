@@ -45,6 +45,35 @@ test("every Russian entry keeps the placeholders of its English key", () => {
   }
 });
 
+test("review answer labels and kinds are translated for display only", () => {
+  const labels = [
+    "Yes", "Another <type>", "Remove the link", "Keep both",
+    "Yes, keep", "Edit", "Delete", "Someone else",
+    "Yes, it is this type", "Change type",
+  ];
+  for (const en of labels) {
+    const ru = translate(en, "ru-RU");
+    assert.notEqual(ru, en, `${en} must have a Russian entry`);
+  }
+  for (const kind of ["relation", "duplicate", "task", "node"]) {
+    assert.notEqual(translate(kind, "ru-RU"), kind, `${kind} must have a Russian entry`);
+  }
+  // The "<type>" placeholder survives translation so the caller can fill it.
+  assert.equal(translate("Another <type>", "ru-RU").includes("<type>"), true);
+});
+
+test("review questions are translated for display only", () => {
+  for (const en of [
+    "What does it belong to?",
+    "Do I already have it?",
+    "Do you want this task or project?",
+    "Do you want to keep this note?",
+  ]) {
+    const ru = translate(en, "ru-RU");
+    assert.notEqual(ru, en, `${en} must have a Russian entry`);
+  }
+});
+
 test("normalizeLanguage accepts the spellings people write", () => {
   assert.equal(normalizeLanguage("ru"), "ru-RU");
   assert.equal(normalizeLanguage("ru_RU"), "ru-RU");
