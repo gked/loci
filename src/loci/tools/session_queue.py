@@ -20,10 +20,12 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Optional
 
 from loci.tools.vault_init import config_path
 
 QUEUE_FILENAME = "session-queue.jsonl"
+LAST_SUCCESS_FILENAME = "session-queue.last-success"
 
 
 def queue_path() -> Path:
@@ -111,6 +113,35 @@ def clear(paths: list[str]) -> int:
             kept.append(line)
     p.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
     return removed
+
+
+def last_success_path() -> Path:
+    """The file holding the last successful daily run's timestamp. Beside the
+    queue (per-computer, like the queue itself), not in the vault."""
+    return config_path().parent / LAST_SUCCESS_FILENAME
+
+
+def last_success() -> Optional[str]:
+    """The ISO timestamp of the last successful daily run, or None when there
+    has been none. Tolerant of a missing or unreadable file."""
+    p = last_success_path()
+    if not p.is_file():
+        return None
+    try:
+        text = p.read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return text or None
+
+
+def record_success(iso: str) -> Path:
+    """Store the ISO timestamp of a successful daily run beside the queue, so
+    the next run can report when the previous one finished. Returns the path
+    written. The caller supplies the timestamp; the MCP tool defaults to now."""
+    p = last_success_path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(str(iso).strip() + "\n", encoding="utf-8")
+    return p
 
 
 def run_hook(argv: list[str]) -> int:

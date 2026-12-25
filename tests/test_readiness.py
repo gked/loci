@@ -416,6 +416,7 @@ VAULT_FREE_TOOLS = {
     "read_meta",            # guards itself — every key but "config"
     "begin_batch",          # opens a time window in memory; touches nothing on disk
     "clear_session_queue",  # the local session queue beside config.yml, not the vault
+    "record_daily_run",     # the last-success timestamp beside config.yml, not the vault
 }
 
 

@@ -266,6 +266,9 @@ def test_daily_summary_returns_queue_edits_and_review_list(tmp_vault):
     # (a) the queued transcript paths
     assert result["queued_transcripts"] == ["/tmp/chat-session.jsonl"]
 
+    # (a2) no successful run recorded yet
+    assert result["last_success"] is None
+
     # (b) the notes carrying a stored edit, each with its uid + item
     edits = result["stored_edits"]
     assert [e["uid"] for e in edits] == ["ed1f0001"]
@@ -289,6 +292,31 @@ def test_daily_summary_is_read_only(tmp_vault):
     vault_api.daily_summary()
     after = sorted(p.name for p in tmp_vault.rglob("*.md"))
     assert before == after
+
+
+def test_last_success_round_trips():
+    """record_success stores the timestamp; last_success reads it back."""
+    assert session_queue.last_success() is None
+    session_queue.record_success("2026-12-25T13:00:00+00:00")
+    assert session_queue.last_success() == "2026-12-25T13:00:00+00:00"
+
+
+def test_record_daily_run_defaults_to_now_and_appears_in_daily_summary(tmp_vault):
+    """The tool records a timestamp, and daily_summary reports it back."""
+    from loci import api as vault_api
+    from loci import mcp_server
+
+    assert vault_api.daily_summary()["last_success"] is None
+    recorded = mcp_server.record_daily_run()
+    assert recorded["last_success"]
+    assert vault_api.daily_summary()["last_success"] == recorded["last_success"]
+
+
+def test_record_daily_run_stores_an_explicit_timestamp():
+    from loci import mcp_server
+
+    done = mcp_server.record_daily_run("2026-12-24T09:00:00+00:00")
+    assert done == {"last_success": "2026-12-24T09:00:00+00:00"}
 
 
 def test_clear_session_queue_needs_user_confirmed_and_clears():
