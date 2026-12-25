@@ -348,6 +348,13 @@ def write_vault(
                       the user has chosen "save as new".
         review_token: The token propose_save returned for this note.
     """
+    extra_type = (extra_fields or {}).get("type")
+    if extra_type is not None and extra_type != type:
+        return {"error": (
+            f"extra_fields.type ({extra_type!r}) must match the type argument ({type!r}). "
+            "Pass the type as the `type` argument; a different type inside extra_fields "
+            "would override it after the save gate has run."
+        )}
     review_gate.check(
         dict(type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
              author=author, relations=relations, references=references, extra_fields=extra_fields),

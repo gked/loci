@@ -269,6 +269,12 @@ def save(
     Only source_url takes part in the URL check. `references` are pages the
     item cites, and citing a bookmarked page is not saving it twice.
     """
+    extra_type = (extra_fields or {}).get("type")
+    if extra_type is not None and extra_type != type:
+        raise ValueError(
+            f"extra_fields.type ({extra_type!r}) must match the type argument ({type!r}); "
+            "pass the type as the `type` argument, not inside extra_fields."
+        )
     _validate_review_shape((extra_fields or {}).get("needs_user_review"))
     source_url = (extra_fields or {}).get("source_url")
     if not allow_duplicate:
@@ -355,6 +361,16 @@ def propose_save(
         _validate_review_shape(extra.get("needs_user_review"))
     except ValueError as exc:
         errors.append(str(exc))
+
+    # A type inside extra_fields would override the frontmatter's type after the gate
+    # checked the `type` argument, so it must agree with it (write_vault and save refuse
+    # the mismatch outright; here it is reported before the click).
+    extra_type = extra.get("type")
+    if extra_type is not None and extra_type != type:
+        errors.append(
+            f"extra_fields.type ({extra_type!r}) must match the type argument ({type!r}); "
+            "pass the type as the `type` argument, not inside extra_fields."
+        )
 
     # 'body' is not a frontmatter field; write_item reroutes it, so the draft says where it lands.
     if "body" in extra:

@@ -1028,3 +1028,34 @@ def test_save_asset_refuses_a_subtypeless_document_from_text_when_note_is_ask_fi
     assert not refused.get("uid")
     assert "propose_save" in json.dumps(refused)
     assert not (tmp_vault / "note-ask-first.md").exists()
+
+
+# ---------------------------------------------------------------------------
+# Gate-2 review fix: extra_fields.type must not bypass the per-type gate
+# ---------------------------------------------------------------------------
+
+def test_write_vault_refuses_a_type_inside_extra_fields_that_differs(tmp_vault):
+    """extra_fields merges over the frontmatter after the gate checked the `type`
+    argument, so a different type there must be refused before the gate runs."""
+    out = json_of(_call("write_vault", {
+        "type": "topic", "title": "Bypass", "body": "b",
+        "extra_fields": {"type": "project"},
+    }))
+    assert not out.get("uid")
+    assert "extra_fields.type" in out.get("error", "")
+    assert not (tmp_vault / "bypass.md").exists()
+
+
+def test_a_type_inside_extra_fields_that_matches_is_not_refused(tmp_vault):
+    """A redundant-but-agreeing extra_fields.type is harmless and still saves."""
+    out = json_of(_call("write_vault", {
+        "type": "topic", "title": "Agreeing", "body": "b",
+        "extra_fields": {"type": "topic", "status": "active"},
+    }))
+    assert out.get("uid"), out
+
+
+def test_propose_save_reports_a_type_inside_extra_fields_that_differs(tmp_vault):
+    result = api.propose_save(type="topic", title="Bypass", body="b",
+                              extra_fields={"type": "project", "status": "active"})
+    assert any("extra_fields.type" in e for e in result["errors"])
