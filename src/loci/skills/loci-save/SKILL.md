@@ -21,7 +21,7 @@ frontmatter, via the Loci MCP tools.
 
 **When in doubt, save it and mark it for review.**
 
-Do not stall on ambiguity you can flag instead: a type you are not sure of, a link you could not resolve with confidence, a title that only resembles an existing note — save the note and record the uncertainty in `needs_user_review` rather than asking. A new uid (`loci__fix_duplicate_uid`) and a conflicted-copy merge (`loci__resolve_conflicted_copy`) always need the user's yes first, and never a side picked for them; `loci__undo_last_vault_change` undoes either.
+Do not stall on ambiguity you can flag instead: a link you could not resolve with confidence, a title that only resembles an existing note — save the note and record the uncertainty in `needs_user_review` rather than asking. Type doubt is the one exception to "don't ask" (Step 1): pick and flag an automatic type, but an ask-first type still asks first. A new uid (`loci__fix_duplicate_uid`) and a conflicted-copy merge (`loci__resolve_conflicted_copy`) always need the user's yes first, and never a side picked for them; `loci__undo_last_vault_change` undoes either.
 
 ---
 
@@ -41,9 +41,8 @@ first? [yes / continue with save]" — otherwise show it as a one-line FYI. Don'
 
 ### Step 1 — Classify the content
 
-If the type is not obvious, call `loci__read_meta(file="type-dictionary")` and
-`loci__read_meta(file="type-decision")`. When it is unambiguous (the user said "save this URL",
-or named a type), skip these. If unsure between two types, pick the best one and record a `node` review item in `needs_user_review` — type affects frontmatter fields, so do not ask.
+If the type is not obvious, call `loci__read_meta(file="type-dictionary")` and `loci__read_meta(file="type-decision")`. When it is unambiguous (the user said "save this URL", or named a type), skip these.
+If unsure of the type or subtype, do not guess past the ask-first gate: for an **automatic** type, pick the best one and record a `node` review item in `needs_user_review`; for an **ask-first** type (per `vault/skills/behavior.yaml`, `project` by default), use `loci__propose_save` and ask while the user is present, and only save it with a `node` review item when they are away or unavailable.
 
 **URL rule:** a bare URL, with or without commentary, defaults to `bookmark`. Use `article` only
 when the user asks to capture, summarise, or pull the content. When in doubt: "Save as a bookmark,
@@ -87,7 +86,7 @@ crash-safe sequence. Pick the path by where the bytes are:
 `document` for a PDF or file that is written content) and the `subtype` from the lists in
 Step 1 — `video`, `music`, `book`, `visual`, … for an asset; `report`, `transcript`, … for a
 document (`note` when omitted). `save_asset` returns `{uid, asset_path, vault_path}` —
-confirm all three to the user. It checks for duplicates the same way `write_vault` does (the 🔒 Duplicate check):
+confirm all three to the user. `save_asset` checks for duplicates on a title or `source_url` match (files), unlike `write_vault`, which refuses only on an identical `source_url` and saves a title-only match with a `duplicate` review item:
 on `duplicate: true` nothing was written; ask, and retry with `allow_duplicate=true` for "new".
 
 **Books:**
@@ -167,18 +166,19 @@ node saved without those links is a node the graph cannot find later.
 1. Pull out every proper name in the content and its context: people, organisations, places,
    projects, topics, products. Include the user's own project if the content is clearly about it.
 2. Call `loci__resolve_mentions(names=[...])` once with all of them.
-3. Link automatically when the match is certain, and only flag the rest. A full name, or a first
-   name plus a second fact that pins it (the same meeting, the same project), links without
+3. Link automatically when the match is certain, and link-then-flag the rest. A full name, or a
+   first name plus a second fact that pins it (the same meeting, the same project), links without
    asking. Any other match — a `partial` hit, or a name that resolved to several nodes — is not
-   asked about either: record it as a `relation` review item in `needs_user_review` on the note
-   you are saving, so the user can accept or change it later.
+   asked about either: add the best candidate to `relations` and record a `relation` review item
+   with that same `uid` in `extra_fields.needs_user_review` — a review item is a mapping with
+   `item`, `reason`, `added`, and `uid` for `relation`/`duplicate`, e.g. `{"item": "relation", "uid": "4dbbccfa", "reason": "The source has only the first name 'Matt'", "added": "2026-12-23"}` — so the user can confirm, change or remove the link later. When no candidate resolves at all, add no `relation` item (it needs a `uid`) — just note the uncertainty in the body.
 4. Add the certain UIDs to `relations` with the most specific relation type that fits. Offer to
    create a node for a `missing` name only when it is the kind of thing worth a node (a person or
    organisation the user will meet again, a project), not for every noun.
 
 **Topics:** when saving a `topic` with a `parent_topic`, resolve the parent through the same
-call. One hit → use its UID and add a `child-of` relation. Several or none → record a `relation`
-review item in `needs_user_review` rather than asking. After the save, offer: "Want me to scan
+call. One hit → use its UID and add a `child-of` relation. Several → pick the best, add a `child-of`
+plus a `relation` review item on that `uid`; none → no `relation` item, note it in the body. After the save, offer: "Want me to scan
 existing vault content for items to link to this topic?" — on yes, `loci__search_vault` for the
 title, present candidates grouped by type, and patch the topic with the confirmed links. (Step 2 lists existing topics to avoid a duplicate; here you link to them.)
 
@@ -192,8 +192,8 @@ uses `loci__propose_save` (same fields as `loci__write_vault`; writes nothing) a
 token it returns. On `review: "shown"` the card is the preview, not chat text: say the draft is
 ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
 while the review card is off) confirm in chat: show the draft from `draft` (title, type, summary,
-tags, relations, body), then on yes call `loci__write_vault` with the fields in `draft`, unchanged,
-and its `review_token`.
+tags, relations, body), plus the draft's `similar` list as a heads-up (not a blocking question),
+then on yes call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token`.
 
 ### 🔒 Duplicate check
 
@@ -294,7 +294,7 @@ A restore is a new commit, so it loses nothing and can be undone.
 
 - **No clear title:** generate from the first sentence or ask. Never leave it blank.
 - **Unknown type:** `article` if there is a citable source (URL, author, publication);
-  `document` if there is no publication record to track. Pick the best one yourself and record a `node` review item in `needs_user_review` — do not ask.
+  `document` if there is no publication record to track. Pick the best one and record a `node` review item — except an ask-first type, which still asks (Step 1).
 - **Conflicted copy** (`note (conflicted copy …).md`, `lint_vault`: `conflicted-copy`): `loci__list_conflicted_copies` lists them; show the `kind`, then after the user's yes call `loci__resolve_conflicted_copy(copy, choices, token, user_confirmed=true)` with the `token` from the listing. For `conflict`, show both versions of each clash and pass the user's choices. One commit.
 - **Duplicate uid** (`lint_vault`: `duplicate-uid`): the lint message names the newer file; the older node keeps the uid. Show the user both files, then after their yes call `loci__fix_duplicate_uid(path, user_confirmed=true)` with the newer one. One commit; `loci__undo_last_vault_change` undoes it.
 - **Very long content:** summarise in `summary`, keep the full content in the body.
