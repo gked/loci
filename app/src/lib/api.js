@@ -184,3 +184,30 @@ export async function deleteAgain(uid, fetchImpl = fetch) {
   }
   return res.json();
 }
+
+// The open review questions: {entries, total, offset, limit, next_offset}. Each
+// entry: {kind, reason, added, target, notes, answers}. Paged by offset/limit.
+export function getReview(params = {}) {
+  return request(`/review${qs(params)}`);
+}
+
+// Apply one answer to one review question on one note. `body` is the entry's
+// kind/reason/target plus `note_uid`, `answer` and any free-form `extra`. A
+// deduplicated question is answered once per note, so callers loop over `notes`.
+export async function applyReviewAnswer(body, fetchImpl = fetch) {
+  const res = await fetchImpl(`${BASE}/review/answer`, {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: getApiToken(), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      detail = (await res.json()).detail || detail;
+    } catch {
+      // Keep the HTTP status when the response has no JSON error body.
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
