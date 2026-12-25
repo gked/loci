@@ -118,6 +118,30 @@ def test_review_list_flattens_and_dedupes(tmp_vault):
     assert by_kind["node"]["answers"] == ["Yes, it is this type", "Change type", "Edit"]
 
 
+def test_task_items_never_merge_across_notes(tmp_vault):
+    """Two notes each carrying a `task` item with the same reason are two
+    entries, and deleting one removes only that note."""
+    one = _save("Task One", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    two = _save("Task Two", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    tasks = [e for e in vault_api.review_list()["entries"] if e["kind"] == "task"]
+
+    assert len(tasks) == 2
+    for entry in tasks:
+        assert len(entry["notes"]) == 1          # each note's item is its own entry
+    assert {e["notes"][0]["title"] for e in tasks} == {"Task One", "Task Two"}
+
+    # Delete one entry; only that note goes, the other keeps its item.
+    target = next(e for e in tasks if e["notes"][0]["title"] == "Task One")
+    other = next(e for e in tasks if e["notes"][0]["title"] == "Task Two")
+    result = vault_api.apply_review_answer(
+        "task", None, "Delete", target["notes"][0]["uid"], "user said 'maybe'"
+    )
+    assert result["deleted"] is True
+    fm, _ = _frontmatter(other["notes"][0]["uid"])
+    assert fm["needs_user_review"][0]["item"] == "task"
+
+
 def test_review_list_orders_referenced_targets_first(tmp_vault):
     matt = _entity("Matt Miller")
     jane = _entity("Jane Doe")
