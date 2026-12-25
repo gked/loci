@@ -847,10 +847,37 @@ def test_store_edit_false_task_edit_returns_an_apply_instruction(tmp_vault):
     assert result["target_uid"] is None
     assert "stored_edit" not in result
     assert "message" in result
+    # Each note carries its matching item (with `added`) for resolve_review_item.
+    assert len(result["notes"]) == 1
+    n = result["notes"][0]
+    assert n["uid"] == note["uid"]
+    assert n["path"].endswith(".md")
+    assert n["item"]["item"] == "task"
+    assert n["item"]["reason"] == "user said 'maybe'"
+    assert n["item"]["added"] == "2026-12-19"
     # Nothing was stored: the item is unchanged and unresolved.
     fm, _ = _frontmatter(note["uid"])
     assert fm["needs_user_review"][0]["item"] == "task"
     assert "edit" not in fm["needs_user_review"][0]
+
+
+def test_store_edit_false_notes_let_the_agent_resolve_without_rereading(tmp_vault):
+    """The returned note item matches what resolve_review_item needs, so the
+    agent can resolve the question with exactly that item — no re-read."""
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    result = vault_api.apply_review_answer(
+        "task", None, "Edit", [note["uid"]], "user said 'maybe'",
+        extra="move it to Monday", store_edit=False,
+    )
+
+    item = result["notes"][0]
+    resolved = vault_api.resolve_review_item(item["path"], item["item"], user_confirmed=True)
+
+    assert resolved["uid"] == note["uid"]
+    assert resolved["removed"]["item"] == "task"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
 
 
 def test_store_edit_false_node_change_type_returns_an_apply_instruction(tmp_vault):

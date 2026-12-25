@@ -2242,19 +2242,27 @@ def _drop_relation_edge(fm: dict, target_uid: Optional[str]) -> None:
     fm["relations"] = [r for r in relations if str(r.get("uid") or "") != str(target_uid or "")]
 
 
-def _apply_instruction(kind: str, target_uid: Optional[str], note_uids: list, edit_value) -> dict:
+def _apply_instruction(kind: str, target_uid: Optional[str], note_uids: list, paths: dict, items: dict, edit_value) -> dict:
     """The store_edit=False (MCP/agent) answer for an edit: no write — return the
-    edit and an instruction to apply it, then resolve the item on each note."""
+    edit and an instruction to apply it, then resolve the item on each note. Each
+    note carries its matching item (with its `added`), so the agent can call
+    resolve_review_item without re-reading the note."""
+    notes = [
+        {"uid": uid, "path": str(paths[uid]), "item": json_safe(items[uid])}
+        for uid in note_uids
+    ]
     return {
         "edit": edit_value,
         "apply": True,
         "note_uids": list(note_uids),
         "kind": kind,
         "target_uid": target_uid,
+        "notes": notes,
         "message": (
             "Apply this change to the note(s), then clear the question: patch "
             "each note with the edit, then call resolve_review_item for each note "
-            "to remove its review item. Nothing was stored."
+            "(pass its uid or path and its `item` from the `notes` list) to remove "
+            "its review item. Nothing was stored."
         ),
     }
 
@@ -2263,7 +2271,7 @@ def _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, ed
     """An answer that records (store_edit=True) or hands off (store_edit=False) an
     edit. Storing writes every note in one commit and leaves the items unresolved."""
     if not store_edit:
-        return _apply_instruction(kind, target_uid, note_uids, edit_value)
+        return _apply_instruction(kind, target_uid, note_uids, paths, items, edit_value)
     writes: dict = {}
     notes: list = []
     for uid in note_uids:
