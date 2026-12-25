@@ -90,9 +90,12 @@ For each path in `queued_transcripts`:
    `conversation`, treat it as no ID (step 5): never write a conversation summary
    into a note of another type.
 5. If you find no ID (or the note is not a `conversation`), save a new
-   `conversation` note with `loci__write_vault`, and add a `duplicate` item to
-   its `needs_user_review` (pointing at the closest existing conversation note
-   if there is one) — the note may already exist under a different ID.
+   `conversation` note with `loci__write_vault`, then add a review item to its
+   `needs_user_review`: a `duplicate` item ONLY when a similar conversation note
+   already exists — point the item's `uid` at that similar note's uid (the note
+   may already exist under a different ID). When no similar note exists, add a
+   `node` item (or no item) instead: never add a `duplicate` item with no uid —
+   the linter flags it.
 6. When this run created or updated the note for this transcript, record it with
    `loci__record_transcript_note(path=<path>, uid=<note uid>)` so a later run
    reuses the same note instead of making another.
