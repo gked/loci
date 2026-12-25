@@ -351,6 +351,11 @@ def propose_save(
     warnings: list[str] = []
     extra = dict(extra_fields or {})
 
+    try:
+        _validate_review_shape(extra.get("needs_user_review"))
+    except ValueError as exc:
+        errors.append(str(exc))
+
     # 'body' is not a frontmatter field; write_item reroutes it, so the draft says where it lands.
     if "body" in extra:
         misrouted = extra.pop("body")

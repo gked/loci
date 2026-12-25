@@ -634,3 +634,13 @@ def test_review_item_key_stringifies_list_item_value():
     key = api._review_item_key({"item": ["task"], "reason": "x", "added": "2026-12-23"})
     assert key[0] == "['task']"
     hash(key)  # must not raise TypeError
+
+
+def test_propose_save_reports_malformed_review_shape(tmp_vault):
+    out = api.propose_save(
+        type="document",
+        title="Review draft",
+        body="body",
+        extra_fields={"subtype": "note", "status": "evergreen", "needs_user_review": True},
+    )
+    assert any("must be a list" in e for e in out["errors"])
