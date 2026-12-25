@@ -541,9 +541,10 @@ def test_duplicate_keep_both_resolves(tmp_vault):
     assert "needs_user_review" not in fm
 
 
-def test_duplicate_merge_combines_bodies_and_leaves_one_note(tmp_vault):
-    """A duplicate "Merge" appends the duplicate's body to the target's, keeps the
-    target's frontmatter, deletes the duplicate — all as ONE undoable commit."""
+def test_duplicate_merge_is_now_an_unknown_answer(tmp_vault):
+    """"Merge" is deferred: it is no longer an answer, so answering "Merge" is
+    refused as unknown and nothing is written — the duplicate note and its
+    review item stay put."""
     original = _save("The Original", type="document")
     note = _save(
         "The Original",
@@ -552,31 +553,22 @@ def test_duplicate_merge_combines_bodies_and_leaves_one_note(tmp_vault):
     )
     before = len(vault_api.history(original["uid"]))
 
-    result = vault_api.apply_review_answer(
-        "duplicate", original["uid"], "Merge", [note["uid"]], "a note with this title already exists"
-    )
+    with pytest.raises(ValueError, match="Unknown answer"):
+        vault_api.apply_review_answer(
+            "duplicate", original["uid"], "Merge", [note["uid"]], "a note with this title already exists"
+        )
 
-    assert result["merged"] is True
-    assert result["merged_into"] == original["uid"]
-    assert result["merged_note"] == note["uid"]
-
-    # The duplicate note is gone; the target survives with the combined body.
-    with pytest.raises(FileNotFoundError):
-        vault_api.get(note["uid"])
-    raw = vault_api.get(original["uid"])
-    assert raw.count("Body for The Original.") == 2   # target's + duplicate's
-    assert "\n\n---\n\n" in raw                        # the separator rule
-
-    # The target's frontmatter is unchanged (same uid, no review item); one commit.
-    fm, _ = _frontmatter(original["uid"])
-    assert fm["uid"] == original["uid"]
-    assert fm["title"] == "The Original"
-    assert "needs_user_review" not in fm
-    assert len(vault_api.history(original["uid"])) == before + 1
+    # Nothing changed: both notes survive and the duplicate's review item is intact.
+    vault_api.get(original["uid"])
+    raw = vault_api.get(note["uid"])
+    assert raw.count("Body for The Original.") == 1
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "duplicate"
+    assert len(vault_api.history(original["uid"])) == before
 
 
 def test_duplicate_update_existing_is_unknown(tmp_vault):
-    """"Update the existing note" is no longer an answer: "Merge" covers it."""
+    """"Update the existing note" is not an answer: only "Keep both" is offered."""
     original = _save("The Original", type="document")
     note = _save(
         "The Original",
