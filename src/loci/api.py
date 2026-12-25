@@ -2701,6 +2701,77 @@ def _build_entity_file(name: str):
     return uid, path, content.encode("utf-8")
 
 
+def _field_default(field) -> object:
+    """A valid placeholder for one required field when a node is built or
+    re-typed with no value given. An enum field takes its first listed value;
+    array, boolean and datetime fields take an empty/neutral value. A required
+    string (`source_url`, `subject_uid`) has no sensible placeholder, so it
+    returns None — validation then fails and the edit is left unapplied."""
+    if field.type == "enum":
+        return (field.values or [""])[0]
+    if field.type == "array":
+        return []
+    if field.type == "boolean":
+        return False
+    if field.type == "datetime":
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None     # string
+
+
+def _enum_member(value, valid: set) -> bool:
+    """True when `value` is a member of `valid`; False when it is not, or when it
+    is unhashable (a hand-edited list or dict under an enum field) and cannot be
+    compared."""
+    try:
+        return value in valid
+    except TypeError:
+        return False
+
+
+def _change_type_valid(fm: dict, new_type: str) -> Optional[str]:
+    """Mutate `fm` in place to carry `new_type` with a valid field shape,
+    returning None on success or an error string when it cannot be made valid
+    (an unknown type, or required fields with no sensible default).
+
+    The change drops a `subtype` the new type does not allow — a task's
+    `subtype: chore` does not ride along onto a project, which has no subtype —
+    and fills the new type's required fields. `fm['type']` is only set when the
+    result validates, so a failure leaves the note untouched."""
+    registry = get_registry(_vault_root())
+    type_def = registry.get(new_type)
+    if type_def is None:
+        return f"unknown type {new_type!r}"
+    subtype_field = next(
+        (f for f in type_def.required_fields + type_def.optional_fields if f.name == "subtype"),
+        None,
+    )
+    valid_subtypes = (
+        set(subtype_field.values or [])
+        if subtype_field is not None and subtype_field.type == "enum"
+        else None
+    )
+    if fm.get("subtype") is not None and (
+        valid_subtypes is None or not _enum_member(fm["subtype"], valid_subtypes)
+    ):
+        fm.pop("subtype", None)
+    for field in type_def.required_fields:
+        current = fm.get(field.name)
+        if field.type == "enum":
+            valid = set(field.values or [])
+            if current is None or not _enum_member(current, valid):
+                fm[field.name] = _field_default(field)
+        elif current is None:
+            fm[field.name] = _field_default(field)
+    try:
+        errors = validate_required_fields(type_def, fm, subtype=fm.get("subtype"))
+    except Exception as exc:    # e.g. an unhashable enum value: leave it for the user, not a crash
+        return f"the fields could not be checked: {exc}"
+    if errors:
+        return "; ".join(errors)
+    fm["type"] = new_type
+    return None
+
+
 @_serialized
 def apply_stored_edits() -> dict:
     """Apply the stored edits `stored_edits()` returns, as ONE commit per edit
@@ -2719,8 +2790,12 @@ def apply_stored_edits() -> dict:
         equals the item's uid re-pointed to that entity uid (duplicates
         dropped), and the review item is resolved. The old target uid edge is
         never left behind.
-      * ``{"type": X}`` (node "Change type"): the note's `type` is patched to X
-        and the item resolved.
+      * ``{"type": X}`` (node "Change type"): the note's `type` is changed to X
+        only when X is a known type and the result can be made valid — an
+        unknown type, or one whose required fields have no sensible default, is
+        returned under `unapplied` with the item intact. On a valid change the
+        note's `subtype` is dropped when the new type does not allow it, and the
+        new type's required fields are filled in.
       * a plain string (task "Edit"): NOT applied — returned under
         ``unapplied`` as ``{"uid", "item", "edit"}`` for the agent to apply as a
         prose edit.
@@ -2795,7 +2870,10 @@ def apply_stored_edits() -> dict:
         if not p.exists():
             raise FileNotFoundError(f"Vault file not found: {p}")
         fm, body = _read_note(p)
-        fm["type"] = new_type
+        error = _change_type_valid(fm, new_type)
+        if error is not None:
+            unapplied.append({"uid": entry["uid"], "item": entry["item"], "edit": {"type": new_type}})
+            continue
         _drop_review_items_from_fm(fm, entry["item"])
         out = {"uid": entry["uid"], "path": str(p), "type": new_type}
         _commit_note_writes({p: _bump_and_serialize(fm, body)}, f"Apply stored type edit on {p.name}", out)

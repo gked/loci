@@ -605,6 +605,53 @@ def test_apply_stored_edits_returns_raw_text_unapplied(tmp_vault):
     assert fm["needs_user_review"][0]["edit"] == "move it to Monday"
 
 
+def test_apply_stored_edits_unknown_type_is_unapplied(tmp_vault):
+    """A "Change type" to a type the registry does not know is not written: the
+    note keeps its type and the review item (with its edit) stays."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "type-edit-note.md").write_text(
+        _note("cccc0001", "Type edit note",
+              [{"item": "node", "reason": "is this a task?", "added": "2026-01-07", "edit": {"type": "not-a-type"}}]),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 0
+    assert len(result["unapplied"]) == 1
+    assert result["unapplied"][0]["uid"] == "cccc0001"
+    assert result["unapplied"][0]["edit"] == {"type": "not-a-type"}
+
+    fm, _ = load_frontmatter((tmp_vault / "type-edit-note.md").read_text(encoding="utf-8"))
+    assert fm["type"] == "task"
+    assert fm["needs_user_review"][0]["edit"] == {"type": "not-a-type"}
+
+
+def test_apply_stored_edits_type_change_drops_an_invalid_subtype(tmp_vault):
+    """task → project clears the now-invalid `subtype: chore` (project has no
+    subtype) and fills project's required `status`."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "type-edit-note.md").write_text(
+        _note("cccc0001", "Type edit note",
+              [{"item": "node", "reason": "is this a task?", "added": "2026-01-07", "edit": {"type": "project"}}]),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+    fm, _ = load_frontmatter((tmp_vault / "type-edit-note.md").read_text(encoding="utf-8"))
+    assert fm["type"] == "project"
+    assert "subtype" not in fm
+    assert fm["status"] in ("active", "paused", "completed", "abandoned")
+    assert not fm.get("needs_user_review")
+
+
 # ---------------------------------------------------------------------------
 # the loci-daily skill and the version bump
 # ---------------------------------------------------------------------------
