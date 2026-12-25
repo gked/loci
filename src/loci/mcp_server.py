@@ -216,9 +216,11 @@ INSTRUCTIONS = (
     "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
     "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
     "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
-    "render one) and the save happens only once they confirm. With review before save on (the "
-    "default) write_vault refuses a save that did not come through propose_save, with an error "
-    "that says so. In a client that shows the card, the card holds the save token and you are not "
+    "render one) and the save happens only once they confirm. Whether a type saves automatically "
+    "or must be reviewed first is set in vault/skills/behavior.yaml (ask-first by default); "
+    "write_vault refuses a save that did not come through propose_save, with an error that says "
+    "so, and review_before_save: true forces that review for every type. In a client that shows "
+    "the card, the card holds the save token and you are not "
     "given one; in others pass the review_token propose_save returned, with the note unchanged, "
     "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
     "import) are the exception: a batch window (begin_batch) lets them through without a token. "
@@ -304,11 +306,13 @@ def write_vault(
     review_token: str = None,
 ) -> dict:
     """
-    Write a new item to the Loci vault. To save something on the user's behalf, call
-    propose_save first: it shows them the draft and they confirm (a card in clients that
-    can render one). With review before save on (the default) this refuses a save that did
-    not come through propose_save; pass the review_token it returned, with the note
-    unchanged, once the user has confirmed.
+    Write a new item to the Loci vault. Whether a save needs a review first is governed
+    by `behavior.yaml` (vault/skills/behavior.yaml): a type marked automatic saves straight
+    through, while an ask-first type must come through propose_save — call it first, it
+    shows the user the draft and they confirm (a card in clients that can render one);
+    pass the review_token it returned, with the note unchanged, once the user has confirmed.
+    Setting `review_before_save: true` (or LOCI_REVIEW_BEFORE_SAVE=true) forces that review
+    for every type, automatic ones included.
 
     Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
