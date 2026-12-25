@@ -44,7 +44,7 @@ first? [yes / continue with save]" — otherwise show it as a one-line FYI. Don'
 ### Step 1 — Classify the content
 
 If the type is not obvious, call `loci__read_meta(file="type-dictionary")` and `loci__read_meta(file="type-decision")`. When it is unambiguous (the user said "save this URL", or named a type), skip these.
-If unsure of the type or subtype, do not guess past the ask-first gate: for an **automatic** type, pick the best one and record a `node` review item in `needs_user_review`; for an **ask-first** type, use `loci__propose_save` and ask while the user is present, and only save it with a `node` review item when they are away or unavailable. A type is ask-first when `loci__read_meta(file="behavior")` shows any one of: (a) a `types` rule sets `automatic_saving: false` for it — its own type, its subtype, or a parent it extends; (b) it is in the `ask_first` list; or (c) the top-level `automatic_saving` is `false`, which makes every type ask-first. Check all three from that one `read_meta(file="behavior")` result before you treat a type as automatic — and again before adding that `node` item.
+If unsure of the type or subtype, do not guess past the ask-first gate: for an **automatic** type, pick the best one and record a `node` review item in `needs_user_review`; for an **ask-first** type, use `loci__propose_save` and ask while the user is present, and only save it with a `node` review item when they are away or unavailable. A type saves automatically unless its most-specific rule says ask-first. Resolve it from one `loci__read_meta(file="behavior")` result, most specific first: (1) the subtype rule for that type + subtype, (2) the type rule for the type, (3) membership in `ask_first`; then repeat for each parent type (`extends`); finally the top-level `automatic_saving` (`false` makes every type ask-first). At each level an explicit `automatic_saving` wins — a type rule of `true` overrides `ask_first`, and `false` overrides the global. Check before you treat a type as automatic — and again before adding that `node` item.
 
 **URL rule:** a bare URL, with or without commentary, defaults to `bookmark`. Use `article` only
 when the user asks to capture, summarise, or pull the content. When in doubt: "Save as a bookmark,
@@ -189,7 +189,7 @@ title, present candidates grouped by type, and patch the topic with the confirme
 ### Step 4 — Save
 
 An **automatic** type saves straight through `loci__write_vault` — no
-`loci__propose_save`, no token. Before you treat a type as automatic, read `loci__read_meta(file="behavior")` and confirm it is not ask-first by any of the three rules in Step 1: a `types` rule with `automatic_saving: false` (its own type, subtype, or a parent), membership in `ask_first`, or a top-level `automatic_saving: false` (every type ask-first). An **ask-first** type still
+`loci__propose_save`, no token. Before you treat a type as automatic, read `loci__read_meta(file="behavior")` and confirm its most-specific rule does not say ask-first — resolve in the Step 1 order (subtype rule, type rule, `ask_first`, then each parent, then the global). An **ask-first** type still
 uses `loci__propose_save` (same fields as `loci__write_vault`; writes nothing) and the review
 token it returns. On `review: "shown"` the card is the preview, not chat text: say the draft is
 ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
