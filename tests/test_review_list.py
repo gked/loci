@@ -7,6 +7,7 @@ undoable commit per note). Both the web page and the chat card will call these.
 import pytest
 
 from loci import api as vault_api
+from loci import mcp_server as server
 from loci.tools import vault_history
 
 
@@ -419,6 +420,85 @@ def test_no_matching_item_raises(tmp_vault):
     note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
     with pytest.raises(ValueError):
         vault_api.apply_review_answer("task", None, "Yes, keep", note["uid"], "a different reason")
+
+
+# ---------------------------------------------------------------------------
+# the MCP tool routes to api.apply_review_answer
+# ---------------------------------------------------------------------------
+
+def _run_async(coro):
+    """Run a coroutine to completion on its own thread (see tests/test_save_review.py)."""
+    import asyncio
+    import threading
+
+    box = {}
+
+    def target():
+        try:
+            box["value"] = asyncio.run(coro)
+        except BaseException as exc:
+            box["error"] = exc
+
+    t = threading.Thread(target=target)
+    t.start()
+    t.join()
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+def _call(name, args):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return await client.call_tool(name, args)
+    return _run_async(run())
+
+
+def json_of(result):
+    import json
+    return result.structuredContent or json.loads(result.content[0].text)
+
+
+def test_mcp_tool_keep_both_resolves_the_duplicate(tmp_vault):
+    original = _save("The Original", type="document")
+    note = _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "duplicate",
+        "target_uid": original["uid"],
+        "answer": "Keep both",
+        "note_uid": note["uid"],
+        "reason": "a note with this title already exists",
+    }))
+
+    assert out["removed"]["item"] == "duplicate"
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_mcp_tool_bad_answer_returns_an_error(tmp_vault):
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "answer": "Bogus answer",
+        "note_uid": note["uid"],
+        "reason": "user said 'maybe'",
+    }))
+
+    assert "error" in out
+    assert "Unknown answer" in out["error"]
+
+
+def test_mcp_tool_is_marked_destructive():
+    tools = {t.name: t for t in server.mcp._tool_manager.list_tools()}
+    assert tools["apply_review_answer"].annotations.destructiveHint is True
 
 
 def _frontmatter(uid):
