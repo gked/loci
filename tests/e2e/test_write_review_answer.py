@@ -2,7 +2,8 @@
 tests/e2e/test_write_review_answer.py
 The review page: open review questions are listed, same-reason tasks render as
 distinct entries, answering one resolves it, and "Delete" drops the note from
-the index.
+the index — for a task item and for a node item (a project whose type is in
+doubt).
 
 Answering writes through the UI (a recorded, undoable change), so this file must
 run after test_smoke.py, whose undo spec asserts the e2e vault has no change to
@@ -32,6 +33,14 @@ def restore_deleted_note(e2e_vault):
     vault and its counts hold."""
     yield
     shutil.copy(_OVERLAY / "e2e-review-delete.md", e2e_vault / "e2e-review-delete.md")
+
+
+@pytest.fixture
+def restore_node_deleted_note(e2e_vault):
+    """The node-item "Delete" spec removes its fixture project; restore it the
+    same way so the composition spec's counts hold."""
+    yield
+    shutil.copy(_OVERLAY / "e2e-review-node-delete.md", e2e_vault / "e2e-review-node-delete.md")
 
 
 def _open_review(page):
@@ -113,4 +122,32 @@ def test_delete_answer_removes_the_note_from_the_index(app_page, restore_deleted
     # The review entry is gone, and the note left the index: the rail count
     # dropped by exactly one.
     expect(app_page.locator(f"[data-testid='review-notes'][title='{vf.DELETE_UID}']")).to_have_count(0)
+    expect(count).to_have_attribute("data-count", str(before - 1))
+
+
+def test_node_delete_answer_removes_the_project_from_the_index(app_page, restore_node_deleted_note):
+    """A `node` item (a project saved while the user was away) also offers
+    "Delete"; answering it removes the project from the index, not just from the
+    review list."""
+    _open_review(app_page)
+
+    count = app_page.locator("[data-testid='rail-count']")
+    expect(count).to_have_attribute("data-count", str(vf.DEFAULT_VISIBLE))
+    before = int(count.get_attribute("data-count"))
+
+    entry = _note_entry(app_page, vf.NODE_DELETE_UID)
+    expect(entry).to_have_attribute("data-kind", "node")
+    expect(entry.locator("[data-testid='review-reason']")).to_have_text(vf.NODE_DELETE_REASON)
+    expect(entry.locator("[data-testid='review-notes']")).to_contain_text(vf.NODE_DELETE_TITLE)
+
+    # A node item's three answers; "Edit" is gone (the text box is "Change type").
+    for answer in ("Yes, it is this type", "Change type", "Delete"):
+        expect(
+            entry.locator(f"[data-testid='review-answer'][data-answer='{answer}']")
+        ).to_be_visible()
+    expect(entry.locator("[data-testid='review-answer'][data-answer='Edit']")).to_have_count(0)
+
+    entry.locator("[data-testid='review-answer'][data-answer='Delete']").click()
+
+    expect(app_page.locator(f"[data-testid='review-notes'][title='{vf.NODE_DELETE_UID}']")).to_have_count(0)
     expect(count).to_have_attribute("data-count", str(before - 1))

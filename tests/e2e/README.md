@@ -174,7 +174,7 @@ style-driven markup, so text selectors break on every design pass.
 | `review-answer` | `ReviewList.jsx` | one per answer label; `data-answer` is the canonical label sent to the API, `data-active` |
 | `review-freeform-input`, `review-freeform-apply`, `review-freeform-cancel` | `ReviewList.jsx` | the free-form text box for "Edit"/"Change type", its apply and cancel buttons |
 | `review-candidates`, `review-candidate`, `review-no-candidates` | `ReviewList.jsx` | the relation "Another <type>" picker; candidate carries `data-uid` |
-| `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit"/handoff confirmation |
+| `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit" confirmation |
 | `review-error`, `review-empty`, `review-more` | `ReviewList.jsx` | the list-level fetch error; the empty state; the pagination "more" button |
 
 Elements with a real accessible name (`aria-label="filter tags"`, placeholders)

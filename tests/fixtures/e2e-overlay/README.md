@@ -20,6 +20,7 @@ The UI, however, has states the base vault cannot express:
 | `e2e-review-filler-one.md` | `e2e00014` | a filler review item so the list spans two pages |
 | `e2e-review-filler-two.md` | `e2e00015` | a second filler review item |
 | `e2e-review-delete.md` | `e2e00016` | a task the spec answers with "Delete", asserting the index count drops |
+| `e2e-review-node-delete.md` | `e2e00017` | a project carrying a `node` item, so the spec can answer "Delete" on a node item |
 | `e2e-zz-recipe.md` | `e2e00005` | a user-defined type (`recipe` extends `procedure`) → the rail's "yours" group |
 | `meta/ontology-user.yaml` | — | defines `recipe`; conftest copies it to `vault/meta/` beside the packaged `ontology.yaml` |
 
