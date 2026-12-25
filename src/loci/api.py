@@ -1902,10 +1902,14 @@ def read_meta(file: str) -> str:
         # Serve the effective policy the review gate actually enforces, resolved
         # the same way behavior_rules.load() resolves it (vault file first, the
         # packaged default underneath), so the ask-first list the agent reads is
-        # the same one the server acts on.
+        # the same one the server acts on — plus the current `review_before_save`
+        # from review_gate.review_required(), the global force the gate also reads.
+        from loci import review_gate
         from loci.tools import behavior_rules
 
-        return yaml.safe_dump(behavior_rules.load(vault_root), sort_keys=False, allow_unicode=True)
+        policy = behavior_rules.load(vault_root)
+        policy["review_before_save"] = review_gate.review_required()
+        return yaml.safe_dump(policy, sort_keys=False, allow_unicode=True)
     file_map = {
         "type-dictionary":           vault_root / "meta" / "type-dictionary.md",
         "type-decision":             vault_root / "meta" / "type-decision.md",
