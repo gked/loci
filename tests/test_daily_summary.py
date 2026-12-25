@@ -169,6 +169,25 @@ def test_record_waits_for_the_queue_lock():
     assert "/tmp/blocked.jsonl" in session_queue.read()
 
 
+def test_note_for_and_record_note_round_trip():
+    """record_note maps a transcript to a note; note_for reads the latest back."""
+    assert session_queue.note_for("/tmp/chat.jsonl") is None
+    session_queue.record_note("/tmp/chat.jsonl", "abcd0001")
+    assert session_queue.note_for("/tmp/chat.jsonl") == "abcd0001"
+    assert session_queue.note_for("/tmp/other.jsonl") is None
+
+    # A re-record keeps the latest mapping, so a retried run reuses its note.
+    session_queue.record_note("/tmp/chat.jsonl", "abcd0002")
+    assert session_queue.note_for("/tmp/chat.jsonl") == "abcd0002"
+
+
+def test_read_notes_returns_the_latest_mapping_per_path():
+    session_queue.record_note("/tmp/a.jsonl", "uid-a1")
+    session_queue.record_note("/tmp/b.jsonl", "uid-b1")
+    session_queue.record_note("/tmp/a.jsonl", "uid-a2")
+    assert session_queue.read_notes() == {"/tmp/a.jsonl": "uid-a2", "/tmp/b.jsonl": "uid-b1"}
+
+
 def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
     """The `loci hook session-end <path>` handler, and its usage gate."""
     import sys
@@ -434,6 +453,30 @@ def test_clear_session_queue_clears_only_the_given_paths():
     done = mcp_server.clear_session_queue(["/tmp/chat-a.jsonl"])
     assert done == {"cleared": 1}
     assert session_queue.read() == ["/tmp/chat-b.jsonl"]
+
+
+def test_daily_summary_returns_read_at_and_transcript_notes(tmp_vault):
+    """daily_summary reports the queue's read timestamp and the transcript→note
+    map, so the run can pass as_of back to clear and reuse existing notes."""
+    from loci import api as vault_api
+
+    session_queue.record("/tmp/chat-session.jsonl")
+    session_queue.record_note("/tmp/chat-session.jsonl", "abcd0001")
+
+    result = vault_api.daily_summary()
+
+    assert result["queued_transcripts"] == ["/tmp/chat-session.jsonl"]
+    assert result["transcript_notes"] == {"/tmp/chat-session.jsonl": "abcd0001"}
+    assert "read_at" in result
+
+
+def test_record_transcript_note_tool_appends_a_mapping():
+    """The MCP tool appends a path→uid mapping to the local notes file."""
+    from loci import mcp_server
+
+    done = mcp_server.record_transcript_note("/tmp/chat.jsonl", "abcd0001")
+    assert done == {"path": "/tmp/chat.jsonl", "uid": "abcd0001"}
+    assert session_queue.note_for("/tmp/chat.jsonl") == "abcd0001"
 
 
 # ---------------------------------------------------------------------------

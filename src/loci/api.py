@@ -2286,6 +2286,9 @@ def daily_summary() -> dict:
         read_at             the ISO timestamp the queue was read at; pass it back
                             to clear_session_queue's `as_of` so a transcript
                             recorded again mid-run survives the clear
+        transcript_notes    {transcript path: conversation note uid}, the notes
+                            a previous run already made for each transcript, so
+                            a chat that finishes on several days keeps ONE note
         last_success        the ISO timestamp of the last successful daily run,
                             or None when there has been none (the daily skill
                             records it with record_daily_run at the end)
@@ -2299,6 +2302,7 @@ def daily_summary() -> dict:
     return {
         "queued_transcripts": session_queue.read(),
         "read_at": read_at,
+        "transcript_notes": session_queue.read_notes(),
         "last_success": session_queue.last_success(),
         "stored_edits": stored_edits(),
         "review_list": review_list(offset=0, limit=1000),
