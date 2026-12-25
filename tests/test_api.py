@@ -74,15 +74,15 @@ def test_save_missing_required_field_returns_errors(tmp_vault):
     assert "uid" not in result
 
 
-def test_save_refuses_a_duplicate_title(tmp_vault):
+def test_save_a_duplicate_title_is_saved_not_refused(tmp_vault):
+    # A title-only similarity is not a refusal: the note is saved and the
+    # agent records a `duplicate` review item instead of asking.
     first = api.save(type="document", title="Duplicate Me", body="", extra_fields={"status": "draft", "subtype": "note"})
     result = api.save(type="document", title="duplicate me", body="", extra_fields={"status": "draft", "subtype": "note"})
-    assert result["duplicate"] is True
-    assert result["uid"] == first["uid"]
-    assert result["path"] == first["path"]
-    assert "allow_duplicate" in result["message"]
-    # Nothing was written: still exactly one file for that title.
-    assert len([p for p in tmp_vault.glob("*.md") if "duplicate-me" in p.name]) == 1
+    assert "duplicate" not in result
+    assert result["uid"] != first["uid"]
+    # Both notes exist: two files for the title.
+    assert len([p for p in tmp_vault.glob("*.md") if "duplicate-me" in p.name]) == 2
 
 
 def test_save_refuses_a_duplicate_source_url(tmp_vault):
@@ -125,14 +125,13 @@ def test_save_does_not_refuse_a_url_prefix(tmp_vault):
     assert "duplicate" not in result
 
 
-def test_save_duplicate_check_sees_a_patched_title(tmp_vault):
-    # The check answers from the graph, so a rename must reach it.
+def test_save_similar_sees_a_patched_title(tmp_vault):
+    # The similarity scan reads from disk, so a rename must reach it.
     node = api.save(type="document", title="Before Rename", body="", extra_fields={"status": "draft", "subtype": "note"})
     api.patch(node["uid"], {"title": "After Rename"})
-    assert "duplicate" not in api.save(type="document", title="Before Rename", body="", extra_fields={"status": "draft", "subtype": "note"})
-    result = api.save(type="document", title="After Rename", body="", extra_fields={"status": "draft", "subtype": "note"})
-    assert result["duplicate"] is True
-    assert result["uid"] == node["uid"]
+    assert api.propose_save(type="document", title="Before Rename", body="", extra_fields={"status": "draft", "subtype": "note"})["similar"] == []
+    similar = api.propose_save(type="document", title="After Rename", body="", extra_fields={"status": "draft", "subtype": "note"})["similar"]
+    assert [s["uid"] for s in similar] == [node["uid"]]
 
 
 def test_save_duplicate_check_sees_a_patched_source_url(tmp_vault):

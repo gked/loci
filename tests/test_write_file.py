@@ -15,6 +15,8 @@ from loci.tools.write_file import (
     write_item,
     patch_item,
     check_duplicate,
+    url_duplicate,
+    title_duplicates,
     find_uid,
     validate_required_fields,
 )
@@ -385,6 +387,45 @@ def test_check_duplicate_matches_frontmatter_title_regardless_of_filename(tmp_va
     )
     match = check_duplicate(tmp_vault, "quarterly review")
     assert match == p
+
+
+def test_url_duplicate_matches_source_url_and_ignores_a_title(tmp_vault):
+    p = tmp_vault / "bookmark-test.md"
+    p.write_text(
+        "---\nuid: bkm00001\ntype: bookmark\ntitle: Example\n"
+        "source_url: https://example.com/article\n---\n\nBody.",
+        encoding="utf-8",
+    )
+    assert url_duplicate(tmp_vault, "https://example.com/article") == p
+    # url_duplicate compares source_url alone: a matching title is not enough.
+    assert url_duplicate(tmp_vault, "Example") is None
+
+
+def test_url_duplicate_is_trailing_slash_insensitive(tmp_vault):
+    p = tmp_vault / "bookmark-test.md"
+    p.write_text(
+        "---\nuid: bkm00001\ntype: bookmark\ntitle: Example\n"
+        "source_url: https://example.com/article\n---\n\nBody.",
+        encoding="utf-8",
+    )
+    assert url_duplicate(tmp_vault, "https://example.com/article/") == p
+    assert url_duplicate(tmp_vault, None) is None
+
+
+def test_title_duplicates_returns_every_title_match_but_not_a_url_match(tmp_vault):
+    a = tmp_vault / "a.md"
+    a.write_text("---\nuid: a0000001\ntype: document\ntitle: Duplicate Me\n---\n\nBody.", encoding="utf-8")
+    b = tmp_vault / "b.md"
+    b.write_text("---\nuid: b0000002\ntype: document\ntitle: duplicate me\n---\n\nBody.", encoding="utf-8")
+    # A node that matches only on source_url is not a title similarity.
+    c = tmp_vault / "c.md"
+    c.write_text(
+        "---\nuid: c0000003\ntype: bookmark\ntitle: Something else\n"
+        "source_url: https://example.com/other\n---\n\nBody.",
+        encoding="utf-8",
+    )
+    matches = title_duplicates(tmp_vault, "Duplicate Me")
+    assert {m.name for m in matches} == {"a.md", "b.md"}
 
 
 # ---------------------------------------------------------------------------

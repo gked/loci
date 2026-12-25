@@ -303,7 +303,12 @@ def test_the_card_saves_with_its_token_even_after_the_user_edited(tmp_vault, mon
 def test_a_refused_duplicate_does_not_spend_the_token(tmp_vault, monkeypatch):
     """'Save anyway' is a second call with the same token."""
     _as_card(monkeypatch)
-    first = _call("propose_save", {**GOOD, "title": "Central Hub Topic"})
+    server.vault.save(type="bookmark", title="Existing bookmark", body="x",
+                      extra_fields={"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"})
+    first = _call("propose_save", {
+        "type": "bookmark", "title": "A new bookmark", "body": "y",
+        "extra_fields": {"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"},
+    })
     token = first.meta[gate.META_KEY]
     draft = first.structuredContent["draft"]
     refused = _write(draft, review_token=token)
