@@ -8,8 +8,9 @@ seeded once from `references/behavior.yaml` and never overwritten, so the user
 owns every byte of it (see vault_init.POLICY_FILES).
 
 This module is deliberately independent of `api` and `review_gate` — it only
-imports `vault_init` for the packaged default and for the config lookup, so
-`review_gate` can import it without a cycle. Resolution is pure and cheap:
+imports `vault_init` for the packaged default and for the config lookup, and
+`type_registry` for the type inheritance chain (type_registry imports neither),
+so `review_gate` can import it without a cycle. Resolution is pure and cheap:
 `save_is_automatic` reads the file on every call, matching the "serve live, no
 cache" pattern the rest of Loci uses for user-editable files.
 """
@@ -20,6 +21,7 @@ from pathlib import Path
 
 import yaml
 
+from loci.tools.type_registry import get_registry
 from loci.tools.vault_init import REFERENCES_DIR, load_config
 
 FILENAME = "behavior.yaml"
@@ -88,15 +90,41 @@ def _automatic_override(rule) -> bool | None:
     return _as_bool(rule["automatic_saving"])
 
 
+def _inheritance_chain(type) -> list[str]:
+    """The inheritance chain from `type` up to its canonical root, concrete type
+    first — e.g. `["client-project", "project"]` for a user type extending the
+    project root, or `["skill", "procedure"]` for the built-in skill type.
+
+    Falls back to just `[type]` when the registry is unavailable or the type is
+    unknown, so the resolver still applies the type's own rule and the global.
+    """
+    chain = [type]
+    try:
+        registry = get_registry(_vault_root())
+    except Exception:
+        return chain
+    current = registry.get(type)
+    seen = {type}
+    while current is not None and current.extends:
+        parent = current.extends
+        if parent in seen:          # a defensive guard against a broken cycle
+            break
+        chain.append(parent)
+        seen.add(parent)
+        current = registry.get(parent)
+    return chain
+
+
 def save_is_automatic(type, subtype=None) -> bool:
     """Resolve whether a save of `type` (and optional `subtype`) may go straight
-    through, most-specific rule first:
+    through. Custom types inherit their parent's rule: the decision walks the
+    inheritance chain from the concrete type upward, most-specific rule first:
 
-      1. a per-subtype override for (type, subtype) with an explicit
-         `automatic_saving`;
-      2. else a per-type override for `type` with an explicit
-         `automatic_saving`;
-      3. else `type in ask_first` -> False;
+      1. on the concrete type only, a per-subtype override for (type, subtype)
+         with an explicit `automatic_saving`;
+      2. else, for each type in the chain (concrete first), a per-type override
+         for that chain element with an explicit `automatic_saving`;
+      3. else `chain element in ask_first` -> False;
       4. else the global `automatic_saving`.
 
     The vault root is resolved here (LOCI_VAULT_ROOT / config.yml), so callers
@@ -105,22 +133,28 @@ def save_is_automatic(type, subtype=None) -> bool:
     rules = load()
 
     overrides = rules.get("types") or {}
-    type_rule = overrides.get(type) if isinstance(overrides, dict) else None
+    ask_first = rules.get("ask_first") or []
+    chain = _inheritance_chain(type)
 
-    if subtype is not None and isinstance(type_rule, dict):
-        subtypes = type_rule.get("subtypes") or {}
+    # 1. The per-subtype override is concrete-only: a subtype belongs to its own
+    #    type, so it must not leak onto a parent the way ask_first does.
+    concrete = chain[0]
+    concrete_rule = overrides.get(concrete) if isinstance(overrides, dict) else None
+    if subtype is not None and isinstance(concrete_rule, dict):
+        subtypes = concrete_rule.get("subtypes") or {}
         if isinstance(subtypes, dict):
             sub_rule = subtypes.get(subtype)
             sub_override = _automatic_override(sub_rule)
             if sub_override is not None:
                 return sub_override
 
-    type_override = _automatic_override(type_rule)
-    if type_override is not None:
-        return type_override
-
-    ask_first = rules.get("ask_first") or []
-    if type in ask_first:
-        return False
+    # 2+3+4. Walk from the concrete type up through its parents.
+    for element in chain:
+        type_rule = overrides.get(element) if isinstance(overrides, dict) else None
+        type_override = _automatic_override(type_rule)
+        if type_override is not None:
+            return type_override
+        if element in ask_first:
+            return False
 
     return _as_bool(rules.get("automatic_saving", False))
