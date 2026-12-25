@@ -798,29 +798,35 @@ def daily_summary() -> dict:
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
-def clear_session_queue(user_confirmed: bool = False) -> dict:
+def clear_session_queue(paths: list[str], user_confirmed: bool = False) -> dict:
     """
-    Empty the local session queue — the finished-session transcript paths
-    `loci hook session-end` recorded — and return {"cleared": N}, the number of
-    entries removed (0 when the queue is already empty).
+    Remove only the given transcript paths from the local session queue —
+    the finished-session transcript paths `loci hook session-end` recorded —
+    and return {"cleared": N}, the number of entries removed (0 when none of
+    the paths were queued).
 
-    Destructive and final: a cleared transcript is no longer queued, so clear
-    only after every queued transcript has been turned into its conversation
-    note. Clear once, at the end of the run, never between transcripts: the
-    queue is what survives a failure mid-run, letting a later run pick up the
-    transcripts not yet processed.
+    Pass only the paths you have fully processed into their conversation notes.
+    A transcript that was recorded while the run was in flight — after your
+    daily_summary read but before this call — is NOT in `paths`, so it stays
+    queued and the next run picks it up. Never clear paths you have not
+    processed; clearing is final for those paths.
 
     The queue is local machine state (it sits beside config.yml), not part of
     the vault, so this tool needs no vault. It still needs your confirmation:
-    pass user_confirmed=true only after every queued transcript has been
+    pass user_confirmed=true only after every path in `paths` has been
     processed.
+
+    Args:
+        paths: The transcript paths to remove, exactly as daily_summary returned
+               them in queued_transcripts (the ones you have processed).
+        user_confirmed: Must be true. Callers refuse without it.
     """
     if not user_confirmed:
-        return {"error": "Ask the user first. Confirm every queued transcript has been "
+        return {"error": "Ask the user first. Confirm every transcript in `paths` has been "
                          "processed, then call again with user_confirmed=true. Nothing was cleared."}
     from loci.tools import session_queue
 
-    return {"cleared": session_queue.clear()}
+    return {"cleared": session_queue.clear(paths)}
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
