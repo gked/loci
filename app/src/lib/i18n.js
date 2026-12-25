@@ -124,6 +124,26 @@ const ru = {
   "saved — the daily run applies it": "сохранено — ежедневный прогон применит это",
   "no note to answer": "нечего отвечать — нет заметки",
 
+  // Review — the kind badge and the answer labels. The English label is the key
+  // and what is sent to the server; only the display is translated. "Another
+  // <type>" keeps its "<type>" placeholder so the caller can fill the target's
+  // type after translating.
+  "relation": "связь",
+  "duplicate": "дубликат",
+  "task": "задача",
+  "node": "заметка",
+  "Yes": "Да",
+  "Another <type>": "Другой <type>",
+  "Remove the link": "Убрать связь",
+  "Keep both": "Оставить оба",
+  "Merge": "Объединить",
+  "Update the existing note": "Обновить существующую заметку",
+  "Yes, keep": "Да, оставить",
+  "Edit": "Изменить",
+  "Delete": "Удалить",
+  "Yes, it is this type": "Да, это этот тип",
+  "Change type": "Сменить тип",
+
   // Graph
   "{nodes} nodes · {edges} edges": "узлов: {nodes} · связей: {edges}",
   "{n}-hop": "шаг {n}",
