@@ -651,6 +651,7 @@ _REVIEW_QUESTION_RU = {
     "What does it belong to?": "К чему это относится?",
     "Do I already have it?": "Это у меня уже есть?",
     "Do you want this task or project?": "Хотите эту задачу или проект?",
+    "Do you want to keep this note?": "Хотите оставить эту заметку?",
 }
 
 
@@ -670,6 +671,16 @@ def _fill_answer_type(entry: dict, answer: str) -> str:
     target = entry.get("target") or {}
     t = str(target.get("subtype") or target.get("type") or "").strip() or "node"
     return answer.replace("<type>", t)
+
+
+def _type_label(subtype, ttype) -> str:
+    """The node type for display: "subtype · type" when a subtype is present (a
+    person entity shows "person · entity"), else the type or subtype alone."""
+    subtype = str(subtype or "").strip()
+    ttype = str(ttype or "").strip()
+    if subtype and ttype:
+        return f"{subtype} · {ttype}"
+    return subtype or ttype
 
 
 def _review_list_text(result: dict) -> str:
@@ -695,16 +706,16 @@ def _review_list_text(result: dict) -> str:
         target_text = ""
         if target and target.get("uid"):
             name = str(target.get("title") or "").strip()
-            ttype = str(target.get("type") or "").strip()
+            label = _type_label(target.get("subtype"), target.get("type"))
             target_text = (
                 f" (target uid {target['uid']}"
                 + (f" · \"{name}\"" if name else "")
-                + (f" · {ttype}" if ttype else "")
+                + (f" · {label}" if label else "")
                 + ")"
             )
         notes_text = ", ".join(
             f"note {n.get('uid') or '?'} · \"{str(n.get('title') or '').strip()}\""
-            + (f" · {str(n.get('type') or '').strip()}" if str(n.get('type') or '').strip() else "")
+            + (f" · {_type_label(n.get('subtype'), n.get('type'))}" if _type_label(n.get('subtype'), n.get('type')) else "")
             for n in notes
         ) or "—"
         answers_text = " | ".join(_fill_answer_type(entry, a) for a in answers)
