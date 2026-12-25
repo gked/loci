@@ -2250,6 +2250,29 @@ def _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, ed
     return out
 
 
+def _validate_relink_target(extra: str) -> str:
+    """Return the 8-hex uid `extra` names, raising ValueError when it is not an
+    existing note's uid — a relation "Yes" + extra re-points the edge to it."""
+    uid = str(extra or "").strip()
+    if not UID_RE.fullmatch(uid):
+        raise ValueError(
+            f"relation 'Yes' extra must be the 8-hex uid of an existing note, got {extra!r}. "
+            "Nothing was changed."
+        )
+    try:
+        target = _resolve_vault_path(uid)
+    except FileNotFoundError as exc:
+        raise ValueError(
+            f"relation 'Yes' extra must be the 8-hex uid of an existing note: {exc}"
+        ) from None
+    if not target.exists():
+        raise ValueError(
+            f"relation 'Yes' extra must be the 8-hex uid of an existing note; no note has uid {uid!r}. "
+            "Nothing was changed."
+        )
+    return uid
+
+
 @_serialized
 def apply_review_answer(
     kind: str,
@@ -2353,6 +2376,11 @@ def apply_review_answer(
             )
         paths[uid] = p
         items[uid] = item
+
+    # A relation "Yes" + extra re-points the edge to `extra`: it must name an
+    # existing note's uid, checked once before any write.
+    if kind == "relation" and normalized == "Yes" and extra:
+        extra = _validate_relink_target(extra)
 
     # Edits: store (web app) or hand off to apply (agent).
     if kind == "relation":

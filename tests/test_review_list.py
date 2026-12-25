@@ -379,6 +379,30 @@ def test_relation_yes_with_extra_relinks(tmp_vault):
     assert "needs_user_review" not in fm
 
 
+def test_relation_yes_extra_must_be_an_existing_uid(tmp_vault):
+    """A relation "Yes" `extra` is a replacement target: refuse anything that is
+    not the 8-hex uid of an existing note."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    with pytest.raises(ValueError, match="8-hex uid"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra="not a uid"
+        )
+    with pytest.raises(ValueError, match="8-hex uid"):
+        vault_api.apply_review_answer(
+            "relation", matt["uid"], "Yes", [note["uid"]], "only first name 'Matt'", extra="deadbeef"
+        )
+    # Nothing was changed.
+    fm, _ = _frontmatter(note["uid"])
+    assert fm.get("relations") == [{"uid": matt["uid"], "type": "relates-to"}]
+    assert fm["needs_user_review"][0]["item"] == "relation"
+
+
 def test_relation_someone_else_stores_the_entity_name(tmp_vault):
     matt = _entity("Matt Miller")
     note = _save(
