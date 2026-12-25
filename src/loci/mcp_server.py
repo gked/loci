@@ -744,6 +744,7 @@ def apply_review_answer(
     note_uids: list = None,
     reason: str = None,
     extra: str = None,
+    user_confirmed: bool = False,
 ) -> dict:
     """
     Apply one review-card answer to every note in an entry, as one undoable
@@ -756,6 +757,10 @@ def apply_review_answer(
     to pick an answer for them. One call is one undoable commit across all the
     notes (history_vault shows it; undo_last_vault_change undoes it).
 
+    Ask the user first, every time: applying the answer changes the notes. Show
+    them the question, then call this with `user_confirmed=true` only after they
+    said yes. Without it nothing is written and an error says why.
+
     Args:
         kind: relation | duplicate | task | node (from the entry).
         target_uid: The uid a relation/duplicate entry points at, else None.
@@ -766,6 +771,7 @@ def apply_review_answer(
                "Another <type>" call returned). relation "Someone else" — the new
                entity's name. task/node "Edit" — the edit text. node "Change
                type" — the requested type. Omitted otherwise.
+        user_confirmed: Must be true. Callers refuse without it.
 
     An edit answer ("Edit", "Change type", "Someone else", "Another <type>" with
     a name) is not stored here: the call returns {"edit": ..., "apply": true,
@@ -774,6 +780,9 @@ def apply_review_answer(
     the existing note" answer is a handoff ({"handoff": ...}). An unknown answer
     or a question that no longer matches a note returns {"error": ...}.
     """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Show them the review question, then call again "
+                         "with user_confirmed=true once they agree. Nothing was changed."}
     try:
         return vault.apply_review_answer(kind, target_uid, answer, note_uids, reason, extra, store_edit=False)
     except (FileNotFoundError, ValueError, HistoryError) as e:
