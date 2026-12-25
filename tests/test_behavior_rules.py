@@ -11,6 +11,16 @@ import pytest
 
 from loci import review_gate
 from loci.tools import behavior_rules, vault_init
+from loci.tools.type_registry import REFERENCES_DIR, reset_registry
+
+
+@pytest.fixture(autouse=True)
+def _clean_type_registry():
+    """save_is_automatic reads the type registry to walk inheritance; reset the
+    singleton around every test so a user type defined in one cannot leak into the next."""
+    reset_registry()
+    yield
+    reset_registry()
 
 
 def _write_policy(monkeypatch, tmp_path, content):
@@ -118,6 +128,49 @@ def test_a_subtype_rule_works_without_a_type_rule(monkeypatch, tmp_path):
     assert behavior_rules.save_is_automatic("document", "note") is True
     assert behavior_rules.save_is_automatic("document", "essay") is False
     assert behavior_rules.save_is_automatic("document") is False
+
+
+def test_a_user_type_inherits_its_parents_ask_first_rule(monkeypatch, tmp_path):
+    """client-project extends project; a custom type inherits the rule of the type it
+    extends, so ask_first: [project] refuses client-project even with automatic_saving on."""
+    vault = tmp_path / "vault"
+    (vault / "skills").mkdir(parents=True, exist_ok=True)
+    (vault / "meta").mkdir(parents=True, exist_ok=True)
+    # A vault copy of the ontology must be complete: get_registry() only reads
+    # ontology-user.yaml alongside an ontology.yaml that exists in the vault.
+    (vault / "meta" / "ontology.yaml").write_text(
+        (REFERENCES_DIR / "ontology.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (vault / "meta" / "ontology-user.yaml").write_text(
+        "types:\n"
+        "  - name: client-project\n"
+        "    extends: project\n"
+        "    description: A client project.\n",
+        encoding="utf-8",
+    )
+    (vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(vault))
+    assert behavior_rules.save_is_automatic("client-project") is False
+
+
+def test_the_builtin_skill_inherits_procedures_ask_first_rule(monkeypatch, tmp_path):
+    """skill extends procedure in the canonical ontology, so ask_first: [procedure]
+    must refuse skill even with automatic_saving on."""
+    _write_policy(monkeypatch, tmp_path, "automatic_saving: true\nask_first: [procedure]\n")
+    assert behavior_rules.save_is_automatic("skill") is False
+
+
+def test_a_parent_ask_first_rule_is_beat_by_a_concrete_type_override(monkeypatch, tmp_path):
+    """A per-type override on the concrete type still wins over a parent's ask_first,
+    exactly as it wins over the concrete type's own ask_first."""
+    _write_policy(monkeypatch, tmp_path, (
+        "automatic_saving: false\n"
+        "ask_first: [project]\n"
+        "types:\n"
+        "  project:\n"
+        "    automatic_saving: true\n"
+    ))
+    assert behavior_rules.save_is_automatic("project") is True
 
 
 # ---------------------------------------------------------------------------
