@@ -338,8 +338,8 @@ def _doc_note(uid, title, relations, review_items):
     )
 
 
-def _entity_node(uid, title):
-    """A minimal person entity node, as save() would write it."""
+def _entity_node(uid, title, subtype="person"):
+    """A minimal entity node, as save() would write it."""
     return (
         "---\n"
         f"uid: '{uid}'\n"
@@ -350,7 +350,30 @@ def _entity_node(uid, title):
         "created_at: '2026-01-07T00:00:00Z'\n"
         "updated_at: '2026-01-07T00:00:00Z'\n"
         "archived_at: null\n"
-        "subtype: person\n"
+        f"subtype: {subtype}\n"
+        "tags: []\n"
+        "domains: []\n"
+        "summary: null\n"
+        "relations: []\n"
+        "references: []\n"
+        "---\n\n"
+        f"# {title}\n"
+    )
+
+
+def _project_node(uid, title):
+    """A minimal project node, as save() would write it."""
+    return (
+        "---\n"
+        f"uid: '{uid}'\n"
+        "type: project\n"
+        f"title: {title}\n"
+        "author: self\n"
+        "state: active\n"
+        "status: active\n"
+        "created_at: '2026-01-07T00:00:00Z'\n"
+        "updated_at: '2026-01-07T00:00:00Z'\n"
+        "archived_at: null\n"
         "tags: []\n"
         "domains: []\n"
         "summary: null\n"
@@ -650,6 +673,132 @@ def test_apply_stored_edits_type_change_drops_an_invalid_subtype(tmp_vault):
     assert "subtype" not in fm
     assert fm["status"] in ("active", "paused", "completed", "abandoned")
     assert not fm.get("needs_user_review")
+
+
+def test_apply_stored_edits_ask_first_target_is_unapplied(tmp_vault):
+    """A relation whose target is an ask-first type (project) is not created and
+    not linked as a person: the entry is returned unapplied, with no new node."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "a-project.md").write_text(_project_node("33330000", "Some Project"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "33330000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "33330000", "reason": "which project?", "added": "2026-01-07", "edit": {"entity": "New Project"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 0
+    assert len(result["unapplied"]) == 1
+    assert result["unapplied"][0]["edit"] == {"entity": "New Project"}
+
+    titles = {
+        fm.get("title")
+        for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {}))
+    }
+    assert "New Project" not in titles
+
+    fm, _ = load_frontmatter((tmp_vault / "note-aaaa0001.md").read_text(encoding="utf-8"))
+    assert [r["uid"] for r in fm["relations"]] == ["33330000"]
+    assert fm["needs_user_review"][0]["edit"] == {"entity": "New Project"}
+
+
+def test_apply_stored_edits_person_target_makes_a_person(tmp_vault):
+    """A relation whose target is a person entity creates (or reuses) a person,
+    subtype person — not a hardcoded person when the target is something else."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "wrong-person.md").write_text(_entity_node("11110000", "Wrong Person"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "11110000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "11110000", "reason": "who?", "added": "2026-01-07", "edit": {"entity": "John Doe"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+    johns = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "John Doe"
+    ]
+    assert len(johns) == 1
+    assert johns[0]["type"] == "entity"
+    assert johns[0]["subtype"] == "person"
+
+
+def test_apply_stored_edits_organization_target_makes_an_organization(tmp_vault):
+    """The target's subtype drives the created node's subtype: an organization
+    target makes an organization, not the old hardcoded person."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "acme.md").write_text(_entity_node("44440000", "Acme", subtype="organization"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "44440000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "44440000", "reason": "who?", "added": "2026-01-07", "edit": {"entity": "Globex"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+    globex = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "Globex"
+    ]
+    assert len(globex) == 1
+    assert globex[0]["type"] == "entity"
+    assert globex[0]["subtype"] == "organization"
+
+
+def test_apply_stored_edits_two_matches_are_unapplied(tmp_vault):
+    """Two existing nodes with the same name are not resolved by picking one:
+    the entry is returned unapplied and no third node is created."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "wrong-person.md").write_text(_entity_node("11110000", "Wrong Person"), encoding="utf-8")
+    (tmp_vault / "john-one.md").write_text(_entity_node("22220000", "John Doe"), encoding="utf-8")
+    (tmp_vault / "john-two.md").write_text(_entity_node("22220001", "John Doe"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "11110000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "11110000", "reason": "who?", "added": "2026-01-07", "edit": {"entity": "John Doe"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 0
+    assert len(result["unapplied"]) == 1
+    assert result["unapplied"][0]["edit"] == {"entity": "John Doe"}
+
+    johns = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "John Doe"
+    ]
+    assert len(johns) == 2
+
+    fm, _ = load_frontmatter((tmp_vault / "note-aaaa0001.md").read_text(encoding="utf-8"))
+    assert fm["needs_user_review"][0]["edit"] == {"entity": "John Doe"}
 
 
 # ---------------------------------------------------------------------------

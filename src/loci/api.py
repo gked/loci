@@ -44,7 +44,7 @@ from loci.tools.relation_registry import get_relation_registry
 from loci.tools.frontmatter import json_safe, load_frontmatter, split_frontmatter
 from loci.tools import nx_graph as graph
 from loci.tools import tag_hygiene
-from loci.tools import fs_retry, node_merge, vault_history
+from loci.tools import behavior_rules, fs_retry, node_merge, vault_history
 from loci.tools.markdown_sections import estimated_tokens as _estimated_tokens, split_markdown_sections
 from loci.tools.vault_files import is_appledouble
 from loci.tools.vault_linter import lint_vault as _lint_vault
@@ -2659,31 +2659,58 @@ def _normalize_entity_name(name) -> str:
     return re.sub(r"\s+", " ", str(name)).strip().lower()
 
 
-def _existing_entity_uid(name: str) -> Optional[str]:
-    """The uid of an existing `entity` node whose title or alias equals `name`
-    (case- and whitespace-insensitive), or None. Keeps only exact matches — a
-    partial hit ("John" inside "John Smith") is a different person and must not
-    be linked."""
+class _AmbiguousEntityName(Exception):
+    """More than one node of the requested kind matches the typed name exactly."""
+
+
+def _exact_name_matches(name: str, type: Optional[str] = None, subtype: Optional[str] = None) -> list[str]:
+    """The uids of nodes of the given kind whose title or alias equals `name`
+    exactly (case- and whitespace-insensitive), in graph order. A partial hit
+    ("John" inside "John Smith") is a different thing and is not returned."""
+    types = [type] if type else ["entity"]
     graph.get(_vault_root())
-    for hit in graph.resolve_mentions([name], types=["entity"])["found"]:
-        if hit.get("via") in ("title", "alias"):
-            return hit["uid"]
-    return None
+    hits = [
+        hit for hit in graph.resolve_mentions([name], types=types)["found"]
+        if hit.get("via") in ("title", "alias")
+    ]
+    if subtype:
+        g = graph.get(_vault_root())
+        hits = [
+            hit for hit in hits
+            if str((g.nodes.get(hit["uid"]) or {}).get("subtype") or "") == str(subtype)
+        ]
+    return [hit["uid"] for hit in hits]
 
 
-def _build_entity_file(name: str):
-    """Construct the entity node `save` would write, without writing it, so the
-    entity and the notes that link to it land in ONE commit. Returns
-    (uid, path, content_bytes)."""
+def _existing_entity_uid(name: str, type: Optional[str] = None, subtype: Optional[str] = None) -> Optional[str]:
+    """The uid of an existing node of the target's kind whose title or alias
+    equals `name` (case- and whitespace-insensitive), or None when none exists.
+    Raises `_AmbiguousEntityName` when MORE THAN ONE node matches exactly, so a
+    caller never picks one of several and clears the review mark."""
+    matches = _exact_name_matches(name, type, subtype)
+    if len(matches) > 1:
+        raise _AmbiguousEntityName(len(matches))
+    return matches[0] if matches else None
+
+
+def _build_entity_file(name: str, type: str = "entity", subtype: Optional[str] = None):
+    """Construct the node `save` would write for a typed name, without writing
+    it, so the node and the notes that link to it land in ONE commit. Returns
+    (uid, path, content_bytes), or None when the type cannot be built as a valid
+    node (an unknown type, or a required field with no sensible default)."""
     from loci.tools.write_file import free_filename
 
+    registry = get_registry(_vault_root())
+    type_def = registry.get(type)
+    if type_def is None:
+        return None
     uid = _generate_uid()
     root = _vault_root()
     path = root / free_filename(root, name)
     now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     frontmatter = {
         "uid": uid,
-        "type": "entity",
+        "type": type,
         "title": str(name),
         "author": "self",
         "state": "active",
@@ -2695,10 +2722,42 @@ def _build_entity_file(name: str):
         "summary": None,
         "relations": [],
         "references": [],
-        "subtype": "person",
     }
+    subtype_field = next(
+        (f for f in type_def.required_fields + type_def.optional_fields if f.name == "subtype"),
+        None,
+    )
+    if subtype_field is not None and subtype_field.type == "enum":
+        valid = set(subtype_field.values or [])
+        frontmatter["subtype"] = subtype if subtype in valid else _field_default(subtype_field)
+    for field in type_def.required_fields:
+        if field.name == "subtype":
+            continue    # set above
+        if field.name not in frontmatter:
+            frontmatter[field.name] = _field_default(field)
+    errors = validate_required_fields(type_def, frontmatter, subtype=frontmatter.get("subtype"))
+    if errors:
+        return None
     content = serialize_frontmatter(frontmatter) + "\n" + f"# {name}\n"
     return uid, path, content.encode("utf-8")
+
+
+def _target_note_kind(target_uid: Optional[str]) -> tuple:
+    """The (type, subtype) of the note a relation edit's item points at, read
+    straight from the note's frontmatter so a stale graph index cannot hide it.
+    Returns ("", "") when the target cannot be found or read."""
+    if not target_uid:
+        return "", ""
+    try:
+        p = _resolve_vault_path(str(target_uid))
+        if not p.exists() or p.is_dir():
+            return "", ""
+        fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError, FileNotFoundError):
+        return "", ""
+    if not fm:
+        return "", ""
+    return str(fm.get("type") or ""), str(fm.get("subtype") or "")
 
 
 def _field_default(field) -> object:
@@ -2784,12 +2843,16 @@ def apply_stored_edits() -> dict:
 
       * ``{"entity": <name>}`` (relation "Someone else" / "Another <type>"):
         grouped by normalized name AND by the item's target uid. For each group
-        an existing `entity` node with that name is reused, or ONE entity node
-        (type `entity`, subtype `person`, title = name) is created — never one
-        per note. Every note in the group then has its relation edge whose uid
-        equals the item's uid re-pointed to that entity uid (duplicates
-        dropped), and the review item is resolved. The old target uid edge is
-        never left behind.
+        a node of the TARGET's kind (type and subtype) with that name is reused,
+        or ONE such node is created — never one per note, and never a hardcoded
+        person. A target whose kind is ask-first (e.g. `project`) or cannot be
+        built safely is NOT created: the entries are returned under `unapplied`
+        with their review items intact, so the user decides. A name that matches
+        more than one existing node of that kind is likewise returned under
+        `unapplied` rather than picking one and clearing the mark. Every note in
+        the group then has its relation edge whose uid equals the item's uid
+        re-pointed to the resolved node (duplicates dropped), and the review
+        item is resolved. The old target uid edge is never left behind.
       * ``{"type": X}`` (node "Change type"): the note's `type` is changed to X
         only when X is a known type and the result can be made valid — an
         unknown type, or one whose required fields have no sensible default, is
@@ -2824,21 +2887,36 @@ def apply_stored_edits() -> dict:
             unapplied.append({"uid": entry["uid"], "item": entry["item"], "edit": edit})
 
     applied = 0
-    entity_uid_cache: dict = {}   # normalized name -> uid, so one name never makes two entities
-    created_files: dict = {}      # uid -> (path, bytes) for entities created this call
+    entity_uid_cache: dict = {}   # (name, type, subtype) -> uid, so one name never makes two of the same kind
+    created_files: dict = {}      # uid -> (path, bytes) for nodes created this call
 
     for key in sorted(entity_groups):
         group = entity_groups[key]
         name = group["name"]
         target_uid = group["target_uid"]
-        norm = _normalize_entity_name(name)
-        entity_uid = entity_uid_cache.get(norm)
+        target_type, target_subtype = _target_note_kind(target_uid)
+        if not target_type or not behavior_rules.save_is_automatic(target_type, target_subtype or None):
+            for note in group["notes"]:
+                unapplied.append({"uid": note["uid"], "item": note["item"], "edit": {"entity": name}})
+            continue
+        cache_key = (_normalize_entity_name(name), target_type, target_subtype)
+        entity_uid = entity_uid_cache.get(cache_key)
         if entity_uid is None:
-            entity_uid = _existing_entity_uid(name)
+            try:
+                entity_uid = _existing_entity_uid(name, target_type, target_subtype)
+            except _AmbiguousEntityName:
+                for note in group["notes"]:
+                    unapplied.append({"uid": note["uid"], "item": note["item"], "edit": {"entity": name}})
+                continue
             if entity_uid is None:
-                entity_uid, entity_path, entity_bytes = _build_entity_file(name)
+                built = _build_entity_file(name, target_type, target_subtype)
+                if built is None:
+                    for note in group["notes"]:
+                        unapplied.append({"uid": note["uid"], "item": note["item"], "edit": {"entity": name}})
+                    continue
+                entity_uid, entity_path, entity_bytes = built
                 created_files[entity_uid] = (entity_path, entity_bytes)
-            entity_uid_cache[norm] = entity_uid
+            entity_uid_cache[cache_key] = entity_uid
 
         writes: dict = {}
         notes: list = []

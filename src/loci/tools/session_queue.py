@@ -50,7 +50,7 @@ def queue_path() -> Path:
 
 
 def lock_path() -> Path:
-    """The lock file serializing record/clear, beside config.yml."""
+    """The lock file serializing record/clear/record_note, beside config.yml."""
     return config_path().parent / LOCK_FILENAME
 
 
