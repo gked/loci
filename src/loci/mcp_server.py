@@ -668,7 +668,10 @@ def delete_vault(path: str) -> dict:
         path: 8-character hex UID (e.g. "0b74b77c"), absolute path, or path
               relative to vault_root (e.g. "notes/my-note.md")
 
-    Always confirm with the user before calling this. Deletion is irreversible.
+    Always confirm with the user before calling this. Deleting removes the node,
+    but the vault history retains the deleted note's content, so a deletion is not
+    silently permanent — it can be recovered with restore_vault (or
+    undo_last_vault_change).
     """
     try:
         return vault.delete(path)
