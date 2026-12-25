@@ -32,22 +32,27 @@ FYI and continue — the daily summary must not stall on them.
 
 The user's additions (the "Your additions" section at the end of this document,
 from `vault/skills/loci-daily.md`) name the sources to collect each day — Slack
-channels, meeting notes, inbox folders, and the like. Follow them. If none are
-named yet, collect only the missed chats from the session queue (Step 2).
+channels, meeting notes, inbox folders, and the like. Follow them. Start from
+the last successful run: collect only what is newer than the `last_success` that
+`loci__daily_summary()` returns (Step 2), or everything when it is null. If none
+are named yet, collect only the missed chats from the session queue (Step 2).
 
 ---
 
 ## Step 2 — Start from the daily state
 
-Call `loci__daily_summary()`. It returns three things:
+Call `loci__daily_summary()`. It returns four things:
 
 - `queued_transcripts` — the session-end transcript paths recorded by
   `loci hook session-end`, one per finished chat.
+- `last_success` — the ISO timestamp of the last successful run, or null when
+  there has been none. Step 1 uses it as the start point; Step 6 records the
+  next one with `loci__record_daily_run`.
 - `stored_edits` — notes with an edit the user typed in the web app, waiting to
   be applied (Step 4).
 - `review_list` — the open review questions.
 
-Keep the result; Steps 3 and 4 work from it.
+Keep the result; Steps 1, 3 and 4 work from it.
 
 ---
 
@@ -78,11 +83,12 @@ For each path in `queued_transcripts`:
 Saving here follows the usual rules (Step 5): a `conversation` saves
 automatically unless the user's settings say otherwise.
 
+Collect the path of each transcript as you finish with it, processed or skipped.
 After every path in `queued_transcripts` has been handled, call
-`loci__clear_session_queue(user_confirmed=true)` — and only then. Never clear
-the queue before or between transcripts: if the run fails partway, the queue
-still holds the transcripts you have not processed, so a later run picks them
-up. `loci__daily_summary` only reads the queue; it never clears it.
+`loci__clear_session_queue(paths=[...])` with that list — and only then. Never
+clear the queue before or between transcripts: if the run fails partway, the
+queue still holds the transcripts you have not processed, so a later run picks
+them up. `loci__daily_summary` only reads the queue; it never clears it.
 
 ---
 
@@ -134,6 +140,6 @@ gave that instruction in the web app.
 
 Show one short line: what was saved today and how many items wait for review.
 Then call `loci__review_list()` and present the list (the card if the client can
-show one, otherwise the text) — and stop. Do not answer the review questions
-yourself; wait for the user's choices and apply them with
-`loci__apply_review_answer`.
+show one, otherwise the text). Then call `loci__record_daily_run()` to record
+the run as successful, and stop. Do not answer the review questions yourself;
+wait for the user's choices and apply them with `loci__apply_review_answer`.
