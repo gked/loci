@@ -973,6 +973,25 @@ def test_read_meta_agent_instructions_returns_the_global_instructions(tmp_vault)
     assert "create a new type or relation" in result
 
 
+def test_read_meta_behavior_returns_the_effective_policy(tmp_vault):
+    """The ask-first list is served under its own meta key, resolved the way
+    behavior_rules.load() resolves it: the vault file first, the packaged
+    default underneath."""
+    result = api.read_meta("behavior")
+    assert "automatic_saving" in result
+    assert "ask_first" in result
+    assert "project" in result
+
+
+def test_read_meta_behavior_falls_back_to_the_packaged_default(tmp_vault):
+    """Without a vault/skills/behavior.yaml the packaged default answers, so the
+    ask-first list is still visible to the agent."""
+    (tmp_vault / "skills" / "behavior.yaml").unlink()
+    result = api.read_meta("behavior")
+    assert "ask_first" in result
+    assert "project" in result
+
+
 @pytest.mark.parametrize("key", [
     "type-dictionary",
     "type-decision",

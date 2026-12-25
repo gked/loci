@@ -44,7 +44,7 @@ first? [yes / continue with save]" — otherwise show it as a one-line FYI. Don'
 ### Step 1 — Classify the content
 
 If the type is not obvious, call `loci__read_meta(file="type-dictionary")` and `loci__read_meta(file="type-decision")`. When it is unambiguous (the user said "save this URL", or named a type), skip these.
-If unsure of the type or subtype, do not guess past the ask-first gate: for an **automatic** type, pick the best one and record a `node` review item in `needs_user_review`; for an **ask-first** type (per `vault/skills/behavior.yaml`, `project` by default), use `loci__propose_save` and ask while the user is present, and only save it with a `node` review item when they are away or unavailable.
+If unsure of the type or subtype, do not guess past the ask-first gate: for an **automatic** type, pick the best one and record a `node` review item in `needs_user_review`; for an **ask-first** type (`project` by default), use `loci__propose_save` and ask while the user is present, and only save it with a `node` review item when they are away or unavailable — and read the ask-first list with `loci__read_meta(file="behavior")` before you decide a type is automatic, and again before adding that `node` item.
 
 **URL rule:** a bare URL, with or without commentary, defaults to `bookmark`. Use `article` only
 when the user asks to capture, summarise, or pull the content. When in doubt: "Save as a bookmark,
@@ -189,7 +189,7 @@ title, present candidates grouped by type, and patch the topic with the confirme
 ### Step 4 — Save
 
 An **automatic** type (the default) saves straight through `loci__write_vault` — no
-`loci__propose_save`, no token. An **ask-first** type (per `vault/skills/behavior.yaml`) still
+`loci__propose_save`, no token. Read the ask-first list with `loci__read_meta(file="behavior")` before you decide a type is automatic. An **ask-first** type still
 uses `loci__propose_save` (same fields as `loci__write_vault`; writes nothing) and the review
 token it returns. On `review: "shown"` the card is the preview, not chat text: say the draft is
 ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
