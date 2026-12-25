@@ -940,16 +940,24 @@ def fix_duplicate_uid(path: str, user_confirmed: bool = False) -> dict:
 
 @mcp.tool()
 @requires_vault
-def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> dict:
+def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> dict:
     """
     Remove one review item from a note's needs_user_review list, as a single
     recorded change (history_vault shows it; undo_last_vault_change undoes it).
 
+    `item` is a dict identifying the item to remove, in the same shape a note's
+    needs_user_review list holds (keys such as `item`, `uid`, `reason`,
+    `added`). The resolver matches by VALUE, not position: it canonicalizes the
+    passed item to a key (item kind, uid, reason, date-only `added`) and removes
+    the first stored item whose key matches. `added` is compared by date only
+    (`str(value)[:10]`), so time and timezone are ignored. Pass the item exactly
+    as the note stores it (or re-read the note first); a no-match refuses with
+    an error telling you to re-read the note.
+
     This is the canonical resolver for the review field: later tools call it once
     the user has acted on an item — accepted a suggested relation, resolved a
-    duplicate, completed a task, or reviewed a node. It removes exactly one item,
-    the 0-based `index` into the list, and deletes the needs_user_review field
-    entirely when the list becomes empty.
+    duplicate, completed a task, or reviewed a node. It removes exactly one item
+    and deletes the needs_user_review field entirely when the list becomes empty.
 
     Ask the user first, every time: removing the item changes the note. Show them
     the item, then call this with `user_confirmed=true` only after they said yes.
@@ -958,7 +966,8 @@ def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> 
     Args:
         path: 8-character hex UID (e.g. "0b74b77c"), absolute path, or path
               relative to vault_root (e.g. "notes/my-note.md"). Prefer the UID.
-        index: 0-based position of the item to remove in the needs_user_review list.
+        item: Dict identifying the item to remove, matching a stored item by
+              value (item kind, uid, reason, and date-only `added`).
         user_confirmed: Must be true. Callers refuse without it.
 
     Returns {path, uid, removed, remaining, commit} or {error}.
@@ -967,7 +976,7 @@ def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> 
         return {"error": "Ask the user first. Show them the review item, then call again "
                          "with user_confirmed=true once they agree. Nothing was changed."}
     try:
-        return vault.resolve_review_item(path, index, user_confirmed=True)
+        return vault.resolve_review_item(path, item, user_confirmed=True)
     except (OSError, ValueError, HistoryError) as e:
         return {"error": str(e)}
 

@@ -124,16 +124,22 @@ def _current_review_items(p: Path) -> list:
 
 
 def _review_item_key(item) -> tuple:
-    """A hashable, date-normalized key for one review item, so the patch guard
-    can compare multisets even when yaml parses an unquoted `added` as a date."""
+    """A hashable canonical key for one review item, shared by the patch drop
+    guard and `resolve_review_item`.
+
+    `added` is normalized to its date-only form with `str(value)[:10]`, so
+    ``2026-12-23``, ``2026-12-23T10:00:00Z``, ``2026-12-23T10:00:00+00:00`` and
+    a parsed date/datetime all compare equal — time and timezone are ignored.
+    A non-mapping item keys as its own repr, so it never matches a mapping."""
     if not isinstance(item, dict):
         return (str(item),)
     uid = item.get("uid")
+    added = item.get("added")
     return (
         item.get("item"),
         str(uid) if uid else None,
         str(item.get("reason")),
-        json_safe(item.get("added")),
+        str(added)[:10] if added is not None else None,
     )
 
 
@@ -1637,20 +1643,30 @@ def resolve_conflicted_copy(copy: str, choices: list = None, token: str = None) 
 
 
 @_serialized
-def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> dict:
+def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> dict:
     """
     Remove one review item from a note's `needs_user_review` list, as a single
     recorded change (history_vault shows it; undo_last_vault_change undoes it).
 
+    `item` is a dict identifying the item to remove, in the same shape a note's
+    `needs_user_review` list holds (keys such as `item`, `uid`, `reason`,
+    `added`). The resolver matches by VALUE, not position: it canonicalizes the
+    passed item to a key — (item kind, uid, reason, date-only `added`) — and
+    removes the first stored item whose key equals it. `added` is compared by
+    date only (`str(value)[:10]`), so time and timezone are ignored; pass the
+    item exactly as the note stores it (or re-read the note first), and a
+    no-match refuses with a prompt to re-read.
+
     This is the canonical resolver for the review field: later PRs call it once
     the user has acted on an item — accepted a suggested relation, resolved a
     duplicate, completed a task, or reviewed a node. It removes exactly one
-    item, the 0-based `index` into the list, and deletes the `needs_user_review`
-    field entirely when the list becomes empty.
+    item and deletes the `needs_user_review` field entirely when the list
+    becomes empty.
 
     Raises ValueError unless user_confirmed=True (nothing is written without the
-    user's yes), or when `index` is out of range. Raises FileNotFoundError when
-    there is no such note. Returns {path, uid, removed, remaining, commit}.
+    user's yes), when the stored `needs_user_review` is not a list, or when no
+    stored item matches `item`. Raises FileNotFoundError when there is no such
+    note. Returns {path, uid, removed, remaining, commit}.
     """
     if not user_confirmed:
         raise ValueError(
@@ -1670,13 +1686,26 @@ def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> 
             "not valid YAML, or not a mapping); nothing was changed."
         )
     uid = str(fm.get("uid") or "")
-    items = list(fm.get("needs_user_review") or [])
-    if isinstance(index, bool) or not isinstance(index, int) or index < 0 or index >= len(items):
+    stored = fm.get("needs_user_review")
+    if stored is None:
+        items = []
+    elif isinstance(stored, list):
+        items = list(stored)
+    else:
         raise ValueError(
-            f"index {index!r} is out of range for a needs_user_review list of "
-            f"{len(items)} item(s); nothing was changed."
+            f"{p.name}'s needs_user_review is not a list (it is a "
+            f"{type(stored).__name__}); nothing was changed."
         )
-    removed = items.pop(index)
+    target = _review_item_key(item)
+    for position, candidate in enumerate(items):
+        if _review_item_key(candidate) == target:
+            removed = items.pop(position)
+            break
+    else:
+        raise ValueError(
+            "No stored review item matches the item you passed. Re-read the note "
+            "and pass the item exactly as it is stored. Nothing was changed."
+        )
     if items:
         # Normalize any date/datetime an unquoted `added` parsed into, so the
         # items written back serialize cleanly (and to strings, not date objects).
@@ -1693,7 +1722,7 @@ def resolve_review_item(path: str, index: int, user_confirmed: bool = False) -> 
     out = {"path": str(p), "uid": uid, "removed": json_safe(removed), "remaining": len(items)}
     _before_write(p)
     _apply_files({p: content.encode("utf-8")},
-                 f"Resolve review item {index} on {p.name}", out)
+                 f"Resolve review item on {p.name}", out)
     _reindex_quietly(p)
     return out
 

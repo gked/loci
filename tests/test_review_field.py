@@ -312,7 +312,7 @@ def test_patch_round_trips_needs_user_review(tmp_vault):
 
 def test_resolve_review_item_happy_path(tmp_vault):
     saved = _save_with_review(_two_items())
-    out = api.resolve_review_item(saved["uid"], 0, user_confirmed=True)
+    out = api.resolve_review_item(saved["uid"], _two_items()[0], user_confirmed=True)
     assert out["remaining"] == 1
     assert out["removed"]["item"] == "relation"
     assert out["removed"]["uid"] == "deadbeef"
@@ -324,21 +324,26 @@ def test_resolve_review_item_refuses_without_confirmation(tmp_vault):
     saved = _save_with_review(_two_items())
     before = Path(saved["path"]).read_text(encoding="utf-8")
     with pytest.raises(ValueError, match="Ask the user first"):
-        api.resolve_review_item(saved["uid"], 0)
+        api.resolve_review_item(saved["uid"], _two_items()[0])
     assert Path(saved["path"]).read_text(encoding="utf-8") == before
 
 
-def test_resolve_review_item_out_of_range(tmp_vault):
+def test_resolve_review_item_no_match_refuses(tmp_vault):
     saved = _save_with_review(_two_items())
-    with pytest.raises(ValueError, match="out of range"):
-        api.resolve_review_item(saved["uid"], 5, user_confirmed=True)
-    with pytest.raises(ValueError, match="out of range"):
-        api.resolve_review_item(saved["uid"], -1, user_confirmed=True)
+    before = Path(saved["path"]).read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="No stored review item matches"):
+        api.resolve_review_item(
+            saved["uid"],
+            {"item": "node", "reason": "r", "added": "2026-12-23"},
+            user_confirmed=True,
+        )
+    assert Path(saved["path"]).read_text(encoding="utf-8") == before
 
 
 def test_resolve_review_item_removes_field_when_empty(tmp_vault):
-    saved = _save_with_review([{"item": "task", "reason": "only one", "added": "2026-12-23"}])
-    out = api.resolve_review_item(saved["uid"], 0, user_confirmed=True)
+    item = {"item": "task", "reason": "only one", "added": "2026-12-23"}
+    saved = _save_with_review([item])
+    out = api.resolve_review_item(saved["uid"], item, user_confirmed=True)
     assert out["remaining"] == 0
     fm, _ = load_frontmatter(Path(saved["path"]).read_text(encoding="utf-8"))
     assert "needs_user_review" not in fm
@@ -347,7 +352,7 @@ def test_resolve_review_item_removes_field_when_empty(tmp_vault):
 def test_resolve_review_item_records_one_commit(tmp_vault):
     saved = _save_with_review(_two_items())
     before = vault_history.history(tmp_vault, saved["path"])
-    out = api.resolve_review_item(saved["uid"], 0, user_confirmed=True)
+    out = api.resolve_review_item(saved["uid"], _two_items()[0], user_confirmed=True)
     after = vault_history.history(tmp_vault, saved["path"])
     assert len(after) == len(before) + 1
     assert after[0]["subject"].startswith("Resolve review item")
@@ -357,13 +362,51 @@ def test_resolve_review_item_records_one_commit(tmp_vault):
 def test_resolve_review_item_mcp_tool(tmp_vault):
     from loci import mcp_server
     saved = _save_with_review(_two_items())
-    refused = mcp_server.resolve_review_item(saved["uid"], 0)
+    refused = mcp_server.resolve_review_item(saved["uid"], _two_items()[0])
     assert "Ask the user first" in refused["error"]
     assert len(_review_on_disk(saved["path"])) == 2
 
-    done = mcp_server.resolve_review_item(saved["uid"], 0, user_confirmed=True)
+    done = mcp_server.resolve_review_item(saved["uid"], _two_items()[0], user_confirmed=True)
     assert done["remaining"] == 1
     assert len(_review_on_disk(saved["path"])) == 1
+
+
+def test_resolve_by_value_is_position_independent(tmp_vault):
+    # A list of [task, node, relation/deadbeef]. Resolving the node item after the
+    # task item must remove the right item each time — by value, not by position.
+    saved = _save_with_review([
+        {"item": "task", "reason": "do it", "added": "2026-12-23"},
+        {"item": "node", "reason": "review", "added": "2026-12-23"},
+        {"item": "relation", "uid": "deadbeef", "reason": "accept?", "added": "2026-12-23"},
+    ])
+    out = api.resolve_review_item(
+        saved["uid"], {"item": "task", "reason": "do it", "added": "2026-12-23"},
+        user_confirmed=True,
+    )
+    assert out["removed"]["item"] == "task"
+    assert [i["item"] for i in _review_on_disk(saved["path"])] == ["node", "relation"]
+
+    out = api.resolve_review_item(
+        saved["uid"], {"item": "node", "reason": "review", "added": "2026-12-23"},
+        user_confirmed=True,
+    )
+    assert out["removed"]["item"] == "node"
+    assert [i["item"] for i in _review_on_disk(saved["path"])] == ["relation"]
+
+
+def test_resolve_refuses_when_stored_value_not_a_list(tmp_vault):
+    p = tmp_vault / "non-list-review.md"
+    fm = _valid_task(uid="b0b0b0b0")
+    fm["needs_user_review"] = "relation: deadbeef"
+    p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
+    before = p.read_text(encoding="utf-8")
+    with pytest.raises(ValueError, match="not a list"):
+        api.resolve_review_item(
+            str(p),
+            {"item": "relation", "uid": "deadbeef", "reason": "why", "added": "2026-12-23"},
+            user_confirmed=True,
+        )
+    assert p.read_text(encoding="utf-8") == before
 
 
 def test_patch_refuses_to_drop_review_items(tmp_vault):
@@ -391,7 +434,7 @@ def test_patch_allows_adding_and_untouched_fields(tmp_vault):
 
 
 # ---------------------------------------------------------------------------
-# Regression: index, multiset guard, and JSON-safe resolve
+# Regression: value matching, multiset guard, and JSON-safe resolve
 # ---------------------------------------------------------------------------
 
 def test_save_then_find_reflects_review_after_resolve(tmp_vault):
@@ -407,7 +450,11 @@ def test_save_then_find_reflects_review_after_resolve(tmp_vault):
         },
     )
     assert saved["uid"] in {r["uid"] for r in g.find(needs_review=True)}
-    api.resolve_review_item(saved["uid"], 0, user_confirmed=True)
+    api.resolve_review_item(
+        saved["uid"],
+        {"item": "task", "reason": "finish it", "added": "2026-12-23"},
+        user_confirmed=True,
+    )
     assert saved["uid"] not in {r["uid"] for r in g.find(needs_review=True)}
 
 
@@ -429,7 +476,11 @@ def test_resolve_review_item_returns_json_safe_output(tmp_vault):
     fm = _valid_task(uid="feedface")
     fm["needs_user_review"] = [{"item": "task", "reason": "why", "added": date(2026, 12, 23)}]
     p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
-    out = api.resolve_review_item(str(p), 0, user_confirmed=True)
+    # Pass `added` as a string; the stored value is a parsed date. Value matching
+    # must treat both as the same date-only key.
+    out = api.resolve_review_item(
+        str(p), {"item": "task", "reason": "why", "added": "2026-12-23"}, user_confirmed=True
+    )
     json.dumps(out)  # must not raise
     assert isinstance(out["removed"]["added"], str)
     assert out["removed"]["added"] == "2026-12-23"
