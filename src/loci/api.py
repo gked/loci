@@ -2083,9 +2083,13 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             "title": str(fm.get("title") or ""),
             "type": str(fm.get("type") or ""),
         }
-        for rel in fm.get("relations") or []:
-            if isinstance(rel, dict) and rel.get("uid"):
-                refs.setdefault(str(rel["uid"]), set()).add(uid)
+        # A hand-edited `relations: 5` (not a list) must not crash the walk: scan
+        # only when it is a list.
+        relations = fm.get("relations")
+        if isinstance(relations, list):
+            for rel in relations:
+                if isinstance(rel, dict) and rel.get("uid"):
+                    refs.setdefault(str(rel["uid"]), set()).add(uid)
         value = fm.get("needs_user_review")
         if isinstance(value, dict):
             review_items = [value]

@@ -213,6 +213,29 @@ def test_review_list_skips_a_non_utf8_file(tmp_vault):
     assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
 
 
+def test_review_list_skips_a_non_list_relations_field(tmp_vault):
+    """A hand-edited `relations: 5` (not a list) must not crash the walk: the
+    relation scan is skipped and the other open questions still list."""
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    (tmp_vault / "bad-relations.md").write_text(
+        "---\n"
+        "uid: bad00001\n"
+        "type: document\n"
+        "subtype: note\n"
+        "title: Hand-edited relations\n"
+        "relations: 5\n"
+        "---\n\n"
+        "Body.\n",
+        encoding="utf-8",
+    )
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    assert result["entries"][0]["kind"] == "task"
+    assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
+
+
 def test_review_list_text_fallback_includes_uids(tmp_vault):
     """The plain-text fallback carries the note and target uids, so the agent can
     apply an answer from the text list alone (not only from the card)."""
