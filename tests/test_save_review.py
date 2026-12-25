@@ -1248,6 +1248,7 @@ def test_the_review_list_view_translates_the_questions():
         ("What does it belong to?", "К чему это относится?"),
         ("Do I already have it?", "Это у меня уже есть?"),
         ("Do you want this task or project?", "Хотите эту задачу или проект?"),
+        ("Do you want to keep this note?", "Хотите оставить эту заметку?"),
     ):
         assert en in html, en
         assert ru in html, ru

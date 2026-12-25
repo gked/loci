@@ -123,8 +123,8 @@ def test_review_list_flattens_and_dedupes(tmp_vault):
 
 def test_review_list_carries_the_question_and_note_type_per_kind(tmp_vault):
     """Each entry carries the question its kind asks, and the target/note `type`
-    the surfaces render alongside the title — so a `node` entry's "this type" is
-    concrete."""
+    and `subtype` the surfaces render alongside the title — so a `node` entry's
+    note is concrete."""
     matt = _entity("Matt Miller")
     _save(
         "Pricing Call",
@@ -145,12 +145,44 @@ def test_review_list_carries_the_question_and_note_type_per_kind(tmp_vault):
     assert by_kind["relation"]["question"] == "What does it belong to?"
     assert by_kind["duplicate"]["question"] == "Do I already have it?"
     assert by_kind["task"]["question"] == "Do you want this task or project?"
-    assert by_kind["node"]["question"] == "Do you want this task or project?"
+    assert by_kind["node"]["question"] == "Do you want to keep this note?"
 
     assert by_kind["relation"]["target"]["type"] == "entity"
+    assert by_kind["relation"]["target"]["subtype"] == "person"
     assert by_kind["duplicate"]["target"]["type"] == "document"
     assert by_kind["task"]["notes"][0]["type"] == "task"
+    assert by_kind["task"]["notes"][0]["subtype"] == "chore"
     assert by_kind["node"]["notes"][0]["type"] == "document"
+    assert by_kind["node"]["notes"][0]["subtype"] == "note"
+
+
+def test_node_question_is_neutral_for_a_non_task_or_project_note(tmp_vault):
+    """A `node` item on a note that is not a task/project — an entity the agent
+    was unsure about — asks the neutral question and carries the note's subtype,
+    so a person surfaces as "person · entity" rather than just "entity"."""
+    _save("Some Person", type="entity", needs_user_review=[_node_item("is this a person?", "2026-12-18")])
+
+    entry = vault_api.review_list()["entries"][0]
+
+    assert entry["kind"] == "node"
+    assert entry["question"] == "Do you want to keep this note?"
+    assert entry["notes"][0]["type"] == "entity"
+    assert entry["notes"][0]["subtype"] == "person"
+    # The plain-text fallback renders the subtype alongside the type.
+    assert "person · entity" in server._review_list_text(vault_api.review_list())
+
+
+def test_node_question_stays_task_project_for_a_task_or_project_note(tmp_vault):
+    """A `node` item on a project (or task) note still asks the task/project
+    question, not the neutral one."""
+    _save("Atlas", type="project", extra={"status": "active"},
+          needs_user_review=[_node_item("is this a project?", "2026-12-18")])
+
+    entry = vault_api.review_list()["entries"][0]
+
+    assert entry["kind"] == "node"
+    assert entry["question"] == "Do you want this task or project?"
+    assert entry["notes"][0]["type"] == "project"
 
 
 def test_task_items_never_merge_across_notes(tmp_vault):

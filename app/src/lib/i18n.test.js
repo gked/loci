@@ -67,6 +67,7 @@ test("review questions are translated for display only", () => {
     "What does it belong to?",
     "Do I already have it?",
     "Do you want this task or project?",
+    "Do you want to keep this note?",
   ]) {
     const ru = translate(en, "ru-RU");
     assert.notEqual(ru, en, `${en} must have a Russian entry`);

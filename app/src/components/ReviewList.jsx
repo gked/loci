@@ -39,19 +39,28 @@ function needsText(answer) {
   return answer === "Edit" || answer === "Change type" || isSomeoneElse(answer);
 }
 
+// "person · entity": the subtype leads when a node has one, so a person entity
+// shows "person · entity" rather than just "entity".
+function typeLabel(node) {
+  const subtype = String(node?.subtype || "").trim();
+  const type = String(node?.type || "").trim();
+  if (subtype && type) return `${subtype} · ${type}`;
+  return subtype || type;
+}
+
 function targetName(target) {
   if (!target || !target.uid) return "";
   const name = String(target.title || target.uid || "").trim();
-  const type = String(target.type || "").trim();
-  return type ? `${name} (${type})` : name;
+  const label = typeLabel(target);
+  return label ? `${name} (${label})` : name;
 }
 
 function notesText(notes) {
   if (!notes || !notes.length) return "—";
   return notes.map((n) => {
     const name = String(n.title || n.uid || "").trim();
-    const type = String(n.type || "").trim();
-    return type ? `${name} (${type})` : name;
+    const label = typeLabel(n);
+    return label ? `${name} (${label})` : name;
   }).join(", ");
 }
 

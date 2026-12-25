@@ -1884,14 +1884,27 @@ REVIEW_ANSWERS = {
 }
 
 # The question each review-item kind asks, shown above the item's `reason`.
-# `task` and `node` items are both a type-doubt on a task/project, so they share
-# one question; the entry's note type makes "this type" concrete.
+# A `task` item is a type-doubt on a task/project note, so it always asks the
+# task/project question. A `node` item can sit on ANY note type (a task, a
+# project, or something else the agent was unsure about), so its question is
+# chosen by the note's type: a task/project keeps the task/project question,
+# every other type asks the neutral one — see _node_question, which review_list
+# selects per entry.
+_TASK_PROJECT_QUESTION = "Do you want this task or project?"
+_KEEP_NOTE_QUESTION = "Do you want to keep this note?"
 REVIEW_QUESTIONS = {
     "relation": "What does it belong to?",
     "duplicate": "Do I already have it?",
-    "task": "Do you want this task or project?",
-    "node": "Do you want this task or project?",
+    "task": _TASK_PROJECT_QUESTION,
+    "node": _KEEP_NOTE_QUESTION,
 }
+
+
+def _node_question(note_type: str) -> str:
+    """The question a `node` item asks, by the note's type: a task/project keeps
+    the task/project question, every other type gets the neutral one (a `node`
+    item can sit on an entity the agent was unsure about, not only a task)."""
+    return _TASK_PROJECT_QUESTION if note_type in ("task", "project") else _KEEP_NOTE_QUESTION
 
 
 def _canonical_answer(kind: str, answer: str) -> str:
@@ -2054,7 +2067,9 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     page. Each entry:
         {kind, question, reason, added, target, notes, answers}
     - kind: relation | duplicate | task | node
-    - question: the English question the item asks (see REVIEW_QUESTIONS)
+    - question: the English question the item asks (see REVIEW_QUESTIONS); a
+      `node` item's question is chosen by its note's type (task/project vs. any
+      other type)
     - reason, added: the item's reason and date-only `added` (the earliest across
       the merged notes)
     - target: {uid, title, type, subtype} of the existing node a relation/duplicate
@@ -2152,7 +2167,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             ref_count = sum(len(refs.get(uid, set())) for uid in note_uids)
         entries.append({
             "kind": kind,
-            "question": REVIEW_QUESTIONS[kind],
+            "question": _node_question(notes_list[0]["type"]) if kind == "node" and notes_list else REVIEW_QUESTIONS[kind],
             "reason": reason,
             "added": added,
             "target": target,
