@@ -709,6 +709,7 @@ def test_mcp_tool_keep_both_resolves_the_duplicate(tmp_vault):
         "answer": "Keep both",
         "note_uids": [note["uid"]],
         "reason": "a note with this title already exists",
+        "user_confirmed": True,
     }))
 
     assert out["resolved"] is True
@@ -725,10 +726,40 @@ def test_mcp_tool_bad_answer_returns_an_error(tmp_vault):
         "answer": "Bogus answer",
         "note_uids": [note["uid"]],
         "reason": "user said 'maybe'",
+        "user_confirmed": True,
     }))
 
     assert "error" in out
     assert "Unknown answer" in out["error"]
+
+
+def test_mcp_tool_requires_user_confirmation(tmp_vault):
+    """Without user_confirmed the MCP tool refuses and writes nothing; with it the
+    answer applies."""
+    note = _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+
+    refused = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "answer": "Yes, keep",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+    }))
+    assert "error" in refused
+    assert "user_confirmed" in refused["error"]
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["needs_user_review"][0]["item"] == "task"   # nothing changed
+
+    done = json_of(_call("apply_review_answer", {
+        "kind": "task",
+        "answer": "Yes, keep",
+        "note_uids": [note["uid"]],
+        "reason": "user said 'maybe'",
+        "user_confirmed": True,
+    }))
+    assert "error" not in done
+    assert done["resolved"] is True
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
 
 
 def test_mcp_tool_is_marked_destructive():
