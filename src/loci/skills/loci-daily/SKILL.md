@@ -46,10 +46,15 @@ are named yet, collect only the missed chats from the session queue (Step 2).
 
 ## Step 2 — Start from the daily state
 
-Call `loci__daily_summary()`. It returns four things:
+Call `loci__daily_summary()`. It returns:
 
 - `queued_transcripts` — the session-end transcript paths recorded by
   `loci hook session-end`, one per finished chat.
+- `read_at` — the ISO timestamp the queue was read at. Keep it; Step 3 uses it
+  to drain the queue without dropping a transcript re-recorded mid-run.
+- `transcript_notes` — a map of transcript path → conversation note uid: the note
+  a previous run already made for each transcript. Step 3 looks each path up here
+  first, so a chat that finishes on several days keeps ONE note.
 - `last_success` — the ISO timestamp of the last successful run, or null when
   there has been none. Step 1 uses it as the start point; Step 6 records the
   next one with `loci__record_daily_run`.
@@ -70,20 +75,27 @@ For each path in `queued_transcripts`:
    its content is the daily-summary work (it names the `loci-daily` skill as
    what it did), there is no conversation to summarise — mark its path as
    handled and move on.
-3. Find the Loci note ID for this conversation: the `uid` a `loci__write_vault`
-   or `loci__patch_vault` result returned during the session. Search the
-   transcript for an 8-hex uid and any mention of Loci.
-4. If you find an ID, call `loci__read_vault(path=<uid>)` and confirm the note's
-   `type` is `conversation`. If it is, update that same note with the session's
-   new decisions, promises and changes of subject, with
-   `loci__patch_vault(path=<uid>, updates={...})`. One note per conversation:
-   never save a second one. If the note's `type` is not `conversation`, treat it
-   as no ID (step 5): never write a conversation summary into a note of another
-   type.
+3. Find the Loci note ID for this conversation, in this order:
+   - First, look the path up in the `transcript_notes` map `loci__daily_summary()`
+     returned. If it has an entry, that uid is the note a previous run already
+     made for this chat — use it.
+   - Otherwise, search the transcript for the `uid` a `loci__write_vault` or
+     `loci__patch_vault` result returned during the session (an 8-hex uid and any
+     mention of Loci).
+4. If you have an ID (from the map or the transcript), call
+   `loci__read_vault(path=<uid>)` and confirm the note's `type` is `conversation`.
+   If it is, update that same note with the session's new decisions, promises and
+   changes of subject, with `loci__patch_vault(path=<uid>, updates={...})`. One
+   note per conversation: never save a second one. If the note's `type` is not
+   `conversation`, treat it as no ID (step 5): never write a conversation summary
+   into a note of another type.
 5. If you find no ID (or the note is not a `conversation`), save a new
    `conversation` note with `loci__write_vault`, and add a `duplicate` item to
    its `needs_user_review` (pointing at the closest existing conversation note
    if there is one) — the note may already exist under a different ID.
+6. When this run created or updated the note for this transcript, record it with
+   `loci__record_transcript_note(path=<path>, uid=<note uid>)` so a later run
+   reuses the same note instead of making another.
 
 Saving here follows the usual rules (Step 5): a `conversation` saves
 automatically unless the user's settings say otherwise.
