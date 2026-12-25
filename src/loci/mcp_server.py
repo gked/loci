@@ -516,7 +516,8 @@ _REVIEW_UNSUPPORTED = (
     "write_vault with the fields in `draft`, unchanged, and the `review_token` (allow_duplicate=true "
     "only if they chose to save a duplicate). A `review_token` is issued only when `errors` is empty: "
     "if it is not, fix them once and call propose_save again; if any remain, show them to the "
-    "user and ask what to change. Mention any `warnings` too."
+    "user and ask what to change. Mention any `warnings` too, and show the draft's `similar` list "
+    "(title-only matches) as a non-blocking heads-up."
 )
 
 

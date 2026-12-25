@@ -938,6 +938,11 @@ def test_the_errors_message_tells_the_model_what_the_card_can_and_cannot_fix():
     assert "Mention any `warnings`" in server._REVIEW_UNSUPPORTED
 
 
+def test_the_chat_review_message_shows_the_similar_list_as_a_heads_up():
+    assert "`similar`" in server._REVIEW_UNSUPPORTED
+    assert "non-blocking heads-up" in server._REVIEW_UNSUPPORTED
+
+
 def test_the_view_is_linked_by_both_spellings_of_the_resource_key(card_on):
     meta = _tools()["propose_save"].meta
     assert meta["ui"]["resourceUri"] == meta["ui/resourceUri"] == server.NODE_VIEW_URI
