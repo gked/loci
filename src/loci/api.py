@@ -1878,9 +1878,9 @@ def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> 
 # turns into a new entity and links.
 REVIEW_ANSWERS = {
     "relation": ["Yes", "Another <type>", "Remove the link", "Someone else"],
-    "duplicate": ["Keep both", "Merge", "Update the existing note"],
+    "duplicate": ["Keep both", "Merge"],
     "task": ["Yes, keep", "Edit", "Delete"],
-    "node": ["Yes, it is this type", "Change type", "Edit"],
+    "node": ["Yes, it is this type", "Change type", "Delete"],
 }
 
 
@@ -1989,11 +1989,12 @@ def _commit_note_writes(writes: dict, message: str, out: dict) -> dict:
     return out
 
 
-def _relation_candidates(target_uid: Optional[str]) -> dict:
+def _relation_candidates(target_uid: Optional[str], note_uids: list = None) -> dict:
     """Nodes of the SAME type as the target with a matching name, for a relation
     "Another <type>" answer: nodes whose title equals the target's, or shares its
     first word (the first-name case — "Another Matt"). Excludes the target
-    itself. No write.
+    itself and the entry's own notes (a note must not be offered as its own
+    replacement). No write.
 
     A relation's other end must be the same kind of thing, so an `entity` target
     lists other entities, a `project` target lists other projects, and so on —
@@ -2004,9 +2005,10 @@ def _relation_candidates(target_uid: Optional[str]) -> dict:
     target_type = str(target.get("type") or "")
     title = str(target.get("title") or "").strip()
     first = title.split()[0].lower() if title else ""
+    excluded = {str(target_uid)} | {str(uid) for uid in (note_uids or [])}
     out = []
     for uid, attrs in g.nodes(data=True):
-        if uid == target_uid:
+        if uid in excluded:
             continue
         if str(attrs.get("type") or "") != target_type:
             continue
@@ -2173,7 +2175,7 @@ def _set_item_edit(fm: dict, item: dict, edit_value) -> None:
     and leave the item unresolved, in place. The daily run (PR 5) applies it.
 
     `edit_value` is what the daily run reads:
-      - task/node "Edit"         — the raw text (a string)
+      - task "Edit"              — the raw text (a string)
       - node "Change type"       — ``{"type": ...}``
       - relation "Someone else"  — ``{"entity": <name>}``: create the entity, link it
     """
@@ -2283,6 +2285,55 @@ def _validate_relink_target(extra: str) -> str:
     return uid
 
 
+def _merge_duplicate(target_uid: Optional[str], dup_uid: str) -> dict:
+    """Merge one duplicate note into its existing target as ONE commit: append
+    the duplicate's body to the target's body (separated by a horizontal rule),
+    keeping the target's frontmatter, and delete the duplicate note. The
+    duplicate's review item goes with its note."""
+    if str(dup_uid) == str(target_uid):
+        raise ValueError(
+            "Merge needs a duplicate note and a distinct target; they are the "
+            "same note. Nothing was changed."
+        )
+    dup_path = _resolve_vault_path(dup_uid)
+    target_path = _resolve_vault_path(target_uid or "")
+    if not dup_path.exists():
+        raise FileNotFoundError(f"Vault file not found: {dup_path}")
+    if not target_path.exists():
+        raise FileNotFoundError(f"Vault file not found: {target_path}")
+    _dup_fm, dup_body = _read_note(dup_path)
+    target_fm, target_body = _read_note(target_path)
+
+    # Keep the target's frontmatter (its uid, title, relations stay); only its
+    # body grows. A duplicate with no body leaves the target's body unchanged.
+    separator = "\n\n---\n\n"
+    merged_body = (
+        target_body.rstrip() + separator + dup_body.lstrip("\n")
+        if dup_body.strip()
+        else target_body
+    )
+    writes = {
+        target_path: _bump_and_serialize(target_fm, merged_body),
+        dup_path: None,                       # None deletes the file in _apply_files
+    }
+    out = {
+        "merged": True,
+        "kind": "duplicate",
+        "answer": "Merge",
+        "target_uid": str(target_uid),
+        "note_uids": [str(dup_uid)],
+        "merged_into": str(target_uid),
+        "merged_note": str(dup_uid),
+    }
+    _before_write(target_path)
+    _before_write(dup_path)
+    _apply_files(writes, f"Merge duplicate into {target_path.name}", out)
+    _reindex_quietly(target_path)
+    # The deleted note must be dropped from the graph explicitly, as delete() does.
+    graph.drop_node(dup_uid)
+    return out
+
+
 @_serialized
 def apply_review_answer(
     kind: str,
@@ -2314,7 +2365,7 @@ def apply_review_answer(
                     candidates an "Another <type>" call returned — re-points the
                     link. relation "Another <type>": the typed name of an entity
                     not offered as a candidate. relation "Someone else": the new
-                    entity's name. task/node "Edit": the edit text. node
+                    entity's name. task "Edit": the edit text. node
                     "Change type": the requested type. Omitted otherwise.
         store_edit  True (the web app): an edit answer ("Edit", "Change type",
                     "Someone else", "Another <type>" with a name) is stored on
@@ -2337,9 +2388,11 @@ def apply_review_answer(
                                         unresolved — {"stored_edit": True}, or
                                         return the edit to apply
         duplicate "Keep both"           resolve the item(s)
-                  "Merge" / "Update the existing note"
-                                        return {"handoff": ...} — no one-call
-                                        merge exists yet, nothing is written
+                  "Merge"               merge the duplicate note into the target
+                                        (the target keeps its frontmatter and
+                                        gains the duplicate's body, separated by
+                                        a rule), then delete the duplicate —
+                                        one commit, single-note
         task      "Yes, keep"           resolve the item(s)
                   "Delete"              delete the note (the item goes with it);
                                         single-note, task items never merge
@@ -2349,8 +2402,8 @@ def apply_review_answer(
         node      "Yes, it is this type" resolve the item(s)
                   "Change type"         store {"type": ...} as `edit`, unresolved,
                                         or return the edit to apply
-                  "Edit"                store the text as `edit`, unresolved, or
-                                        return the edit to apply
+                  "Delete"              delete the note (the item goes with it);
+                                        single-note
 
     Any other answer raises ValueError.
     """
@@ -2388,43 +2441,49 @@ def apply_review_answer(
         items[uid] = item
 
     # A relation "Yes" + extra re-points the edge to `extra`: it must name an
-    # existing note's uid, checked once before any write.
+    # existing note's uid, checked once before any write. A note cannot be
+    # re-pointed at itself.
     if kind == "relation" and normalized == "Yes" and extra:
         extra = _validate_relink_target(extra)
+        if extra in note_uids:
+            raise ValueError(
+                "relation 'Yes' extra must be a different note; a note cannot "
+                "link to itself. Nothing was changed."
+            )
 
     # Edits: store (web app) or hand off to apply (agent).
     if kind == "relation":
         if normalized == "Another <type>":
             if extra:
                 return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"entity": str(extra)}, store_edit)
-            return _relation_candidates(target_uid)
+            return _relation_candidates(target_uid, note_uids)
         if normalized == "Someone else":
-            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"entity": str(extra or "")}, store_edit)
+            if not str(extra or "").strip():
+                raise ValueError(
+                    "'Someone else' needs the new entity's name; type a name. "
+                    "Nothing was changed."
+                )
+            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"entity": str(extra)}, store_edit)
     if kind == "task" and normalized == "Edit":
-        return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, str(extra or ""), store_edit)
+        if not str(extra or "").strip():
+            raise ValueError(
+                "'Edit' needs the edit text; type the change. Nothing was changed."
+            )
+        return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, str(extra), store_edit)
     if kind == "node":
         if normalized == "Change type":
             return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, {"type": str(extra or "")}, store_edit)
-        if normalized == "Edit":
-            return _store_edit_answer(kind, normalized, target_uid, note_uids, paths, items, str(extra or ""), store_edit)
 
-    # Delete: task items are never merged, so exactly one note.
-    if kind == "task" and normalized == "Delete":
+    # Delete: task and node items are never merged, so exactly one note.
+    if kind in ("task", "node") and normalized == "Delete":
         if len(note_uids) != 1:
-            raise ValueError("Delete applies to a single note; task items are never merged across notes.")
+            raise ValueError("Delete applies to a single note; task/node items are never merged across notes.")
         return delete(note_uids[0])
 
-    # duplicate "Merge" / "Update the existing note": a handoff, nothing written.
-    if kind == "duplicate" and normalized in ("Merge", "Update the existing note"):
-        return {
-            "handoff": (
-                f"'{normalized}' needs a merge that has no one-call operation yet. "
-                f"Merge each of {', '.join(note_uids)} into {target_uid} (or update "
-                f"{target_uid} from them), then resolve the item on each note. "
-                "Nothing was changed."
-            ),
-            "note_uids": list(note_uids),
-        }
+    # duplicate "Merge": merge the duplicate note (note_uids[0]) into the target
+    # as one commit.
+    if kind == "duplicate" and normalized == "Merge":
+        return _merge_duplicate(target_uid, note_uids[0])
 
     # Everything left resolves the item(s) — and, for relation answers, re-points
     # or drops the relation edge — on every note, committed together as one change.

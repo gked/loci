@@ -137,7 +137,6 @@ const ru = {
   "Remove the link": "Убрать связь",
   "Keep both": "Оставить оба",
   "Merge": "Объединить",
-  "Update the existing note": "Обновить существующую заметку",
   "Yes, keep": "Да, оставить",
   "Edit": "Изменить",
   "Delete": "Удалить",

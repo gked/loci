@@ -769,16 +769,17 @@ def apply_review_answer(
         reason: The entry's `reason`.
         extra: relation "Yes" — a replacement target uid (from the candidates an
                "Another <type>" call returned). relation "Someone else" — the new
-               entity's name. task/node "Edit" — the edit text. node "Change
+               entity's name. task "Edit" — the edit text. node "Change
                type" — the requested type. Omitted otherwise.
         user_confirmed: Must be true. Callers refuse without it.
 
     An edit answer ("Edit", "Change type", "Someone else", "Another <type>" with
     a name) is not stored here: the call returns {"edit": ..., "apply": true,
     "note_uids": [...], "kind": ..., "target_uid": ...} telling you to apply the
-    change and then resolve the item on each note. A duplicate "Merge" / "Update
-    the existing note" answer is a handoff ({"handoff": ...}). An unknown answer
-    or a question that no longer matches a note returns {"error": ...}.
+    change and then resolve the item on each note. A duplicate "Merge" answer
+    merges the duplicate note into the target and deletes it, as one commit. An
+    unknown answer or a question that no longer matches a note returns
+    {"error": ...}.
     """
     if not user_confirmed:
         return {"error": "Ask the user first. Show them the review question, then call again "

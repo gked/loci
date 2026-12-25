@@ -50,10 +50,9 @@ function notesText(notes) {
   return notes.map((n) => String(n.title || n.uid || "").trim()).join(", ");
 }
 
-// Answers that have no one-call operation yet (duplicate "Merge"/"Update the
-// existing note"): hidden from the surface. Only "Keep both" is offered for a
-// duplicate; the merge itself is deferred work (see PR description).
-const HIDDEN_ANSWERS = new Set(["Merge", "Update the existing note"]);
+// "Someone else" is picker-only: it appears in the candidate box after "Another
+// <type>", never as a plain answer button. Every other answer — including a
+// duplicate "Merge" — is offered directly.
 
 // Apply one answer to every note the entry lists, in one POST (the backend
 // contract: `note_uids` is the entry's full uid list, one undoable commit).
@@ -85,11 +84,6 @@ function ReviewEntry({ entry, onResolved }) {
     setNotice("");
     try {
       const result = await applyToNotes(entry, answer, extra);
-      if (result?.handoff) {
-        // A duplicate "Merge" / "Update" has no one-call operation yet.
-        setNotice(result.handoff);
-        return;
-      }
       if (result?.stored_edit) {
         // "Edit" / "Change type" stores the text; the daily run applies it.
         setNotice(t("saved — the daily run applies it"));
@@ -97,7 +91,7 @@ function ReviewEntry({ entry, onResolved }) {
         setValue("");
         return;
       }
-      // Resolved — removed, unlinked, relinked or deleted: the entry is gone.
+      // Resolved, merged, removed, unlinked, relinked or deleted: the entry is gone.
       onResolved();
     } catch (e) {
       setError(e.message);
@@ -193,7 +187,7 @@ function ReviewEntry({ entry, onResolved }) {
 
       <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
         {entry.answers
-          .filter((raw) => !isSomeoneElse(raw) && !HIDDEN_ANSWERS.has(raw))
+          .filter((raw) => !isSomeoneElse(raw))
           .map((raw) => {
             const active = pending === raw;
             return (
