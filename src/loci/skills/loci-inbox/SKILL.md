@@ -92,8 +92,10 @@ Call `loci__get_inbox_content_batch()`.
 For each item returned:
 1. Read the content
 2. Classify (type, tags, summary) using loci-save skill logic (Steps 1-2 of loci-save)
-3. Call `loci__resolve_mentions` with the names in the content and link confirmed hits
-   (loci-save Step 3) — batch the questions for the whole batch into one prompt
+3. Call `loci__resolve_mentions` with the names in the content and follow loci-save for
+   links and review items (loci-save Steps 3–4): link confirmed hits and flag uncertain
+   matches as `relation` review items — gather the review items for the whole batch into
+   one prompt
 4. Call `loci__write_vault` to save the node. If it returns `duplicate: true`, nothing was
    written: ask whether to update the existing node or save anyway (`allow_duplicate=true`).
    If it is refused as needing review (a restart, or a long plan), call
