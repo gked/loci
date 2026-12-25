@@ -153,6 +153,35 @@ def test_a_user_type_inherits_its_parents_ask_first_rule(monkeypatch, tmp_path):
     assert behavior_rules.save_is_automatic("client-project") is False
 
 
+def test_a_user_type_inherits_its_parents_subtype_rule(monkeypatch, tmp_path):
+    """spec extends document; a custom type inherits the subtype rules of the type
+    it extends, so a per-subtype override on document decides for spec too."""
+    vault = tmp_path / "vault"
+    (vault / "skills").mkdir(parents=True, exist_ok=True)
+    (vault / "meta").mkdir(parents=True, exist_ok=True)
+    # A vault copy of the ontology must be complete: get_registry() only reads
+    # ontology-user.yaml alongside an ontology.yaml that exists in the vault.
+    (vault / "meta" / "ontology.yaml").write_text(
+        (REFERENCES_DIR / "ontology.yaml").read_text(encoding="utf-8"), encoding="utf-8")
+    (vault / "meta" / "ontology-user.yaml").write_text(
+        "types:\n"
+        "  - name: spec\n"
+        "    extends: document\n"
+        "    description: A specification document.\n",
+        encoding="utf-8",
+    )
+    (vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: true\n"
+        "types:\n"
+        "  document:\n"
+        "    subtypes:\n"
+        "      plan:\n"
+        "        automatic_saving: false\n", encoding="utf-8")
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(vault))
+    assert behavior_rules.save_is_automatic("spec", "plan") is False
+    assert behavior_rules.save_is_automatic("spec", "note") is True
+
+
 def test_the_builtin_skill_inherits_procedures_ask_first_rule(monkeypatch, tmp_path):
     """skill extends procedure in the canonical ontology, so ask_first: [procedure]
     must refuse skill even with automatic_saving on."""
