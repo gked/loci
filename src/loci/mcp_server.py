@@ -1533,8 +1533,10 @@ def save_asset(
     plus tag_warnings when a tag names a project/entity/topic or repeats the
     node's own type or subtype — the same warning write_vault returns.
 
-    Checks for duplicates itself, like write_vault: if a node with the same
-    title already exists it writes nothing and returns
+    Checks for duplicates itself, on a title or source_url match (the
+    title-or-url check) — unlike write_vault, which refuses only on an
+    identical source_url and saves a title-only match with a `duplicate`
+    review item. On a match it writes nothing and returns
     {duplicate: true, uid, path, name, message} describing the existing node.
     Ask the user whether to update that node or save a second copy anyway,
     and in the latter case call again with allow_duplicate=true.
