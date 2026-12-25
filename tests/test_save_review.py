@@ -884,7 +884,7 @@ def test_the_russian_save_skill_also_passes_the_review_token_and_keeps_text_out_
 def test_the_save_skill_tells_the_model_to_stop_at_the_card_and_what_to_do_after():
     text = api.read_skill("loci-save")
     step = text[text.index("loci__propose_save"):]
-    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all", "review_token"):
+    for phrase in ('review: "shown"', "stop", "never call `loci__write_vault` yourself", "unsupported", "show the draft from `draft`", "review_token", "ask-first"):
         assert phrase in step, phrase
 
 
@@ -902,11 +902,11 @@ def test_a_draft_that_is_a_duplicate_and_invalid_gets_the_errors_message(tmp_vau
     assert out["duplicate"]["uid"] == "hub00001" and "message" not in out["duplicate"]
 
 
-def test_the_russian_skill_says_the_same_about_retries_stale_cards_and_late_saves():
+def test_the_russian_skill_says_the_same_about_the_save_flow():
     from pathlib import Path
     import loci
     ru = (Path(loci.__file__).parent / "skills" / "loci-save" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
-    for phrase in ("один раз", "устарела и нажимать её не нужно", "всё же прошло", "loci__propose_save"):
+    for phrase in ("loci__propose_save", "ask-first", "review_token", "остановитесь", "не вызывайте"):
         assert phrase in ru, phrase
 
 
@@ -950,13 +950,14 @@ def test_the_russian_skill_says_the_same(monkeypatch):
     monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
     skill = api.read_skill("loci-save")
     assert 'При `review: "shown"` карточка и есть предпросмотр' in skill
-    assert "Покажите черновик из `draft`" in skill
+    assert "покажите черновик из `draft`" in skill
     assert "пока карточка проверки выключена" in skill
 
 
-def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():
-    """Claude Desktop skipped loci-save, called write_vault, and the review card never appeared."""
-    assert "propose_save" in server.INSTRUCTIONS and "write_vault" in server.INSTRUCTIONS
+def test_a_model_that_never_reads_the_skill_is_still_told_to_read_it():
+    """Claude Desktop skipped loci-save and called write_vault; the handshake now carries the
+    standing instructions, which point at the skill rather than repeating the save procedure."""
+    assert "read_skill" in server.INSTRUCTIONS and "Loci is the user's knowledge vault" in server.INSTRUCTIONS
     assert server.mcp.instructions == server.INSTRUCTIONS
     description = _tools()["write_vault"].description
     assert "propose_save" in description and "confirmed" in description
@@ -969,7 +970,7 @@ def test_the_instructions_reach_the_client_in_the_handshake(tmp_vault):
         async with connect(server.mcp._mcp_server) as client:
             return (await client.initialize()).instructions
 
-    assert "propose_save" in _run_async(run())
+    assert "Loci is my main long-term memory" in _run_async(run())
 
 
 # ---------------------------------------------------------------------------
