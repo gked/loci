@@ -2283,6 +2283,9 @@ def daily_summary() -> dict:
     Returns:
         queued_transcripts  the session-end transcript paths session_queue read,
                             one per finished chat since the last drain
+        last_success        the ISO timestamp of the last successful daily run,
+                            or None when there has been none (the daily skill
+                            records it with record_daily_run at the end)
         stored_edits        the notes carrying a stored edit (see stored_edits)
         review_list         the full open review list (review_list with a wide
                             limit), the same the review_list tool shows
@@ -2291,6 +2294,7 @@ def daily_summary() -> dict:
 
     return {
         "queued_transcripts": session_queue.read(),
+        "last_success": session_queue.last_success(),
         "stored_edits": stored_edits(),
         "review_list": review_list(offset=0, limit=1000),
     }

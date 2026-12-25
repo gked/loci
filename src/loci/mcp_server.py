@@ -34,6 +34,7 @@ import io as _io
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -778,6 +779,9 @@ def daily_summary() -> dict:
 
       queued_transcripts  the session-end transcript paths recorded by
                           `loci hook session-end` — one per finished chat.
+      last_success        the ISO timestamp of the last successful daily run,
+                          or null when there has been none (record the end of
+                          this run with `record_daily_run`).
       stored_edits        the notes whose `needs_user_review` items carry an
                           `edit` field — an edit the user typed in the web app
                           and stored for the daily run to apply. Each entry is
@@ -785,16 +789,41 @@ def daily_summary() -> dict:
                           stored item including its `edit` value (a string for a
                           task "Edit", {"type": ...} for a node "Change type",
                           {"entity": <name>} for a relation "Someone else").
+                          Apply them with `apply_stored_edits`.
       review_list         the open review questions (the same shape the
                           review_list tool returns), flattened and deduplicated.
 
     This call writes nothing and applies nothing: `queued_transcripts` is
     read-only here. Apply the work through the existing tools (read_vault,
-    write_vault, patch_vault, apply_review_answer, resolve_review_item), and
-    drain the queue with `clear_session_queue` — only after every transcript has
-    been processed — following the loci-daily skill.
+    write_vault, patch_vault, apply_review_answer, resolve_review_item,
+    apply_stored_edits), and drain the queue with `clear_session_queue` — only
+    the transcripts you have processed — following the loci-daily skill. Record
+    a successful run with `record_daily_run` when you are done.
     """
     return vault.daily_summary()
+
+
+@mcp.tool()
+def record_daily_run(iso: str = None) -> dict:
+    """
+    Record that a daily run finished successfully, so the next run's
+    `daily_summary` can report `last_success`. Call this once, at the end of a
+    run that has applied its transcripts and stored edits.
+
+    The timestamp is local machine state (beside config.yml, like the session
+    queue), not part of the vault, so this tool needs no vault.
+
+    Args:
+        iso: The ISO timestamp to store. Omit it to store the current time
+             (UTC, ISO-8601) now.
+
+    Returns {"last_success": <iso>}.
+    """
+    from loci.tools import session_queue
+
+    timestamp = str(iso).strip() if iso else datetime.now(timezone.utc).isoformat()
+    session_queue.record_success(timestamp)
+    return {"last_success": session_queue.last_success()}
 
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
