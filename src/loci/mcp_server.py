@@ -798,7 +798,7 @@ def daily_summary() -> dict:
                           {"entity": <name>} for a relation "Someone else").
                           Apply them with `apply_stored_edits`.
       review_list         the open review questions (the same shape the
-                          review_list tool returns), flattened and deduplicated.
+                          review_list tool returns), grouped.
 
     This call writes nothing and applies nothing: `queued_transcripts` is
     read-only here. Apply the work through the existing tools (read_vault,
