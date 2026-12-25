@@ -109,6 +109,20 @@ const ru = {
   "open": "открыть",
   "{n} results": "результатов: {n}",
 
+  // Review
+  "Review": "Проверка",
+  "open questions": "открытых вопросов",
+  "vacuum · nothing to review": "vacuum · проверять нечего",
+  "target": "цель",
+  "notes": "заметки",
+  "type your answer…": "введите ответ…",
+  "apply": "применить",
+  "choose a replacement": "выберите замену",
+  "no candidates": "кандидатов нет",
+  "more": "ещё",
+  "saved — the daily run applies it": "сохранено — ежедневный прогон применит это",
+  "no note to answer": "нечего отвечать — нет заметки",
+
   // Graph
   "{nodes} nodes · {edges} edges": "узлов: {nodes} · связей: {edges}",
   "{n}-hop": "шаг {n}",
