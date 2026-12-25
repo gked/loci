@@ -942,6 +942,16 @@ def test_read_meta_ontology_guide_falls_back_to_references(tmp_vault):
     assert "# The Ontology" in result
 
 
+def test_read_meta_agent_instructions_returns_the_global_instructions(tmp_vault):
+    """The standing agent instructions are served under their own meta key."""
+    _make_meta_dir(tmp_vault)
+    assert not (tmp_vault / "meta" / "agent-instructions.md").exists()
+    result = api.read_meta("agent-instructions")
+    assert "Loci is my main long-term memory." in result
+    assert "Do not ask me first." in result
+    assert "create a new type or relation" in result
+
+
 @pytest.mark.parametrize("key", [
     "type-dictionary",
     "type-decision",
@@ -957,6 +967,7 @@ def test_read_meta_ontology_guide_falls_back_to_references(tmp_vault):
     "ontology-guide",
     "has-asset-guide",
     "update-workflow",
+    "agent-instructions",
 ])
 def test_read_meta_every_key_falls_back_to_references(tmp_vault, key):
     """An unseeded vault must still answer every meta key.

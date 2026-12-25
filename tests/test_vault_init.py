@@ -94,6 +94,13 @@ def test_create_vault_structure_creates_asset_dirs(tmp_path):
     assert not (loci_root / "asset-registry").exists()
 
 
+def test_meta_version_and_agent_instructions_ship_together():
+    """PR 3 adds the agent-instructions meta file and bumps the version so vaults reseed it."""
+    assert META_VERSION == 20
+    assert "agent-instructions.md" in META_FILES
+    assert (vault_init.REFERENCES_DIR / "agent-instructions.md").is_file()
+
+
 def test_create_vault_structure_seeds_meta_files(tmp_path):
     vault_root = tmp_path / "vault"
     create_vault_structure(vault_root)
