@@ -138,10 +138,10 @@ def title_duplicates(vault_root: Path, title: str) -> list[Path]:
     insensitive), read from disk for the same reason `check_duplicate` does.
 
     A title match is a non-blocking similarity, not a refusal: `propose_save`
-    surfaces these so the agent can note "a similar title exists" and add a
-    `duplicate` review item, while the save itself proceeds (the URL gate is
-    what refuses a note). `check_duplicate` is the title-or-url check that
-    `save_asset` and the `check_duplicate` MCP tool keep using.
+    surfaces these as `similar` so the agent can preview them, and `save`
+    attaches a `duplicate` review item for each one rather than refusing (the
+    URL gate is what refuses a note). `check_duplicate` is the title-or-url
+    check that `save_asset` and the `check_duplicate` MCP tool keep using.
     """
     wanted = _normalize_title(title)
     if not wanted:

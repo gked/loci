@@ -75,14 +75,36 @@ def test_save_missing_required_field_returns_errors(tmp_vault):
 
 
 def test_save_a_duplicate_title_is_saved_not_refused(tmp_vault):
-    # A title-only similarity is not a refusal: the note is saved and the
-    # agent records a `duplicate` review item instead of asking.
+    # A title-only similarity is not a refusal: the note is saved, and save
+    # attaches a `duplicate` review item pointing at the existing node.
     first = api.save(type="document", title="Duplicate Me", body="", extra_fields={"status": "draft", "subtype": "note"})
     result = api.save(type="document", title="duplicate me", body="", extra_fields={"status": "draft", "subtype": "note"})
     assert "duplicate" not in result
     assert result["uid"] != first["uid"]
     # Both notes exist: two files for the title.
     assert len([p for p in tmp_vault.glob("*.md") if "duplicate-me" in p.name]) == 2
+    # The second note carries a `duplicate` review item for the first node.
+    fm, _ = split_frontmatter(Path(result["path"]).read_text(encoding="utf-8"))
+    review = yaml.safe_load(fm)["needs_user_review"]
+    dup_items = [i for i in review if i.get("item") == "duplicate"]
+    assert len(dup_items) == 1
+    assert dup_items[0]["uid"] == first["uid"]
+    assert dup_items[0]["reason"]
+    assert dup_items[0]["added"]
+
+
+def test_save_allow_duplicate_does_not_attach_a_duplicate_review_item(tmp_vault):
+    # allow_duplicate=True is the user's explicit "save as new": no review item.
+    first = api.save(type="document", title="Duplicate Me", body="first body", extra_fields={"status": "draft", "subtype": "note"})
+    second = api.save(
+        type="document", title="Duplicate Me", body="second body",
+        extra_fields={"status": "draft", "subtype": "note"},
+        allow_duplicate=True,
+    )
+    assert second["uid"] != first["uid"]
+    fm, _ = split_frontmatter(Path(second["path"]).read_text(encoding="utf-8"))
+    review = yaml.safe_load(fm).get("needs_user_review") or []
+    assert not any(i.get("item") == "duplicate" for i in review)
 
 
 def test_save_refuses_a_duplicate_source_url(tmp_vault):

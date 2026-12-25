@@ -134,6 +134,20 @@ def _similar_entry(p: Path) -> dict:
     }
 
 
+def _duplicate_review_item(existing: Path) -> Optional[dict]:
+    """One `duplicate` review item for a title match, or None when the match has
+    no uid to point at (a hand-written node with no uid)."""
+    uid = _frontmatter_uid(existing)
+    if not uid or not UID_RE.fullmatch(str(uid)):
+        return None
+    return {
+        "item": "duplicate",
+        "uid": str(uid),
+        "reason": "a note with this title already exists",
+        "added": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
+    }
+
+
 def _current_review_items(p: Path) -> list:
     """The note's current needs_user_review items, or [] when absent or
     unreadable. Every mapping is protected: a single mapping is returned as a
@@ -289,10 +303,12 @@ def save(
     Refuses only when the same `extra_fields.source_url` already exists, and
     returns {duplicate: True, uid, path, name} for it instead of writing. A
     title that merely resembles an existing note does NOT refuse the save: it
-    is saved, and the agent records a `duplicate` review item in
-    `needs_user_review` pointing at the existing node. Pass allow_duplicate=True
-    once the user has chosen to save a second item anyway. The check lives here
-    rather than in the skill so a save cannot skip it.
+    is saved, and `save` attaches a `duplicate` review item to the note's
+    `needs_user_review` for each existing node whose title matches (merged into
+    any items already there), so the agent does not ask and the user can still
+    find the near-duplicate. Pass allow_duplicate=True once the user has chosen
+    to save a second item anyway, and no review item is attached then. The
+    check lives here rather than in the skill so a save cannot skip it.
 
     Only source_url takes part in the URL check. `references` are pages the
     item cites, and citing a bookmarked page is not saving it twice.
@@ -316,6 +332,18 @@ def save(
         refusal = _refuse_duplicate(title, source_url, "write_vault", url_only=True)
         if refusal:
             return refusal
+        # No URL refusal: a title that resembles an existing note is saved, and
+        # each title match is recorded as a `duplicate` review item on the note
+        # (merged into any items already there) so the agent does not ask and
+        # the user can still find the near-duplicate.
+        extra_fields = dict(extra_fields or {})
+        review_items = list(extra_fields.get("needs_user_review") or [])
+        for match in _title_duplicates(_vault_root(), title):
+            item = _duplicate_review_item(match)
+            if item is not None:
+                review_items.append(item)
+        if review_items:
+            extra_fields["needs_user_review"] = review_items
 
     index = _name_index(bool(tags))   # before the write: see _name_index
     # Redirect stdout to prevent write_item's print() calls from corrupting
@@ -376,8 +404,9 @@ def propose_save(
     `missing: True` for a target that is not in the vault. `duplicate` is the
     refusal `save` would give (an identical `source_url`), or None. `similar`
     is the list of nodes whose title merely resembles this one — surfaced as
-    `[{"uid", "title", "type", "path"}]` so the agent can note "a similar title
-    exists" and add a `duplicate` review item, without the save being refused.
+    `[{"uid", "title", "type", "path"}]` so the preview can say "a similar
+    title exists"; `save` itself attaches a `duplicate` review item for each
+    one rather than refusing the save.
     `errors` holds what `save` would refuse
     the draft for, and a few things it would not (a blank title), found before
     the click rather than after it; it runs the checks together instead of
