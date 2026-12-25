@@ -1123,10 +1123,12 @@ def save_asset(
     Save a new asset with its vault proxy node using the crash-safe write sequence.
     Returns {uid, asset_path, vault_path}.
 
-    Refuses when a node with this title already exists, the same way save does,
-    and returns {duplicate: True, uid, path, name} before anything touches
-    disk. Pass allow_duplicate=True once the user has chosen to save a second
-    copy anyway.
+    Refuses on a title or source_url match (the title-or-url check
+    `check_duplicate` uses), unlike note `save`/`write_vault`, which refuses
+    only on an identical `source_url` and saves a title-only match with a
+    `duplicate` review item. Returns {duplicate: True, uid, path, name} before
+    anything touches disk. Pass allow_duplicate=True once the user has chosen
+    to save a second copy anyway.
 
     Provide either content (bytes) or source_path — not both.
 
