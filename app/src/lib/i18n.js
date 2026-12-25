@@ -123,6 +123,9 @@ const ru = {
   "more": "ещё",
   "saved — the daily run applies it": "сохранено — ежедневный прогон применит это",
   "no note to answer": "нечего отвечать — нет заметки",
+  "What does it belong to?": "К чему это относится?",
+  "Do I already have it?": "Это у меня уже есть?",
+  "Do you want this task or project?": "Хотите эту задачу или проект?",
 
   // Review — the kind badge and the answer labels. The English label is the key
   // and what is sent to the server; only the display is translated. "Another

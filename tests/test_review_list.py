@@ -118,6 +118,38 @@ def test_review_list_flattens_and_dedupes(tmp_vault):
     assert by_kind["node"]["answers"] == ["Yes, it is this type", "Change type", "Delete"]
 
 
+def test_review_list_carries_the_question_and_note_type_per_kind(tmp_vault):
+    """Each entry carries the question its kind asks, and the target/note `type`
+    the surfaces render alongside the title — so a `node` entry's "this type" is
+    concrete."""
+    matt = _entity("Matt Miller")
+    _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+    original = _save("The Original", type="document")
+    _save(
+        "The Original",
+        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        allow_duplicate=True,
+    )
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    _save("Meeting Notes", needs_user_review=[_node_item("is this a document?", "2026-12-18")])
+
+    by_kind = {e["kind"]: e for e in vault_api.review_list()["entries"]}
+
+    assert by_kind["relation"]["question"] == "What does it belong to?"
+    assert by_kind["duplicate"]["question"] == "Do I already have it?"
+    assert by_kind["task"]["question"] == "Do you want this task or project?"
+    assert by_kind["node"]["question"] == "Do you want this task or project?"
+
+    assert by_kind["relation"]["target"]["type"] == "entity"
+    assert by_kind["duplicate"]["target"]["type"] == "document"
+    assert by_kind["task"]["notes"][0]["type"] == "task"
+    assert by_kind["node"]["notes"][0]["type"] == "document"
+
+
 def test_task_items_never_merge_across_notes(tmp_vault):
     """Two notes each carrying a `task` item with the same reason are two
     entries, and deleting one removes only that note."""
@@ -252,6 +284,23 @@ def test_review_list_text_fallback_includes_uids(tmp_vault):
     assert note["uid"] in text          # the note uid
     assert "target uid" in text
     assert "note " in text
+
+
+def test_review_list_text_includes_the_question_and_types(tmp_vault):
+    """The plain-text fallback shows the question and both the target's and the
+    note's type, so an agent reading only text still sees what it is asking."""
+    matt = _entity("Matt Miller")
+    note = _save(
+        "Pricing Call",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        needs_user_review=[_rel_item(matt["uid"], "only first name 'Matt'", "2026-12-20")],
+    )
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert "What does it belong to?" in text
+    assert "entity" in text            # the target's type
+    assert "document" in text          # the note's type
 
 
 # ---------------------------------------------------------------------------

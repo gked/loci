@@ -47,7 +47,11 @@ function targetName(target) {
 
 function notesText(notes) {
   if (!notes || !notes.length) return "—";
-  return notes.map((n) => String(n.title || n.uid || "").trim()).join(", ");
+  return notes.map((n) => {
+    const name = String(n.title || n.uid || "").trim();
+    const type = String(n.type || "").trim();
+    return type ? `${name} (${type})` : name;
+  }).join(", ");
 }
 
 // "Someone else" is picker-only: it appears in the candidate box after "Another
@@ -164,6 +168,13 @@ function ReviewEntry({ entry, onResolved }) {
         <span data-testid="review-kind" className="t-chip" style={{ fontSize: 10 }}>
           {t(entry.kind)}
         </span>
+      </div>
+
+      <div data-testid="review-question" style={{
+        fontFamily: "var(--font-display)", fontWeight: 600, fontSize: 15, lineHeight: 1.3,
+        color: "var(--t-bronze)", marginBottom: 4, overflowWrap: "anywhere",
+      }}>
+        {t(entry.question)}
       </div>
 
       <div data-testid="review-reason" style={{
