@@ -115,17 +115,21 @@ def _frontmatter_uid(p: Path):
 
 
 def _current_review_items(p: Path) -> list:
-    """The note's current needs_user_review list, or [] when absent, malformed,
-    or unreadable. A value that is not a list of mappings — a single mapping, a
-    string, a bool, or a list of non-mappings — yields [] so the patch drop
-    guard has nothing to protect and the repair path can replace it."""
+    """The note's current needs_user_review items, or [] when absent or
+    unreadable. Every mapping is protected: a single mapping is returned as a
+    one-item list, and a list returns only its mapping elements — non-mapping
+    elements are ignored. A value that holds no mapping (None, a string, a bool,
+    or a list of non-mappings) yields [] so the patch drop guard has nothing to
+    protect and the repair path can replace it."""
     try:
         fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
     except OSError:
         return []
     value = (fm or {}).get("needs_user_review")
-    if isinstance(value, list) and all(isinstance(item, dict) for item in value):
-        return list(value)
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
     return []
 
 

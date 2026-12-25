@@ -497,14 +497,16 @@ def test_patch_refuses_single_mapping_review_value(tmp_vault):
 @pytest.mark.parametrize(
     "bad",
     [
-        {"item": "task", "reason": "why", "added": "2026-12-23"},
+        "relation: deadbeef",
         True,
     ],
-    ids=["single-mapping", "bool"],
+    ids=["string", "bool"],
 )
 def test_patch_repairs_malformed_current_value(tmp_vault, bad):
-    # A note whose stored needs_user_review is already wrong can still be repaired:
-    # the drop guard skips a malformed current value and the patch replaces it.
+    # A note whose stored needs_user_review is already a non-mapping (a string or
+    # a bool) can still be repaired: the drop guard skips a value with no mappings
+    # and the patch replaces it. A stored single mapping is protected instead of
+    # repaired (see test_patch_protects_single_mapping_stored_value).
     p = tmp_vault / "malformed-review.md"
     fm = _valid_task(uid="d00df00d")
     fm["needs_user_review"] = bad
@@ -589,3 +591,38 @@ def test_resolve_review_item_returns_json_safe_output(tmp_vault):
     json.dumps(out)  # must not raise
     assert isinstance(out["removed"]["added"], str)
     assert out["removed"]["added"] == "2026-12-23"
+
+
+# ---------------------------------------------------------------------------
+# Regression: drop guard protects mappings in stray lists and single mappings
+# ---------------------------------------------------------------------------
+
+def test_patch_protects_valid_items_among_stray_elements(tmp_vault):
+    # A stored list with a valid mapping plus a stray string: the drop guard must
+    # protect the valid mapping (refusing an empty patch) while still allowing a
+    # patch that keeps the mapping and drops only the stray.
+    valid = _item(item="relation", uid="deadbeef", reason="accept?", added="2026-12-23")
+    p = tmp_vault / "stray-list-review.md"
+    fm = _valid_task(uid="5e5e5e5e")
+    fm["needs_user_review"] = [valid, "stray"]
+    p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="resolve_review_item"):
+        api.patch(str(p), {"needs_user_review": []})
+    assert _review_on_disk(str(p)) == [valid, "stray"]
+
+    api.patch(str(p), {"needs_user_review": [valid]})
+    assert _review_on_disk(str(p)) == [valid]
+
+
+def test_patch_protects_single_mapping_stored_value(tmp_vault):
+    # A stored single mapping (not a list) still represents one review item to
+    # protect: patching to [] must refuse, not silently drop it.
+    valid = _item(item="task", uid=None, reason="finish", added="2026-12-23")
+    p = tmp_vault / "single-mapping-review.md"
+    fm = _valid_task(uid="abababab")
+    fm["needs_user_review"] = valid
+    p.write_text("---\n" + yaml.dump(fm, allow_unicode=True) + "---\n\nbody", encoding="utf-8")
+    with pytest.raises(ValueError, match="resolve_review_item"):
+        api.patch(str(p), {"needs_user_review": []})
+    assert _review_on_disk(str(p)) == valid
