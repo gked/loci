@@ -56,18 +56,24 @@ Keep the result; Steps 3 and 4 work from it.
 For each path in `queued_transcripts`:
 
 1. Read the transcript file at that path.
-2. Find the Loci note ID for this conversation: the `uid` a `loci__write_vault`
-   or `loci__patch_vault` result returned during the session — usually a
-   `conversation` note. Search the transcript for an 8-hex uid and any mention
-   of Loci.
-3. If you find the ID, call `loci__read_vault(path=<uid>)` and update that same
-   note with the session's new decisions, promises and changes of subject, with
+2. Skip a transcript that is the `loci-daily` run itself, not a normal chat: if
+   its content is the daily-summary work (it names the `loci-daily` skill as
+   what it did), there is no conversation to summarise — mark its path as
+   handled and move on.
+3. Find the Loci note ID for this conversation: the `uid` a `loci__write_vault`
+   or `loci__patch_vault` result returned during the session. Search the
+   transcript for an 8-hex uid and any mention of Loci.
+4. If you find an ID, call `loci__read_vault(path=<uid>)` and confirm the note's
+   `type` is `conversation`. If it is, update that same note with the session's
+   new decisions, promises and changes of subject, with
    `loci__patch_vault(path=<uid>, updates={...})`. One note per conversation:
-   never save a second one.
-4. If you find no ID, save a new `conversation` note with `loci__write_vault`,
-   and add a `duplicate` item to its `needs_user_review` (pointing at the closest
-   existing conversation note if there is one) — the note may already exist under
-   a different ID.
+   never save a second one. If the note's `type` is not `conversation`, treat it
+   as no ID (step 5): never write a conversation summary into a note of another
+   type.
+5. If you find no ID (or the note is not a `conversation`), save a new
+   `conversation` note with `loci__write_vault`, and add a `duplicate` item to
+   its `needs_user_review` (pointing at the closest existing conversation note
+   if there is one) — the note may already exist under a different ID.
 
 Saving here follows the usual rules (Step 5): a `conversation` saves
 automatically unless the user's settings say otherwise.
