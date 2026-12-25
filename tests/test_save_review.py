@@ -1252,8 +1252,11 @@ def test_the_review_list_view_offers_only_keep_both_for_duplicates():
 
 def test_the_review_list_view_sends_the_exact_reason_and_every_note_uid():
     """The answer message must carry the reason exactly as stored (the server
-    matches on it) and every note uid — no 300-char clip, no 30-note truncation."""
+    matches on it) and every note uid — no 300-char clip, no 30-note truncation.
+    The free-form `extra` is likewise sent exactly, not clipped at 400 chars."""
     html = review_list_html()
     assert "exact(entry.reason)" in html
     assert "line(entry.reason, 300)" not in html
+    assert "exact(extra)" in html
+    assert "line(extra, 400)" not in html
     assert "some(entry.notes" not in html
