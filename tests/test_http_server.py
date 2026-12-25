@@ -710,7 +710,7 @@ class TestPackagingConstraints:
         # working install into an importable library with no way to start it.
         pyproject = self._pyproject()
         assert 'loci-mcp = "loci.mcp_server:main"' in pyproject
-        assert 'loci = "loci.http_server:main"' in pyproject
+        assert 'loci = "loci.cli:main"' in pyproject
 
     def test_entry_points_are_callable(self):
         from loci import http_server, mcp_server
