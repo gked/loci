@@ -19,9 +19,9 @@ frontmatter, via the Loci MCP tools.
 
 ## 🔒 Ground rule
 
-**When in doubt, ask. Never guess on anything that requires user intent.**
+**When in doubt, save it and mark it for review.**
 
-This applies everywhere in the workflow: type classification, project or entity linkage, duplicate resolution, ambiguous matches. If there are multiple candidates, surface them and let the user choose. One focused question is better than a wrong assumption. A new uid (`loci__fix_duplicate_uid`) and a conflicted-copy merge (`loci__resolve_conflicted_copy`) always need the user's yes first, and never a side picked for them; `loci__undo_last_vault_change` undoes either.
+Do not stall on ambiguity you can flag instead: a type you are not sure of, a link you could not resolve with confidence, a title that only resembles an existing note — save the note and record the uncertainty in `needs_user_review` rather than asking. A new uid (`loci__fix_duplicate_uid`) and a conflicted-copy merge (`loci__resolve_conflicted_copy`) always need the user's yes first, and never a side picked for them; `loci__undo_last_vault_change` undoes either.
 
 ---
 
@@ -167,49 +167,42 @@ node saved without those links is a node the graph cannot find later.
 1. Pull out every proper name in the content and its context: people, organisations, places,
    projects, topics, products. Include the user's own project if the content is clearly about it.
 2. Call `loci__resolve_mentions(names=[...])` once with all of them.
-3. Present every hit together in one prompt — never one at a time:
-   ```
-   This looks related to:
-     • Entity: John Smith (a1b2c3d4) — link it? [yes / no]
-     • Project: Loci (partial match on "Loci — knowledge vault") — link it? [yes / no]
-     • Acme Corp — not in the vault. Create an entity node? [yes / no]
-   ```
-   A name that resolved to several nodes: show them and ask which. A `partial` hit is a
-   candidate, not a match — say so. Offer to create a node for a `missing` name only when it is
-   the kind of thing worth a node (a person or organisation the user will meet again, a project),
-   not for every noun.
-4. On confirmation, add the UID to `relations` with the most specific relation type that fits.
-   On "create", save that node first, then link back. **Do not auto-link without confirmation.**
+3. Link automatically when the match is certain, and only flag the rest. A full name, or a first
+   name plus a second fact that pins it (the same meeting, the same project), links without
+   asking. Any other match — a `partial` hit, or a name that resolved to several nodes — is not
+   asked about either: record it as a `relation` review item in `needs_user_review` on the note
+   you are saving, so the user can accept or change it later.
+4. Add the certain UIDs to `relations` with the most specific relation type that fits. Offer to
+   create a node for a `missing` name only when it is the kind of thing worth a node (a person or
+   organisation the user will meet again, a project), not for every noun.
 
 **Topics:** when saving a `topic` with a `parent_topic`, resolve the parent through the same
-call. One hit → use its UID and add a `child-of` relation. Several → ask which. None → ask
-whether to create it first or save without a parent. After the save, offer: "Want me to scan
+call. One hit → use its UID and add a `child-of` relation. Several or none → record a `relation`
+review item in `needs_user_review` rather than asking. After the save, offer: "Want me to scan
 existing vault content for items to link to this topic?" — on yes, `loci__search_vault` for the
 title, present candidates grouped by type, and patch the topic with the confirmed links. (Step 2 lists existing topics to avoid a duplicate; here you link to them.)
 
 ---
 
-### 🔒 Step 4 — Confirm and write
+### Step 4 — Save
 
-**Always, when the tool exists: `loci__propose_save`** (same fields as `loci__write_vault`; writes nothing). Follow its
-`message`. Use it for any "preview" or "show me first".
-On `review: "shown"` the card is the preview, not chat text, and the card (Edit and Save) is the confirmation:
-- Say the draft is ready, then stop. Never call `loci__write_vault` yourself; leave a duplicate to the card.
-- The message that follows says what they changed: trust it over your draft (`loci__read_vault` for the
-  body). "A save that went through after all" means that node is written: report it.
-- A chat reply instead is feedback: revise and call `loci__propose_save` again (say the earlier card
-  is out of date and not to click it), or drop the draft. Fix `errors` once, then show what remains.
-On `review: "unsupported"` (every client while the review card is off, the default), or if the tool is missing, confirm in chat: show the draft from `draft` (title, type, summary, tags, relations, body), then call `loci__read_meta(file="config")` for `vault_root` and show the intended location:
-```
-Save to: <vault_root>/<generated-filename>
-Proceed? [yes / no / change location]
-```
-Do not write until the user confirms. Then call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token` (the same one for `allow_duplicate`).
+An **automatic** type (the default) saves straight through `loci__write_vault` — no
+`loci__propose_save`, no token. An **ask-first** type (per `vault/skills/behavior.yaml`) still
+uses `loci__propose_save` (same fields as `loci__write_vault`; writes nothing) and the review
+token it returns. On `review: "shown"` the card is the preview, not chat text: say the draft is
+ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
+while the review card is off) confirm in chat: show the draft from `draft` (title, type, summary,
+tags, relations, body), then on yes call `loci__write_vault` with the fields in `draft`, unchanged,
+and its `review_token`.
 
-`write_vault` checks for duplicates itself. On `duplicate: true` nothing was written and the
-result names the existing node; ask "A similar item already exists: <name> — save as a new item,
-or update it?". "New" → `loci__write_vault` again with `allow_duplicate=true`. "Update" → the
-update workflow (below) for that node.
+### 🔒 Duplicate check
+
+`loci__write_vault` checks for duplicates itself. When `source_url` matches an existing node the
+server returns that node and nothing is saved (`duplicate: true`): ask "A similar item already
+exists: <name> — save as a new item, or update it?" — "New" → `loci__write_vault` again with
+`allow_duplicate=true`, "Update" → the update workflow (below). When only the title matches, the
+note is saved with a `duplicate` review item in `needs_user_review` pointing at the existing node,
+so do not ask. Deletes, merges and overwrites still need the user's yes first.
 
 ---
 
@@ -247,6 +240,13 @@ Every save ends here, whichever path it took.
    there is no edge to add — the offer is to drop the tag, and on yes the patch is `tags` only.
 4. Offer the one follow-on that fits: the topic link scan from Step 3, creating a node for a
    `missing` mention the user skipped, or reading the saved node back. One offer, not a menu.
+
+---
+
+## Conversations
+
+Keep ONE `conversation` note per chat — create it after the first useful result, and update that
+same note by its ID after each decision, promise, or change of subject. Do not ask first.
 
 ---
 
