@@ -711,9 +711,9 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     answers as buttons and a text box for the free-form answers ("Edit", "Change
     type", "Another <type>", "Someone else"). The user picks an answer there, and a message
     arrives with their choice: the kind, reason, target uid (when there is one),
-    the affected notes, the answer, and any free-form text. Apply that answer for
-    each note listed with `apply_review_answer` (kind, target_uid, answer,
-    note_uid, reason, extra=…), once per note.
+    the affected notes, the answer, and any free-form text. Apply that answer
+    once with `apply_review_answer` (kind, target_uid, answer, note_uids=[…],
+    reason, extra=…, user_confirmed=true), passing every note in the entry.
 
     On a client that cannot render the card, the same list comes back as plain
     text, one line per question with its answers; show it in chat and ask the
