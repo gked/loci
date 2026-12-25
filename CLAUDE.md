@@ -157,11 +157,12 @@ Consequences for a change to a skill:
 
 ### Meta file sync
 
-`src/loci/skills/references/` is the source of truth. `src/loci/tools/vault_init.py` holds three lists, and which one a file belongs in follows from what it is:
+`src/loci/skills/references/` is the source of truth. `src/loci/tools/vault_init.py` holds four lists, and which one a file belongs in follows from what it is:
 
 - `META_FILES` — packaged substrate, reseeded to `vault/meta/` on every `META_VERSION` bump.
 - `USER_META_FILES` — the user's *substrate* extensions, seeded once to `vault/meta/` and never overwritten. These extend a packaged registry and cannot override it (`type_registry._load_user` skips a colliding or inherited-field-redefining entry), so they sit beside the file they extend.
 - `USER_SKILL_OVERLAYS` — the user's *policy*, seeded once to `vault/skills/<skill>.md` and never overwritten. These are meant to override the packaged half, 🔒 headings excepted. Different rules, different directory.
+- `POLICY_FILES` — the user's *behaviour policy*, seeded once to `vault/skills/` and never overwritten; the user's behaviour policy (`behavior.yaml`) read by `behavior_rules.load()`. Distinct from `USER_SKILL_OVERLAYS` because it is a machine-read YAML file keyed by filename, not a `<skill>.md` overlay.
 
 Don't merge the last two: `test_vault_init.py` fails with the reason.
 
