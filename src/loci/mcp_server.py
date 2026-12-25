@@ -662,12 +662,13 @@ def _question_text(question: str, lang: str) -> str:
 
 
 def _fill_answer_type(entry: dict, answer: str) -> str:
-    """Fill the relation answer's `<type>` placeholder with the target's type
-    (the same substitution the card makes before showing it)."""
+    """Fill the relation answer's `<type>` placeholder with the target's subtype
+    when it has one, else its type (the same substitution the card makes before
+    showing it)."""
     if "<type>" not in answer:
         return answer
     target = entry.get("target") or {}
-    t = str(target.get("type") or "").strip() or "node"
+    t = str(target.get("subtype") or target.get("type") or "").strip() or "node"
     return answer.replace("<type>", t)
 
 

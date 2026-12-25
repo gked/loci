@@ -17,11 +17,12 @@ const KIND_COLOR = {
 };
 const colorOf = (kind) => KIND_COLOR[kind] || "#bab0ac";
 
-// Fill the relation answer's "<type>" placeholder with the target's type — the
-// same substitution the chat card makes before showing the label.
+// Fill the relation answer's "<type>" placeholder with the target's subtype
+// when it has one (an "Another person" button), else its type — the same
+// substitution the chat card makes before showing the label.
 function fillType(entry, answer) {
   if (!answer.includes("<type>")) return answer;
-  const type = String(entry.target?.type || "").trim() || "node";
+  const type = String(entry.target?.subtype || entry.target?.type || "").trim() || "node";
   return answer.replace("<type>", type);
 }
 

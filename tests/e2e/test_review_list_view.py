@@ -135,10 +135,12 @@ def test_another_type_lists_candidate_names_not_just_a_text_box(card, tmp_vault)
     matt, matt_smith, note = _seed(tmp_vault)
     view = card(_review_result())
 
-    # One relation entry with its answer buttons; "Another <type>" is one of them.
+    # One relation entry with its answer buttons; "Another <type>" is one of them,
+    # filled with the target's subtype ("Another person", not "Another entity").
     expect(view.locator("[data-testid='rl-entry']")).to_have_count(1)
     another = view.locator("[data-testid='rl-answer'][data-answer='Another <type>']")
     expect(another).to_be_visible()
+    expect(another).to_contain_text("Another person")
     another.click()
 
     # Candidate names appear — the same-type name match, the target itself excluded —

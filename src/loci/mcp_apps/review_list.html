@@ -236,7 +236,7 @@ const exact = (v) => JSON.stringify(String(v == null ? "" : v));
 
 const fillType = (entry, answer) => {
   if (answer.indexOf("<type>") === -1) return answer;
-  const t = (entry.target && entry.target.type && String(entry.target.type).trim()) || "node";
+  const t = (entry.target && (entry.target.subtype || entry.target.type) && String(entry.target.subtype || entry.target.type).trim()) || "node";
   return answer.replace("<type>", t);
 };
 // Answers hidden from the plain buttons: "Someone else" is picker-only (it
