@@ -105,10 +105,13 @@ automatically unless the user's settings say otherwise.
 
 Collect the path of each transcript as you finish with it, processed or skipped.
 After every path in `queued_transcripts` has been handled, call
-`loci__clear_session_queue(paths=[...])` with that list — and only then. Never
-clear the queue before or between transcripts: if the run fails partway, the
-queue still holds the transcripts you have not processed, so a later run picks
-them up. `loci__daily_summary` only reads the queue; it never clears it.
+`loci__clear_session_queue(paths=[...], as_of=<read_at>)` with that list, where
+`<read_at>` is the `read_at` value `loci__daily_summary()` returned — and only
+then. Never clear the queue before or between transcripts: if the run fails
+partway, the queue still holds the transcripts you have not processed, so a later
+run picks them up. The `as_of` keeps a transcript that was recorded again while
+the run was in flight, so the next run picks it up too. `loci__daily_summary`
+only reads the queue; it never clears it.
 
 ---
 
