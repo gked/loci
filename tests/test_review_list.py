@@ -199,6 +199,20 @@ def test_review_list_rejects_bad_page_args(tmp_vault):
         vault_api.review_list(limit=0)
 
 
+def test_review_list_skips_a_non_utf8_file(tmp_vault):
+    """One non-UTF-8 .md file must not hide every other open question: the walk
+    skips it and lists the readable notes."""
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    # A .md whose bytes are not valid UTF-8, dropped straight into the vault.
+    (tmp_vault / "binary-note.md").write_bytes(b"\xff\xfe\x00\x01not text")
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    assert result["entries"][0]["kind"] == "task"
+    assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
+
+
 def test_review_list_text_fallback_includes_uids(tmp_vault):
     """The plain-text fallback carries the note and target uids, so the agent can
     apply an answer from the text list alone (not only from the card)."""

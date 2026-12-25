@@ -2068,7 +2068,10 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             continue
         try:
             fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
-        except OSError:
+        except (OSError, UnicodeDecodeError):
+            # A note that is gone, or one that is not UTF-8 (e.g. a stray binary
+            # dropped into the vault), is skipped: one unreadable file must not
+            # hide every other open question.
             continue
         if not fm or not fm.get("uid"):
             continue
