@@ -71,10 +71,43 @@ def read() -> list[str]:
 
 
 def run_hook(argv: list[str]) -> int:
-    """The `loci hook` handler: `loci hook session-end <transcript-path>` records
-    one line. Returns the process exit code (0 recorded, 2 bad usage)."""
-    if len(argv) == 2 and argv[0] == "session-end" and argv[1].strip():
-        record(argv[1])
-        return 0
-    print("usage: loci hook session-end <transcript-path>", file=sys.stderr)
-    return 2
+    """The `loci hook` handler: `loci hook session-end` records one line.
+
+    The transcript path comes from a positional argument when one is given
+    (`loci hook session-end <transcript-path>`, the historical interface).
+    Claude Code's SessionEnd hook passes no positional and sends the path in the
+    JSON it writes to stdin instead:
+
+        {"session_id": ..., "transcript_path": "/path/to/transcript.jsonl", ...}
+
+    so with no positional the whole of stdin is read and parsed, and
+    `transcript_path` is taken from it. Returns the process exit code (0
+    recorded, 2 bad usage, a missing path, or unparseable stdin)."""
+    if not argv or argv[0] != "session-end" or len(argv) > 2:
+        print("usage: loci hook session-end [<transcript-path>]", file=sys.stderr)
+        return 2
+
+    if len(argv) == 2:
+        path = argv[1].strip()
+        if not path:
+            print("error: empty transcript path", file=sys.stderr)
+            return 2
+    else:
+        raw = sys.stdin.read()
+        try:
+            data = json.loads(raw) if raw.strip() else {}
+        except json.JSONDecodeError:
+            print("error: stdin is not valid JSON", file=sys.stderr)
+            return 2
+        value = data.get("transcript_path") if isinstance(data, dict) else None
+        path = str(value).strip() if value else ""
+        if not path:
+            print(
+                "error: no transcript_path in the JSON on stdin; expected "
+                '{"transcript_path": "/path/to/transcript.jsonl", ...}',
+                file=sys.stderr,
+            )
+            return 2
+
+    record(path)
+    return 0
