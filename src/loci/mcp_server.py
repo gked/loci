@@ -860,6 +860,39 @@ def clear_session_queue(paths: list[str], user_confirmed: bool = False) -> dict:
 
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
+def apply_stored_edits(user_confirmed: bool = False) -> dict:
+    """
+    Apply the stored edits `daily_summary` returned in `stored_edits` — edits
+    the user typed in the web app and stored for the daily run to apply.
+    Applies them correctly, as ONE commit per edit group:
+
+      * relation "Someone else" ({"entity": name}): reuse the existing entity
+        node with that name, or create ONE entity node (type entity, subtype
+        person) — never one per note — then re-point each note's relation edge
+        that pointed at the old uid to that entity and resolve the review item.
+      * node "Change type" ({"type": X}): patch the note's type to X and
+        resolve the review item.
+      * task "Edit" (a plain string): NOT applied — returned under `unapplied`
+        for you to apply as a prose edit to the note's body.
+
+    Returns {"applied": N, "unapplied": [{uid, item, edit}, ...]}.
+
+    Ask the user first, every time: applying the edits changes the notes. Show
+    them what `daily_summary` returned in `stored_edits`, then call this with
+    `user_confirmed=true` only after they said yes. Without it nothing is
+    written and an error says why.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Show them the stored edits, then call again "
+                         "with user_confirmed=true once they agree. Nothing was changed."}
+    try:
+        return vault.apply_stored_edits(user_confirmed=True)
+    except (OSError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
 def apply_review_answer(
     kind: str,
     target_uid: Optional[str] = None,
