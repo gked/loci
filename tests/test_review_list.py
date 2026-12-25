@@ -292,6 +292,32 @@ def test_review_list_skips_a_non_list_relations_field(tmp_vault):
     assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
 
 
+def test_review_list_skips_an_impossible_date(tmp_vault):
+    """An impossible YAML date (`added: 2026-02-30`) parses to a ValueError, not a
+    YAMLError; the walk must skip that file too, not crash the whole list."""
+    _save("Send the plan", type="task", needs_user_review=[_task_item("user said 'maybe'", "2026-12-19")])
+    (tmp_vault / "bad-date.md").write_text(
+        "---\n"
+        "uid: 0bad0001\n"
+        "type: document\n"
+        "subtype: note\n"
+        "title: Impossible date\n"
+        "needs_user_review:\n"
+        "  - item: task\n"
+        "    reason: user said 'maybe'\n"
+        "    added: 2026-02-30\n"
+        "---\n\n"
+        "Body.\n",
+        encoding="utf-8",
+    )
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    assert result["entries"][0]["kind"] == "task"
+    assert result["entries"][0]["notes"][0]["title"] == "Send the plan"
+
+
 def test_review_list_text_fallback_includes_uids(tmp_vault):
     """The plain-text fallback carries the note and target uids, so the agent can
     apply an answer from the text list alone (not only from the card)."""
