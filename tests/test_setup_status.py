@@ -174,6 +174,52 @@ def test_old_rules_block_on_russian_equivalents(tmp_vault, rule):
     assert rule in by_id["old-rules"]["detail"]
 
 
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Спрашивай меня перед сохранением.",
+        "Спрашивай перед записью.",
+        "Check with me before you save.",
+    ],
+)
+def test_old_rules_block_on_the_new_confirm_phrases(tmp_vault, rule):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        f"## Rules\n\n{rule}\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is False
+    assert rule in by_id["old-rules"]["detail"]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Always save notes without asking me first.",
+        "Never ask me before saving.",
+        "Always save without checking with me before.",
+        "Не спрашивай перед сохранением.",
+        "Сохраняй заметки, не спрашивая меня.",
+    ],
+)
+def test_old_rules_do_not_flag_a_rule_that_says_save_freely(tmp_vault, rule):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        f"## Rules\n\n{rule}\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is True
+
+
+def test_old_rules_still_flag_a_negated_save_without_asking(tmp_vault):
+    # "do not write … without asking" negates the save, not the asking: the user
+    # is asking to be asked, so this still blocks automatic saving.
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        "## Rules\n\nDo not write anything without asking me first.\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is False
+    assert "Do not write anything without asking me first." in by_id["old-rules"]["detail"]
+
+
 def test_setup_status_tool_answers_without_a_vault(monkeypatch):
     monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
     out = server.setup_status()
