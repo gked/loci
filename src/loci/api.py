@@ -3030,18 +3030,25 @@ def app_version() -> str:
         return "unknown"
 
 
-# Phrases that, appearing in the user's `vault/skills/loci-save.md` overlay,
-# keep automatic saving from going through until the user confirms. Matched
-# case-insensitively so hand-written prose is caught however it is capitalised.
-_BLOCKING_SAVE_PHRASES = (
-    "do not write",
-    "don't write",
-    "confirm before",
-    "ask before",
-    "ask first",
-    "must confirm",
-    "wait for the user",
-    "not until the user confirms",
+# A line of the user's `vault/skills/loci-save.md` overlay blocks automatic
+# saving only when it names a save/write/record action AND a
+# confirm/approve/ask/consent/yes/wait/until word. Matched case-insensitively
+# after normalising curly apostrophes, so hand-written prose is caught however
+# it is capitalised or quoted — and "don't write summaries longer than five
+# lines" (no confirm word) is not mistaken for a rule against automatic saving.
+# Word boundaries keep "ask" from matching inside "task".
+_BLOCKING_SAVE_VERB_RE = re.compile(
+    r"\b(?:save|saves|saving|saved|write|writes|writing|wrote|written|"
+    r"record|records|recording|recorded|сохран\w*|запис\w*|запиш\w*)\b",
+    re.IGNORECASE,
+)
+
+_BLOCKING_CONFIRM_RE = re.compile(
+    r"\b(?:confirm|confirmation|confirmed|approve|approval|approved|"
+    r"ask|asking|asked|consent|yes|wait|waiting|until|unless|till|"
+    r"подтверж\w*|спроси\w*|соглас\w*)\b"
+    r"|пока не|без моего",
+    re.IGNORECASE,
 )
 
 
@@ -3064,7 +3071,8 @@ def _blocking_overlay_lines(root: Optional[Path]) -> list[str]:
     return [
         line
         for line in text.splitlines()
-        if any(phrase in line.lower() for phrase in _BLOCKING_SAVE_PHRASES)
+        if _BLOCKING_SAVE_VERB_RE.search(line.replace("\u2019", "'").replace("\u2018", "'"))
+        and _BLOCKING_CONFIRM_RE.search(line.replace("\u2019", "'").replace("\u2018", "'"))
     ]
 
 

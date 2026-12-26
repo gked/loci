@@ -118,6 +118,53 @@ def test_setup_status_old_rules_done_with_no_overlay(tmp_vault):
     assert by_id["old-rules"]["done"] is True
 
 
+def test_old_rules_block_on_a_verb_plus_a_confirm_word(tmp_vault):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        "## Rules\n\n"
+        "Always confirm with me before saving.\n"
+        "Ask me before you save anything.\n"
+        "Don't save until I say yes.\n"
+        "Do not save without my approval.\n",
+        encoding="utf-8",
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is False
+    detail = by_id["old-rules"]["detail"]
+    for phrase in (
+        "Always confirm with me before saving.",
+        "Ask me before you save anything.",
+        "Don't save until I say yes.",
+        "Do not save without my approval.",
+    ):
+        assert phrase in detail
+
+
+def test_old_rules_do_not_flag_a_verb_without_a_confirm_word(tmp_vault):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        "## Rules\n\nDon't write summaries longer than 5 lines.\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is True
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Всегда подтверждай со мной перед сохранением.",
+        "Спроси меня, прежде чем что-то сохранять.",
+        "Не сохраняй, пока не скажу да.",
+        "Не сохраняй без моего одобрения.",
+    ],
+)
+def test_old_rules_block_on_russian_equivalents(tmp_vault, rule):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        f"## Rules\n\n{rule}\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is False
+    assert rule in by_id["old-rules"]["detail"]
+
+
 def test_setup_status_tool_answers_without_a_vault(monkeypatch):
     monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
     out = server.setup_status()
