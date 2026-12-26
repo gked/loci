@@ -31,6 +31,7 @@ def test_setup_status_reports_vault_policy_version_and_items(tmp_vault):
     assert ids == [
         "vault",
         "automatic-saving",
+        "old-rules",
         "agent-instructions",
         "daily-summary",
         "app-permission",
@@ -47,11 +48,12 @@ def test_setup_status_marks_the_three_undeterminable_items_unknown(tmp_vault):
         assert by_id[key]["done"] is None
         assert by_id[key]["detail"]
 
-    # The two Loci can determine carry a real bool and a current-value detail.
+    # The three Loci can determine carry a real bool and a current-value detail.
     assert by_id["vault"]["done"] is True
     assert by_id["vault"]["detail"] == str(tmp_vault)
     assert by_id["automatic-saving"]["done"] is True
     assert "Automatic saving is on" in by_id["automatic-saving"]["detail"]
+    assert by_id["old-rules"]["done"] is True
 
 
 def test_setup_status_reports_a_missing_vault(monkeypatch):
@@ -73,6 +75,35 @@ def test_setup_status_reads_a_hand_edited_string_false_as_off(tmp_vault):
     assert out["automatic_saving"] is False
     by_id = {item["id"]: item for item in out["items"]}
     assert "Automatic saving is off" in by_id["automatic-saving"]["detail"]
+
+
+def test_setup_status_flags_an_old_rule_that_blocks_automatic_saving(tmp_vault):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        "## Rules\n\n"
+        "Do not write anything without asking me first.\n"
+        "Keep titles short.\n",
+        encoding="utf-8",
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    old = by_id["old-rules"]
+    assert old["done"] is False
+    assert "Do not write anything without asking me first." in old["detail"]
+    assert "Keep titles short." not in old["detail"]
+
+
+def test_setup_status_old_rules_done_with_no_blocking_line(tmp_vault):
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        "## Rules\n\nKeep titles short.\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is True
+    assert by_id["old-rules"]["detail"] == "No rules block automatic saving."
+
+
+def test_setup_status_old_rules_done_with_no_overlay(tmp_vault):
+    # The fixture vault has no skills/loci-save.md, so there is nothing to change.
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is True
 
 
 def test_setup_status_tool_answers_without_a_vault(monkeypatch):
