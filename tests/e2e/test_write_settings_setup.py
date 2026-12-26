@@ -149,6 +149,56 @@ def test_settings_ask_first_is_a_checkbox_list(app_page, e2e_vault):
     expect(app_page.locator("[data-testid='settings-notice']")).to_be_visible()
 
 
+def test_settings_save_merges_over_a_concurrent_file_change(app_page, e2e_vault):
+    """Editing one field must not overwrite a concurrent change to another:
+    save refetches the policy and merges only the edited fields."""
+    behavior = e2e_vault / "skills" / "behavior.yaml"
+    behavior.parent.mkdir(exist_ok=True)
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+    app_page.locator(RAIL_SETTINGS).click()
+    expect(app_page.locator("[data-testid='settings-automatic-toggle']")).to_be_checked()
+    expect(app_page.locator("[data-testid='settings-ask-first-option'][data-type='project']")).to_be_checked()
+    expect(app_page.locator("[data-testid='settings-ask-first-option'][data-type='task']")).not_to_be_checked()
+
+    # A concurrent edit on disk: automatic off, ask-first adds task.
+    behavior.write_text("automatic_saving: false\nask_first: [project, task]\n", encoding="utf-8")
+
+    # The user edits only ask-first.
+    app_page.locator("[data-testid='settings-ask-first-option'][data-type='task']").check()
+    app_page.locator("[data-testid='settings-save']").click()
+    expect(app_page.locator("[data-testid='settings-notice']")).to_contain_text("policy saved")
+
+    saved = yaml.safe_load(behavior.read_text(encoding="utf-8"))
+    assert saved["ask_first"] == ["project", "task"]
+    assert saved["automatic_saving"] is False
+
+    # Restore the default for later runs in the same session.
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+
+def test_settings_save_with_no_edits_does_not_post(app_page, e2e_vault):
+    """An untouched form must not POST: a concurrent change on disk survives."""
+    behavior = e2e_vault / "skills" / "behavior.yaml"
+    behavior.parent.mkdir(exist_ok=True)
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+    app_page.locator(RAIL_SETTINGS).click()
+    expect(app_page.locator("[data-testid='settings-automatic-toggle']")).to_be_checked()
+
+    # A concurrent edit on disk.
+    behavior.write_text("automatic_saving: false\nask_first: [project, task]\n", encoding="utf-8")
+
+    app_page.locator("[data-testid='settings-save']").click()
+    expect(app_page.locator("[data-testid='settings-notice']")).to_contain_text("No changes to save")
+
+    saved = yaml.safe_load(behavior.read_text(encoding="utf-8"))
+    assert saved == {"automatic_saving": False, "ask_first": ["project", "task"]}
+
+    # Restore the default for later runs in the same session.
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+
 def test_setup_header_count_reflects_todo_items(app_page):
     """The "N to do" count names only the not-done items, and drops as items are
     removed before "Set up"."""

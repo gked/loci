@@ -45,9 +45,15 @@ export function Settings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  // Which fields the user edited since the form hydrated. Save refetches the
+  // current policy and merges only these over it, so an unedited field keeps a
+  // concurrent change that landed while the page was open.
+  const [automaticEdited, setAutomaticEdited] = useState(false);
+  const [askFirstEdited, setAskFirstEdited] = useState(false);
 
   const toggleAskFirst = (name) => (e) => {
     const checked = e.target.checked;
+    setAskFirstEdited(true);
     setForm((f) => {
       const next = new Set(f.askFirst);
       if (checked) next.add(name);
@@ -62,7 +68,24 @@ export function Settings() {
     setError("");
     setNotice("");
     try {
-      await updateBehavior({ automatic_saving: form.automatic, ask_first: [...form.askFirst] });
+      const fresh = await getSetupStatus();
+      if (!automaticEdited && !askFirstEdited) {
+        setNotice(t("No changes to save."));
+        return;
+      }
+
+      const mergedAutomatic = automaticEdited ? form.automatic : fresh.automatic_saving;
+      const mergedAskFirst = askFirstEdited
+        ? [...form.askFirst]
+        : (Array.isArray(fresh.ask_first) ? [...fresh.ask_first] : []);
+
+      await updateBehavior({
+        automatic_saving: mergedAutomatic,
+        ...(askFirstEdited ? { ask_first: mergedAskFirst } : {}),
+      });
+      setForm({ automatic: mergedAutomatic, askFirst: new Set(mergedAskFirst) });
+      setAutomaticEdited(false);
+      setAskFirstEdited(false);
       setNotice(t("policy saved"));
       queryClient.invalidateQueries({ queryKey: ["setup-status"] });
     } catch (e) {
@@ -111,7 +134,10 @@ export function Settings() {
                 data-testid="settings-automatic-toggle"
                 checked={reviewForced ? false : form.automatic}
                 disabled={reviewForced}
-                onChange={(e) => setForm((f) => ({ ...f, automatic: e.target.checked }))}
+                onChange={(e) => {
+                  setAutomaticEdited(true);
+                  setForm((f) => ({ ...f, automatic: e.target.checked }));
+                }}
               />
               <span>{t("Automatic saving")}</span>
             </label>
