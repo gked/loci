@@ -130,10 +130,14 @@ user already stored, so it needs no `user_confirmed`.
 Look at each entry it returns under `unapplied` and act on its `edit`, which says
 what kind of edit it is:
 
-- Only an entry whose `edit` is a STRING is a prose edit: apply it to the note's
-  body with `loci__patch_vault`, then clear its review item with
+- Only an entry whose `edit` is a STRING is a stored text edit: apply it by
+  changing the FIELD the edit names, not only the note's body — "move it to
+  Monday" sets `due_date`, "mark it done" sets `status: done`, a new title sets
+  `title` — with `loci__patch_vault`, then clear its review item with
   `loci__resolve_review_item` (`path=<uid>`, the stored `item`,
-  `user_confirmed=true`) — the edit itself is the user's stored "yes".
+  `user_confirmed=true`) — the edit itself is the user's stored "yes". When the
+  edit cannot be mapped to a concrete field, do NOT patch the note and do NOT
+  resolve its review item: keep it and report it in the summary (Step 6).
 - An entry whose `edit` is `{"entity": ...}` or `{"type": ...}` is an entity or
   type edit this tool could not apply (ask-first target, ambiguous name, or
   invalid type — its `reason` says which). Keep it: do NOT patch the note, do NOT

@@ -1001,6 +1001,29 @@ def test_loci_daily_skill_step_4_treats_only_string_edits_as_prose():
     assert "НЕ снимайте" in ru_flat
 
 
+def test_loci_daily_skill_step_4_maps_a_text_edit_to_a_field():
+    """A string edit changes the FIELD it names (due_date, status, title), not
+    only the body; an edit with no field is kept unresolved — in both languages."""
+    from loci import skill_assembly
+
+    en = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.md").read_text(encoding="utf-8")
+    ru = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
+    en_flat = " ".join(en.split())
+    ru_flat = " ".join(ru.split())
+
+    assert "changing the FIELD the edit names" in en_flat
+    assert "`due_date`" in en_flat
+    assert "`status: done`" in en_flat
+    assert "`title`" in en_flat
+    assert "cannot be mapped to a concrete field" in en_flat
+
+    assert "изменив ПОЛЕ, которое называет правка" in ru_flat
+    assert "`due_date`" in ru_flat
+    assert "`status: done`" in ru_flat
+    assert "`title`" in ru_flat
+    assert "нельзя сопоставить с конкретным полем" in ru_flat
+
+
 def test_loci_daily_skill_step_3_note_id_comes_only_from_write_vault():
     """Step 3 must reuse a transcript note uid only when THIS chat created it
     with write_vault — never a patch_vault result or another chat's note."""
