@@ -18,7 +18,7 @@ import pytest
 from loci import api, skill_assembly
 from loci.tools.vault_init import REFERENCES_DIR
 
-SKILLS = ["loci-save", "loci-query", "loci-inbox", "loci-ingest-directory"]
+SKILLS = ["loci-save", "loci-query", "loci-inbox", "loci-ingest-directory", "loci-daily"]
 
 
 def _overlay(tmp_vault, skill="loci-save") -> Path:

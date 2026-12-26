@@ -45,7 +45,7 @@ Security = "https://github.com/gked/loci/security/policy"
 # Two processes, not one — see the module docstring in src/loci/__init__.py.
 [project.scripts]
 loci-mcp = "loci.mcp_server:main"
-loci = "loci.http_server:main"
+loci = "loci.cli:main"
 
 # The built frontend. It is a build product, so it is gitignored — and
 # hatchling honours .gitignore, which would drop it silently. Declaring it as
