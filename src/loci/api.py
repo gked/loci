@@ -2860,8 +2860,13 @@ def apply_stored_edits() -> dict:
         note's `subtype` is dropped when the new type does not allow it, and the
         new type's required fields are filled in.
       * a plain string (task "Edit"): NOT applied — returned under
-        ``unapplied`` as ``{"uid", "item", "edit"}`` for the agent to apply as a
-        prose edit.
+        ``unapplied`` as ``{"uid", "item", "edit", "reason"}`` for the agent to
+        apply as a prose edit.
+
+    Every ``unapplied`` entry carries a ``reason`` string saying why it was not
+    applied — a prose edit the agent applies, an ask-first or unbuildable
+    target, an ambiguous name, or an invalid type change — so the daily skill
+    can report it and keep the item for the user.
 
     These edits are decisions the user already stored via the review UI, so the
     call needs no user confirmation: applying them follows the user's stored
@@ -2884,7 +2889,12 @@ def apply_stored_edits() -> dict:
         elif isinstance(edit, dict) and "type" in edit:
             type_edits.append((entry, str(edit["type"])))
         elif isinstance(edit, str):
-            unapplied.append({"uid": entry["uid"], "item": entry["item"], "edit": edit})
+            unapplied.append({
+                "uid": entry["uid"],
+                "item": entry["item"],
+                "edit": edit,
+                "reason": "a task 'Edit' is a prose edit the agent applies, not this tool",
+            })
 
     applied = 0
     entity_uid_cache: dict = {}   # (name, type, subtype) -> uid, so one name never makes two of the same kind
@@ -2896,8 +2906,15 @@ def apply_stored_edits() -> dict:
         target_uid = group["target_uid"]
         target_type, target_subtype = _target_note_kind(target_uid)
         if not target_type or not behavior_rules.save_is_automatic(target_type, target_subtype or None):
+            reason = (
+                "the target note could not be read, so its kind is unknown"
+                if not target_type
+                else f"{target_type} is an ask-first kind, so Loci does not create it without asking"
+            )
             for note in group["notes"]:
-                unapplied.append({"uid": note["uid"], "item": note["item"], "edit": {"entity": name}})
+                unapplied.append({
+                    "uid": note["uid"], "item": note["item"], "edit": {"entity": name}, "reason": reason,
+                })
             continue
         cache_key = (_normalize_entity_name(name), target_type, target_subtype)
         entity_uid = entity_uid_cache.get(cache_key)
@@ -2906,13 +2923,20 @@ def apply_stored_edits() -> dict:
                 entity_uid = _existing_entity_uid(name, target_type, target_subtype)
             except _AmbiguousEntityName:
                 for note in group["notes"]:
-                    unapplied.append({"uid": note["uid"], "item": note["item"], "edit": {"entity": name}})
+                    unapplied.append({
+                        "uid": note["uid"], "item": note["item"], "edit": {"entity": name},
+                        "reason": "more than one existing node of the target's kind matches the name",
+                    })
                 continue
             if entity_uid is None:
                 built = _build_entity_file(name, target_type, target_subtype)
                 if built is None:
                     for note in group["notes"]:
-                        unapplied.append({"uid": note["uid"], "item": note["item"], "edit": {"entity": name}})
+                        unapplied.append({
+                            "uid": note["uid"], "item": note["item"], "edit": {"entity": name},
+                            "reason": f"a {target_type} node could not be built from the name "
+                                      "(a required field has no sensible default)",
+                        })
                     continue
                 entity_uid, entity_path, entity_bytes = built
                 created_files[entity_uid] = (entity_path, entity_bytes)
@@ -2950,7 +2974,9 @@ def apply_stored_edits() -> dict:
         fm, body = _read_note(p)
         error = _change_type_valid(fm, new_type)
         if error is not None:
-            unapplied.append({"uid": entry["uid"], "item": entry["item"], "edit": {"type": new_type}})
+            unapplied.append({
+                "uid": entry["uid"], "item": entry["item"], "edit": {"type": new_type}, "reason": error,
+            })
             continue
         _drop_review_items_from_fm(fm, entry["item"])
         out = {"uid": entry["uid"], "path": str(p), "type": new_type}
