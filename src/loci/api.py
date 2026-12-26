@@ -29,6 +29,8 @@ from loci.tools.uid_generator import generate_uid as _generate_uid
 from loci.tools.vault_init import (
     NON_NODE_DIRS,
     NOT_CONFIGURED_MESSAGE,
+    VERSION_MARKER,
+    expand_user_path,
     load_config,
     resolve_configured_root,
     set_vault_root as _vault_init_set_vault_root,
@@ -3225,6 +3227,32 @@ def set_vault_root(path: str, create: bool = True) -> dict:
     cannot be used, and VaultNotReady when the deployment pins the root.
     """
     return _vault_init_set_vault_root(path, create)
+
+
+def inspect_vault_path(path: str) -> dict:
+    """
+    Describe a candidate vault directory without writing anything.
+
+    Returns {"exists": bool, "had_vault": bool}: whether the folder already
+    exists, and whether it already holds a vault (a `meta/` dir or the
+    meta-version marker). Read-only — the web app calls this before POST
+    /api/vault-root so it can say what the folder is *before* creating or
+    adopting it. Raises ValueError on a path that cannot be used.
+    """
+    raw = (path or "").strip()
+    if not raw:
+        raise ValueError("A vault path is required. Ask the user where the vault should live.")
+    try:
+        root = expand_user_path(raw)
+    except (RuntimeError, KeyError):
+        raise ValueError(
+            f"Could not work out what {raw} expands to. Ask for a path starting with / or ~/."
+        )
+    if not root.is_absolute():
+        raise ValueError(f"{root} is not an absolute path. Ask for one starting with / or ~/.")
+    exists = root.exists()
+    had_vault = (root / "meta").is_dir() or (root / "meta" / VERSION_MARKER).exists()
+    return {"exists": exists, "had_vault": had_vault}
 
 
 def read_meta(file: str) -> str:

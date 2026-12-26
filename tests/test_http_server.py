@@ -878,6 +878,79 @@ class TestSetupStatusEndpoint:
         assert body["vault"] == {"set": False, "path": None}
 
 
+class TestVaultInspectEndpoint:
+    """GET /api/vault-inspect describes a candidate vault directory without
+    writing anything, and takes the same origin and token check as the write
+    endpoints because it inspects an arbitrary local path."""
+
+    HEADERS = {"Origin": "http://localhost:5173", "X-Loci-Token": TOKEN}
+
+    def test_missing_folder(self, tmp_path):
+        target = tmp_path / "nope"
+        assert vault_api.inspect_vault_path(str(target)) == {
+            "exists": False,
+            "had_vault": False,
+        }
+
+    def test_existing_folder_is_not_a_vault(self, tmp_path):
+        target = tmp_path / "folder"
+        target.mkdir()
+        (target / "stray.pdf").write_text("x", encoding="utf-8")
+        assert vault_api.inspect_vault_path(str(target)) == {
+            "exists": True,
+            "had_vault": False,
+        }
+
+    def test_existing_meta_dir_is_a_vault(self, tmp_path):
+        target = tmp_path / "vault"
+        (target / "meta").mkdir(parents=True)
+        assert vault_api.inspect_vault_path(str(target)) == {
+            "exists": True,
+            "had_vault": True,
+        }
+
+    def test_version_marker_is_a_vault(self, tmp_path):
+        target = tmp_path / "vault"
+        (target / "meta").mkdir(parents=True)
+        (target / "meta" / vault_init.VERSION_MARKER).write_text("22\n", encoding="utf-8")
+        assert vault_api.inspect_vault_path(str(target)) == {
+            "exists": True,
+            "had_vault": True,
+        }
+
+    def test_rejects_a_relative_path(self):
+        with pytest.raises(ValueError, match="absolute"):
+            vault_api.inspect_vault_path("relative/vault")
+
+    def test_rejects_an_empty_path(self):
+        with pytest.raises(ValueError, match="required"):
+            vault_api.inspect_vault_path("")
+
+    def test_endpoint_reports_exists_and_had_vault(self, client, tmp_path):
+        target = tmp_path / "vault"
+        (target / "meta").mkdir(parents=True)
+        response = client.get(
+            "/api/vault-inspect", params={"path": str(target)}, headers=self.HEADERS,
+        )
+        assert response.status_code == 200
+        assert response.json() == {"exists": True, "had_vault": True}
+
+    def test_endpoint_without_a_token_is_refused(self, client, tmp_path):
+        response = client.get(
+            "/api/vault-inspect",
+            params={"path": str(tmp_path / "vault")},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert response.status_code == 403
+
+    def test_endpoint_rejects_a_relative_path(self, client):
+        response = client.get(
+            "/api/vault-inspect", params={"path": "relative/vault"}, headers=self.HEADERS,
+        )
+        assert response.status_code == 400
+        assert "absolute" in response.json()["detail"]
+
+
 class TestVaultRootEndpoint:
     """POST /api/vault-root points Loci at a vault, taking the same origin and
     token check as the other mutating endpoints."""

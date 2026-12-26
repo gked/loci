@@ -699,6 +699,24 @@ def setup_status():
     return vault_api.setup_status()
 
 
+@app.get("/api/vault-inspect")
+def vault_inspect(
+    path: str = Query(...),
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """Describe a candidate vault directory — whether it exists and whether it
+    already holds a vault — without writing anything. Read-only, but it inspects
+    an arbitrary local path, so it takes the same origin and token check as the
+    write endpoints. The Setup page calls this before POST /api/vault-root."""
+    _authorize_local_request(origin, x_loci_token, host)
+    try:
+        return vault_api.inspect_vault_path(path)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 class VaultRootUpdate(BaseModel):
     path: str
 
