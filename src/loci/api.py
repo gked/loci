@@ -2663,16 +2663,20 @@ class _AmbiguousEntityName(Exception):
     """More than one node of the requested kind matches the typed name exactly."""
 
 
-def _exact_name_matches(name: str, type: Optional[str] = None, subtype: Optional[str] = None) -> list[str]:
+def _exact_name_matches(name: str, type: Optional[str] = None, subtype: Optional[str] = None, exclude_uid: Optional[str] = None) -> list[str]:
     """The uids of nodes of the given kind whose title or alias equals `name`
     exactly (case- and whitespace-insensitive), in graph order. A partial hit
-    ("John" inside "John Smith") is a different thing and is not returned."""
+    ("John" inside "John Smith") is a different thing and is not returned.
+    `exclude_uid` is never returned: a "Someone else" edit must not match the
+    very node the user rejected."""
     types = [type] if type else ["entity"]
     graph.get(_vault_root())
     hits = [
         hit for hit in graph.resolve_mentions([name], types=types)["found"]
         if hit.get("via") in ("title", "alias")
     ]
+    if exclude_uid:
+        hits = [hit for hit in hits if str(hit.get("uid") or "") != str(exclude_uid)]
     if subtype:
         g = graph.get(_vault_root())
         hits = [
@@ -2682,12 +2686,13 @@ def _exact_name_matches(name: str, type: Optional[str] = None, subtype: Optional
     return [hit["uid"] for hit in hits]
 
 
-def _existing_entity_uid(name: str, type: Optional[str] = None, subtype: Optional[str] = None) -> Optional[str]:
+def _existing_entity_uid(name: str, type: Optional[str] = None, subtype: Optional[str] = None, exclude_uid: Optional[str] = None) -> Optional[str]:
     """The uid of an existing node of the target's kind whose title or alias
     equals `name` (case- and whitespace-insensitive), or None when none exists.
     Raises `_AmbiguousEntityName` when MORE THAN ONE node matches exactly, so a
-    caller never picks one of several and clears the review mark."""
-    matches = _exact_name_matches(name, type, subtype)
+    caller never picks one of several and clears the review mark. `exclude_uid`
+    (the rejected target) never counts as a match."""
+    matches = _exact_name_matches(name, type, subtype, exclude_uid=exclude_uid)
     if len(matches) > 1:
         raise _AmbiguousEntityName(len(matches))
     return matches[0] if matches else None
@@ -2918,9 +2923,12 @@ def apply_stored_edits() -> dict:
             continue
         cache_key = (_normalize_entity_name(name), target_type, target_subtype)
         entity_uid = entity_uid_cache.get(cache_key)
-        if entity_uid is None:
+        # The rejected target must never be reused: if the cached uid for this
+        # name is the very node this group's user rejected, resolve again
+        # excluding it (which either finds a different node or creates a new one).
+        if entity_uid is None or entity_uid == target_uid:
             try:
-                entity_uid = _existing_entity_uid(name, target_type, target_subtype)
+                entity_uid = _existing_entity_uid(name, target_type, target_subtype, exclude_uid=target_uid)
             except _AmbiguousEntityName:
                 for note in group["notes"]:
                     unapplied.append({
