@@ -672,6 +672,14 @@ def review_answer(
         raise HTTPException(status_code=500, detail=f"Could not apply the answer: {e}") from e
 
 
+@app.get("/api/setup-status")
+def setup_status():
+    """The setup checklist — what Loci can determine about setup (vault location,
+    save policy, version) plus the steps only the user or agent can do. Read-only;
+    the Settings and Setup pages render from it."""
+    return vault_api.setup_status()
+
+
 class BehaviorUpdate(BaseModel):
     automatic_saving: bool
     ask_first: list[str] | None = None
@@ -693,6 +701,55 @@ def behavior_update(
         return vault_api.update_behavior(body.automatic_saving, body.ask_first)
     except (OSError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+# The throwaway note /api/test writes and removes, so a self-test that leaks is
+# visible as such rather than mistaken for a real note.
+TEST_NOTE_TITLE = "Loci setup check"
+
+
+@app.post("/api/test")
+def test_loci(
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """The "Test Loci" self-check: save a throwaway note, read it back, remove it.
+
+    Writes, so it takes the same origin and token check as /api/undo. The note is
+    always removed — a failed read-back removes it too — so a failing check never
+    leaves a note behind."""
+    _authorize_local_request(origin, x_loci_token, host)
+    uid: str | None = None
+    found = False
+    try:
+        saved = vault_api.save(
+            type="document",
+            title=TEST_NOTE_TITLE,
+            body="Written and removed by the Loci setup check.",
+            extra_fields={"status": "draft", "subtype": "note"},
+        )
+        uid = saved.get("uid") if isinstance(saved, dict) else None
+        if not uid:
+            raise ValueError("the write returned no uid")
+        found = bool(vault_api.get(uid))
+    except (OSError, ValueError) as e:
+        if uid:
+            try:
+                vault_api.delete(uid)
+            except Exception:  # pragma: no cover - best-effort cleanup
+                log.warning("test note cleanup failed after a save error", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"The self-test failed: {e}") from e
+
+    try:
+        vault_api.delete(uid)
+    except Exception as e:
+        log.warning("test note cleanup failed", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail=f"The self-test could not remove its note: {e}"
+        ) from e
+
+    return {"ok": True, "saved": uid, "found": found, "removed": True}
 
 
 @app.get("/api/nodes/recent")
