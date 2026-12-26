@@ -135,9 +135,11 @@ what kind of edit it is:
   Monday" sets `due_date`, "mark it done" sets `status: done`, a new title sets
   `title` — with `loci__patch_vault`, then clear its review item with
   `loci__resolve_review_item` (`path=<uid>`, the stored `item`,
-  `user_confirmed=true`) — the edit itself is the user's stored "yes". When the
-  edit cannot be mapped to a concrete field, do NOT patch the note and do NOT
-  resolve its review item: keep it and report it in the summary (Step 6).
+  `user_confirmed=true`) — the edit itself is the user's stored "yes". Do NOT
+  guess: when the edit cannot be mapped to a concrete field, or it names a date
+  that is ambiguous or could resolve wrongly on a late run (a relative date like
+  "move it to Monday" whose day has already passed), keep the review item — do
+  not patch the note, do not resolve it — and report it in the summary (Step 6).
 - An entry whose `edit` is `{"entity": ...}` or `{"type": ...}` is an entity or
   type edit this tool could not apply (ask-first target, ambiguous name, or
   invalid type — its `reason` says which). Keep it: do NOT patch the note, do NOT
