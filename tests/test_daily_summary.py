@@ -146,6 +146,33 @@ def test_clear_with_as_of_keeps_an_entry_with_no_recorded_at():
     assert session_queue.read() == ["/tmp/chat.jsonl"]
 
 
+def test_clear_writes_atomically_via_os_replace(monkeypatch):
+    """clear() rewrites the queue through a temp file + os.replace, so a crash
+    mid-write truncates the temp file, never the queue itself."""
+    from loci.tools import fs_retry
+
+    session_queue.record("/tmp/chat-a.jsonl")
+    session_queue.record("/tmp/chat-b.jsonl")
+
+    replaced = []
+    real_replace = fs_retry.replace
+
+    def spy(src, dst):
+        replaced.append((str(src), str(dst)))
+        return real_replace(src, dst)
+
+    monkeypatch.setattr(fs_retry, "replace", spy)
+
+    assert session_queue.clear(["/tmp/chat-a.jsonl"]) == 1
+    assert session_queue.read() == ["/tmp/chat-b.jsonl"]
+
+    assert replaced, "clear() must write through os.replace"
+    src, dst = replaced[-1]
+    assert dst == str(session_queue.queue_path())
+    assert src != dst
+    assert src.endswith(".tmp")
+
+
 def test_record_waits_for_the_queue_lock():
     """record and clear share one lock: a record blocks while the lock is held,
     so a clear rewriting the queue cannot throw a concurrent record away."""
