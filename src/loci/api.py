@@ -2866,14 +2866,17 @@ def apply_stored_edits() -> dict:
         returned under `unapplied` with the item intact. On a valid change the
         note's `subtype` is dropped when the new type does not allow it, and the
         new type's required fields are filled in.
-      * a plain string (task "Edit"): NOT applied — returned under
-        ``unapplied`` as ``{"uid", "item", "edit", "reason"}`` for the agent to
-        apply as a prose edit.
+      * a plain string (task "Edit"): returned under ``unapplied`` as
+        ``{"uid", "item", "edit", "reason"}`` for the agent to map to the
+        concrete field it names (``due_date``, ``status``, or ``title``) and
+        resolve the review item itself.
 
-    Every ``unapplied`` entry carries a ``reason`` string saying why it was not
-    applied — a prose edit the agent applies, an ask-first or unbuildable
-    target, an ambiguous name, or an invalid type change — so the daily skill
-    can report it and keep the item for the user.
+    Every ``unapplied`` entry carries a ``reason`` string saying why this tool
+    did not apply it — a string edit that names a field the agent maps and
+    applies, an ask-first or unbuildable target with no existing node to link
+    to, an ambiguous name, or an invalid type change — so the daily skill can
+    report it and keep the item for the user. An existing ask-first node IS
+    linked: only creating one is refused.
 
     These edits are decisions the user already stored via the review UI, so the
     call needs no user confirmation: applying them follows the user's stored
