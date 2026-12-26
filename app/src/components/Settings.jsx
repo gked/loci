@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../lib/I18nProvider.jsx";
-import { getSetupStatus, updateBehavior } from "../lib/api.js";
+import { getSetupStatus, getTypes, updateBehavior } from "../lib/api.js";
 import { HeaderStrip } from "./HeaderStrip.jsx";
 import { Meridian } from "./Meridian.jsx";
 import { Corners } from "./Corners.jsx";
@@ -9,14 +9,26 @@ import { Corners } from "./Corners.jsx";
 // The save policy: automatic_saving + the ask-first type list. The current
 // policy is read from GET /api/setup-status (the same effective policy the
 // review gate enforces) and written back through POST /api/behavior.
+//
+// The query uses its own key rather than the Setup page's ["setup-status"], so
+// the form is only ever hydrated from data fetched after this page opened —
+// navigating straight from Setup must not reuse Setup's cached read and then
+// write a stale policy back on save.
 export function Settings() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
   const { data: status } = useQuery({
-    queryKey: ["setup-status"],
+    queryKey: ["setup-status", "settings"],
     queryFn: getSetupStatus,
     gcTime: 0, // never cache: the form must reflect the current policy, not a stale read
   });
+  const { data: types = [] } = useQuery({
+    queryKey: ["types"],
+    queryFn: getTypes,
+    staleTime: 30_000,
+  });
+
+  const reviewForced = status?.review_forced === true;
 
   // Hydrated once from the server, then owned by the form so a refetch after
   // save cannot clobber the user's in-progress edits.
@@ -25,7 +37,7 @@ export function Settings() {
     if (status && form === null) {
       setForm({
         automatic: status.automatic_saving,
-        askFirst: (status.ask_first || []).join(", "),
+        askFirst: new Set(status.ask_first || []),
       });
     }
   }, [status, form]);
@@ -34,14 +46,23 @@ export function Settings() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
+  const toggleAskFirst = (name) => (e) => {
+    const checked = e.target.checked;
+    setForm((f) => {
+      const next = new Set(f.askFirst);
+      if (checked) next.add(name);
+      else next.delete(name);
+      return { ...f, askFirst: next };
+    });
+  };
+
   const save = async () => {
     if (!form || busy) return;
     setBusy(true);
     setError("");
     setNotice("");
     try {
-      const ask = form.askFirst.split(/[,\s]+/).map((s) => s.trim()).filter(Boolean);
-      await updateBehavior({ automatic_saving: form.automatic, ask_first: ask });
+      await updateBehavior({ automatic_saving: form.automatic, ask_first: [...form.askFirst] });
       setNotice(t("policy saved"));
       queryClient.invalidateQueries({ queryKey: ["setup-status"] });
     } catch (e) {
@@ -72,6 +93,15 @@ export function Settings() {
           <div className="smcaps" style={{ marginBottom: 16 }}>{t("save policy")}</div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 14, maxWidth: 560 }}>
+            {reviewForced && (
+              <div data-testid="settings-review-forced" style={{
+                padding: "10px 12px", border: "1px solid var(--t-rule)",
+                color: "var(--t-warn)", fontSize: 12,
+              }}>
+                {t("The `review_before_save` setting overrides this file and asks before saving every type.")}
+              </div>
+            )}
+
             <label style={{
               display: "flex", alignItems: "center", gap: 12, cursor: "pointer",
               color: "var(--t-fg)", fontFamily: "var(--font-display)", fontSize: 16,
@@ -79,7 +109,8 @@ export function Settings() {
               <input
                 type="checkbox"
                 data-testid="settings-automatic-toggle"
-                checked={form.automatic}
+                checked={reviewForced ? false : form.automatic}
+                disabled={reviewForced}
                 onChange={(e) => setForm((f) => ({ ...f, automatic: e.target.checked }))}
               />
               <span>{t("Automatic saving")}</span>
@@ -91,15 +122,23 @@ export function Settings() {
 
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
               <div className="smcaps">{t("Ask first")}</div>
-              <input
-                className="t-input"
-                data-testid="settings-ask-first-input"
-                value={form.askFirst}
-                onChange={(e) => setForm((f) => ({ ...f, askFirst: e.target.value }))}
-                placeholder={t("Type names, separated by commas")}
-                aria-label={t("Ask first")}
-                style={{ fontSize: 15, padding: "8px 0" }}
-              />
+              <div data-testid="settings-ask-first" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                {types.map((ty) => (
+                  <label key={ty.name} style={{
+                    display: "flex", alignItems: "center", gap: 10, cursor: "pointer",
+                    color: "var(--t-fg)", fontFamily: "var(--font-display)", fontSize: 14,
+                  }}>
+                    <input
+                      type="checkbox"
+                      data-testid="settings-ask-first-option"
+                      data-type={ty.name}
+                      checked={form.askFirst.has(ty.name)}
+                      onChange={toggleAskFirst(ty.name)}
+                    />
+                    <span>{ty.name}</span>
+                  </label>
+                ))}
+              </div>
             </div>
 
             {error && (
