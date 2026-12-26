@@ -190,6 +190,7 @@ const ru = {
   "Test failed": "Проверка не пройдена",
   "setting up…": "настройка…",
   "Vault path": "Путь к хранилищу",
+  "Enter a vault path.": "Укажите путь к хранилищу.",
   "Absolute path, e.g. ~/loci/vault": "Абсолютный путь, например ~/loci/vault",
   "Changing the vault location does not move existing notes.":
     "Смена расположения хранилища не перемещает существующие заметки.",

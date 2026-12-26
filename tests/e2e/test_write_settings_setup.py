@@ -377,6 +377,19 @@ def unpinned_page(page, unpinned_server):
     return page
 
 
+def test_setup_empty_vault_path_shows_a_clear_error(unpinned_page):
+    """Clicking "Set up" with an empty path must not send an empty path (which
+    the server would turn into a 422 and the UI would render as [object Object])."""
+    unpinned_page.locator(RAIL_SETUP).click()
+    expect(unpinned_page.locator("[data-testid='setup-vault-input']")).to_be_visible()
+
+    unpinned_page.locator("[data-testid='setup-action']").click()
+
+    expect(unpinned_page.locator("[data-testid='setup-error']")).to_contain_text(
+        "Enter a vault path"
+    )
+
+
 def test_setup_sets_a_new_vault_path(unpinned_page, tmp_path):
     target = tmp_path / "vault-new"
 

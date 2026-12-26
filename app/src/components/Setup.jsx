@@ -102,6 +102,10 @@ export function Setup() {
     setPendingVault(false);
     try {
       if (needsVaultWrite()) {
+        if (!vaultPath.trim()) {
+          setSetupError(t("Enter a vault path."));
+          return;
+        }
         // Inspect before writing so the app can say what the folder is, and
         // refuse to write into a non-vault, non-empty folder without a confirm.
         const inspect = await inspectVault(vaultPath);

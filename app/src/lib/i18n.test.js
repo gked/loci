@@ -92,6 +92,7 @@ test("setup and settings strings are translated for display only", () => {
     "Test failed",
     "setting up…",
     "Vault path",
+    "Enter a vault path.",
     "Absolute path, e.g. ~/loci/vault",
     "Changing the vault location does not move existing notes.",
     "New vault",
