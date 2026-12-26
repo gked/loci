@@ -816,14 +816,20 @@ def setup_status() -> dict:
     Report what Loci can determine about setup for the connected app, so the
     setup card (or its text fallback) can render a checklist. Read-only.
 
+    When the user says "Set up Loci", call this and present the six items for
+    approval, then follow the Setup steps in the agent-instructions text
+    (`read_meta(file="agent-instructions")`): save that text in this app's
+    memory, create the daily scheduled task, show and fix the old-rules lines,
+    tell the user to allow `write_vault`, and run Test Loci.
+
     Returns {vault, automatic_saving, ask_first, version, items}. `vault` is
     {set, path}; `automatic_saving` and `ask_first` are the effective save
     policy; `version` is the running Loci; `items` is one entry per setup item
-    (vault location, automatic saving, agent instructions, daily summary, app
-    permission). The three Loci cannot determine — the agent instructions in
-    this app's own memory, the daily scheduled task, the app's write_vault
-    permission — carry `done: null` and a `detail` saying what the user or the
-    agent must do.
+    (vault location, automatic saving, old rules, agent instructions, daily
+    summary, app permission). The three Loci cannot determine — the agent
+    instructions in this app's own memory, the daily scheduled task, the app's
+    write_vault permission — carry `done: null` and a `detail` saying what the
+    user or the agent must do.
     """
     return vault.setup_status()
 
