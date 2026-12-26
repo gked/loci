@@ -79,9 +79,11 @@ For each path in `queued_transcripts`:
    - First, look the path up in the `transcript_notes` map `loci__daily_summary()`
      returned. If it has an entry, that uid is the note a previous run already
      made for this chat — use it.
-   - Otherwise, search the transcript for the `uid` a `loci__write_vault` or
-     `loci__patch_vault` result returned during the session (an 8-hex uid and any
-     mention of Loci).
+   - Otherwise, look for the `uid` returned by a `loci__write_vault` call in this
+     transcript — the conversation note THIS chat created. Use it ONLY when this
+     chat created the note with `loci__write_vault`. A `uid` from a
+     `loci__patch_vault` result, or a note another chat created, is NOT this
+     chat's note: treat it as no ID (step 5) and make a fresh conversation note.
 4. If you have an ID (from the map or the transcript), call
    `loci__read_vault(path=<uid>)` and confirm the note's `type` is `conversation`.
    If it is, update that same note with the session's new decisions, promises and
