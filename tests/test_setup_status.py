@@ -247,6 +247,24 @@ def test_update_behavior_refuses_an_unknown_ask_first_type(tmp_vault):
     assert policy.read_text(encoding="utf-8") == before
 
 
+@pytest.mark.parametrize(
+    "damaged",
+    [
+        "automatic_saving: [unclosed\n",  # YAML syntax error
+        "- just\n- a list\n",              # a mapping is required, not a list
+        "just a string\n",                 # nor a scalar
+    ],
+)
+def test_update_behavior_refuses_a_damaged_behavior_yaml(tmp_vault, damaged):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.write_text(damaged, encoding="utf-8")
+
+    with pytest.raises(ValueError, match="behavior.yaml"):
+        api.update_behavior(True, ["task"])
+
+    assert policy.read_text(encoding="utf-8") == damaged
+
+
 def test_update_behavior_tool_refuses_without_user_confirmed(tmp_vault):
     before = (tmp_vault / "skills" / "behavior.yaml").read_text(encoding="utf-8")
     result = server.update_behavior(False, ["task"], user_confirmed=False)
