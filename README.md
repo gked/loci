@@ -90,6 +90,11 @@ supported systems below.
 Agents (Claude Code, Claude Desktop, Hermes) are covered per platform in
 [the setup guide](https://github.com/gked/loci/blob/main/docs/setup.md).
 
+**Shortcut: ask the agent to do it.** In Claude Code, say *"Install Loci and
+set it up for me"*. The agent runs `uv tool install loci-vault` and
+`loci setup` (it asks your permission first), then tells you to restart Claude
+Code and say *"Set up Loci"*. The steps below are the same flow by hand.
+
 **1. Install from PyPI**
 
 ```bash

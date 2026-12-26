@@ -1,6 +1,7 @@
 """`loci setup`: skills + registration, agents chosen once."""
 
 import io
+import json
 import subprocess
 
 import pytest
@@ -126,3 +127,26 @@ def test_setup_is_safe_to_repeat(env):
     out = io.StringIO()
     assert quick_setup.run(["--target", "all"], stdout=out) == 0
     assert "already registered" in out.getvalue()
+
+
+def test_setup_writes_the_session_end_hook_for_claude(env):
+    home, _ = env
+    out = io.StringIO()
+
+    assert quick_setup.run(["--target", "claude"], stdout=out) == 0
+
+    data = json.loads((home / ".claude" / "settings.json").read_text())
+    assert data["hooks"]["SessionEnd"] == [
+        {"hooks": [{"type": "command", "command": "loci hook session-end"}]}
+    ]
+    assert "Session-end hook" in out.getvalue()
+
+
+def test_setup_leaves_claude_settings_alone_for_hermes(env):
+    home, _ = env
+    out = io.StringIO()
+
+    assert quick_setup.run(["--target", "hermes"], stdout=out) == 0
+
+    assert not (home / ".claude" / "settings.json").exists()
+    assert "Session-end hook" not in out.getvalue()

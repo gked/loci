@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import yaml
 
 from loci import http_server
 from loci import api as vault_api
@@ -810,3 +811,153 @@ class TestUndoEndpoints:
         assert response.status_code == 409
         assert "history" in response.json()["detail"]
         assert client.get("/api/history/last").json()["undoable"] is False
+
+
+class TestBehaviorEndpoint:
+    """POST /api/behavior writes the save policy, taking the same origin and
+    token check as the other mutating endpoints."""
+
+    HEADERS = {"Origin": "http://localhost:5173", "X-Loci-Token": TOKEN}
+
+    def test_writes_the_policy_and_preserves_types(self, client, tmp_vault):
+        policy = tmp_vault / "skills" / "behavior.yaml"
+        policy.write_text(
+            "automatic_saving: false\n"
+            "types:\n"
+            "  document:\n"
+            "    automatic_saving: false\n",
+            encoding="utf-8",
+        )
+        response = client.post(
+            "/api/behavior",
+            json={"automatic_saving": True, "ask_first": ["task"]},
+            headers=self.HEADERS,
+        )
+        assert response.status_code == 200
+        body = response.json()
+        assert body["automatic_saving"] is True
+        assert body["ask_first"] == ["task"]
+        saved = yaml.safe_load(policy.read_text(encoding="utf-8"))
+        assert saved["types"] == {"document": {"automatic_saving": False}}
+
+    def test_without_a_token_writes_nothing(self, client, tmp_vault):
+        policy = tmp_vault / "skills" / "behavior.yaml"
+        before = policy.read_text(encoding="utf-8")
+        response = client.post(
+            "/api/behavior",
+            json={"automatic_saving": False, "ask_first": []},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert response.status_code == 403
+        assert policy.read_text(encoding="utf-8") == before
+
+
+class TestSetupStatusEndpoint:
+    """GET /api/setup-status hands the Setup and Settings pages the checklist."""
+
+    def test_reports_the_checklist(self, client, tmp_vault):
+        response = client.get("/api/setup-status")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["vault"] == {"set": True, "path": str(tmp_vault)}
+        assert body["automatic_saving"] is True
+        assert body["ask_first"] == ["project"]
+        assert [item["id"] for item in body["items"]] == [
+            "vault",
+            "automatic-saving",
+            "old-rules",
+            "agent-instructions",
+            "daily-summary",
+            "app-permission",
+        ]
+
+    def test_reports_an_unset_vault(self, client, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        body = client.get("/api/setup-status").json()
+        assert body["vault"] == {"set": False, "path": None}
+
+
+class TestVaultRootEndpoint:
+    """POST /api/vault-root points Loci at a vault, taking the same origin and
+    token check as the other mutating endpoints."""
+
+    HEADERS = {"Origin": "http://localhost:5173", "X-Loci-Token": TOKEN}
+
+    def test_creates_a_new_vault_and_records_it(self, client, isolated_config, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        target = isolated_config.parent / "vault"
+        try:
+            response = client.post(
+                "/api/vault-root", json={"path": str(target)}, headers=self.HEADERS,
+            )
+            assert response.status_code == 200
+            body = response.json()
+        finally:
+            http_server._VAULT_ROOT = None
+        assert body["created"] is True
+        assert body["had_vault"] is False
+        assert body["vault_root"] == str(target)
+        saved = yaml.safe_load(isolated_config.read_text(encoding="utf-8"))
+        assert saved["vault_root"] == str(target)
+        assert (target / "meta").is_dir()
+
+    def test_adopting_an_existing_vault_reports_had_vault_true(self, client, isolated_config, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        target = isolated_config.parent / "vault"
+        (target / "meta").mkdir(parents=True)
+        try:
+            response = client.post(
+                "/api/vault-root", json={"path": str(target)}, headers=self.HEADERS,
+            )
+            assert response.status_code == 200
+            body = response.json()
+        finally:
+            http_server._VAULT_ROOT = None
+        assert body["created"] is False
+        assert body["had_vault"] is True
+
+    def test_without_a_token_writes_nothing(self, client, isolated_config, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        target = isolated_config.parent / "vault"
+        response = client.post(
+            "/api/vault-root",
+            json={"path": str(target)},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert response.status_code == 403
+        assert not target.exists()
+
+    def test_rejects_a_relative_path(self, client, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        response = client.post(
+            "/api/vault-root", json={"path": "relative/vault"}, headers=self.HEADERS,
+        )
+        assert response.status_code == 400
+        assert "absolute" in response.json()["detail"]
+
+
+class TestSelfTestEndpoint:
+    """POST /api/test saves, reads and removes a throwaway note, taking the same
+    origin and token check as the other mutating endpoints."""
+
+    HEADERS = {"Origin": "http://localhost:5173", "X-Loci-Token": TOKEN}
+
+    def test_saves_finds_and_removes_the_note(self, client, tmp_vault):
+        response = client.post("/api/test", headers=self.HEADERS)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is True
+        assert body["found"] is True
+        assert body["removed"] is True
+        # The note is gone: reading its uid back fails, and no file carries it.
+        with pytest.raises(FileNotFoundError):
+            vault_api.get(body["saved"])
+        assert not list(tmp_vault.glob("loci-setup-check*.md"))
+
+    def test_without_a_token_writes_nothing(self, client, tmp_vault):
+        before = {p.name for p in tmp_vault.glob("*.md")}
+        response = client.post("/api/test", headers={"Origin": "http://localhost:5173"})
+        assert response.status_code == 403
+        assert {p.name for p in tmp_vault.glob("*.md")} == before

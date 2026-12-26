@@ -212,3 +212,67 @@ export async function applyReviewAnswer(body, fetchImpl = fetch) {
   }
   return res.json();
 }
+
+// The setup checklist and effective save policy, from GET /api/setup-status:
+// {vault: {set, path}, automatic_saving, ask_first, version, items: [...]}.
+export function getSetupStatus() {
+  return request("/setup-status");
+}
+
+// Point Loci at a vault directory via POST /api/vault-root. The server creates
+// or adopts the directory and returns {vault_root, created, configured_at}.
+export async function setVaultRoot(path, fetchImpl = fetch) {
+  const res = await fetchImpl(`${BASE}/vault-root`, {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: getApiToken(), "Content-Type": "application/json" },
+    body: JSON.stringify({ path }),
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      detail = (await res.json()).detail || detail;
+    } catch {
+      // Keep the HTTP status when the response has no JSON error body.
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+// Write the save policy (automatic_saving + ask_first) via POST /api/behavior.
+export async function updateBehavior(body, fetchImpl = fetch) {
+  const res = await fetchImpl(`${BASE}/behavior`, {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: getApiToken(), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      detail = (await res.json()).detail || detail;
+    } catch {
+      // Keep the HTTP status when the response has no JSON error body.
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
+// The "Test Loci" self-check: save a throwaway note, read it back, remove it.
+// The backend guarantees the note is removed even when the read-back fails.
+export async function testLoci(fetchImpl = fetch) {
+  const res = await fetchImpl(`${BASE}/test`, {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: getApiToken() },
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      detail = (await res.json()).detail || detail;
+    } catch {
+      // Keep the HTTP status when the response has no JSON error body.
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}

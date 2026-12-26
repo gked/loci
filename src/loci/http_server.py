@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from loci.tools.vault_init import (
     HOW_TO_CONFIGURE,
     NOT_CONFIGURED_MESSAGE,
+    VaultNotReady,
     config_path,
     expand_user_path,
     load_config,
@@ -324,18 +325,37 @@ def _authorize_local_request(
         raise HTTPException(status_code=403, detail="Missing or invalid API token")
 
 
+_WATCHER: VaultWatcher | None = None
+
+
 def _start_watcher():
     """Record edits made outside Loci soon after they happen. History is a
     convenience, so a watcher that cannot start must not stop the server."""
+    global _WATCHER
     if _VAULT_ROOT is None or not vault_history.enabled():
         return None
     try:
         watcher = VaultWatcher(_VAULT_ROOT)
         watcher.start()
+        _WATCHER = watcher
         return watcher
     except Exception as e:
         log.warning("Vault watcher did not start: %s", e)
         return None
+
+
+def _stop_watcher() -> None:
+    """Stop the running watcher, if any."""
+    global _WATCHER
+    if _WATCHER is not None:
+        _WATCHER.stop()
+        _WATCHER = None
+
+
+def _restart_watcher() -> None:
+    """Move the watcher to the vault now configured (e.g. after set_vault_root)."""
+    _stop_watcher()
+    _start_watcher()
 
 
 @asynccontextmanager
@@ -355,12 +375,11 @@ async def lifespan(app: FastAPI):
     # to paste in.
     log.info("API token: %s", _api_token())
     log.info("Allowed origins: %s", ", ".join(_allowed_origins()))
-    watcher = _start_watcher()
+    _start_watcher()
     try:
         yield
     finally:
-        if watcher is not None:
-            watcher.stop()
+        _stop_watcher()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -670,6 +689,113 @@ def review_answer(
     except OSError as e:
         log.warning("review answer failed: %s", e)
         raise HTTPException(status_code=500, detail=f"Could not apply the answer: {e}") from e
+
+
+@app.get("/api/setup-status")
+def setup_status():
+    """The setup checklist — what Loci can determine about setup (vault location,
+    save policy, version) plus the steps only the user or agent can do. Read-only;
+    the Settings and Setup pages render from it."""
+    return vault_api.setup_status()
+
+
+class VaultRootUpdate(BaseModel):
+    path: str
+
+
+@app.post("/api/vault-root")
+def vault_root_update(
+    body: VaultRootUpdate,
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """Point Loci at a vault directory, creating or adopting it. Writes config,
+    so it takes the same origin and token check as /api/undo. After the call the
+    server reads and watches the new root without a restart."""
+    _authorize_local_request(origin, x_loci_token, host)
+    global _VAULT_ROOT
+    try:
+        result = vault_api.set_vault_root(body.path, create=True)
+    except VaultNotReady as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    _VAULT_ROOT = Path(result["vault_root"])
+    _restart_watcher()
+    return result
+
+
+class BehaviorUpdate(BaseModel):
+    automatic_saving: bool
+    ask_first: list[str] | None = None
+
+
+@app.post("/api/behavior")
+def behavior_update(
+    body: BehaviorUpdate,
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """Write the save policy — vault/skills/behavior.yaml — setting
+    `automatic_saving` and `ask_first` while preserving `types:` overrides.
+    Writes, so it takes the same origin and token check as /api/undo. The web
+    app is the user, so it needs no user_confirmed."""
+    _authorize_local_request(origin, x_loci_token, host)
+    try:
+        return vault_api.update_behavior(body.automatic_saving, body.ask_first)
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+# The throwaway note /api/test writes and removes, so a self-test that leaks is
+# visible as such rather than mistaken for a real note.
+TEST_NOTE_TITLE = "Loci setup check"
+
+
+@app.post("/api/test")
+def test_loci(
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """The "Test Loci" self-check: save a throwaway note, read it back, remove it.
+
+    Writes, so it takes the same origin and token check as /api/undo. The note is
+    always removed — a failed read-back removes it too — so a failing check never
+    leaves a note behind."""
+    _authorize_local_request(origin, x_loci_token, host)
+    uid: str | None = None
+    found = False
+    try:
+        saved = vault_api.save(
+            type="document",
+            title=TEST_NOTE_TITLE,
+            body="Written and removed by the Loci setup check.",
+            extra_fields={"status": "draft", "subtype": "note"},
+        )
+        uid = saved.get("uid") if isinstance(saved, dict) else None
+        if not uid:
+            raise ValueError("the write returned no uid")
+        found = bool(vault_api.get(uid))
+    except (OSError, ValueError) as e:
+        if uid:
+            try:
+                vault_api.delete(uid)
+            except Exception:  # pragma: no cover - best-effort cleanup
+                log.warning("test note cleanup failed after a save error", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"The self-test failed: {e}") from e
+
+    try:
+        vault_api.delete(uid)
+    except Exception as e:
+        log.warning("test note cleanup failed", exc_info=True)
+        raise HTTPException(
+            status_code=500, detail=f"The self-test could not remove its note: {e}"
+        ) from e
+
+    return {"ok": True, "saved": uid, "found": found, "removed": True}
 
 
 @app.get("/api/nodes/recent")

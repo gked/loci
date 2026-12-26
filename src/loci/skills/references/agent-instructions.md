@@ -5,3 +5,7 @@ Loci is my main long-term memory.
 - **Save:** Keep one summary note in Loci for each conversation. Create it after the first useful result, and update that same note, by its ID, after each decision, promise or change of subject. Do not ask me first unless my Loci settings say to ask about conversations.
 - **Ask first:** Before you delete, merge or overwrite a note (except your own summary of this chat), create a new type or relation, or save a type that my Loci settings say to ask about.
 - **Privacy:** Never save passwords, keys or secrets. If the user says 'do not save this chat', do not save it — and if a note for this chat already exists, delete it (this request is the yes for that note only).
+
+## Setup
+
+When the user says "Set up Loci": call `setup_status`, present the list for approval, save the agent-instructions text (read it with `read_meta(file="agent-instructions")`) in this app's memory, create the daily scheduled task that says "Read the Loci skill loci-daily and follow it", show the old-rules lines and ask before changing each, tell the user to allow `write_vault` in the app, then run Test Loci via the `test_loci` tool.

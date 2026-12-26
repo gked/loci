@@ -164,6 +164,56 @@ const ru = {
     "Нажмите на locus, чтобы выделить его ближайшее окружение. Перетащите, чтобы закрепить на месте. Двойной клик открывает узел.",
   "drag · pin · dblclick · open": "перетащить · закрепить · двойной клик · открыть",
   "space · pause · esc · close": "пробел · пауза · esc · закрыть",
+
+  // Setup & Settings
+  "Setup": "Настройка",
+  "save policy": "политика сохранения",
+  "Automatic saving": "Автосохранение",
+  "Let every type save straight through; the types below always ask first.":
+    "Разрешить сохранение всех типов напрямую; типы ниже всегда спрашивают.",
+  "Ask first": "Спрашивать сначала",
+  "Change": "Изменить",
+  "save": "сохранить",
+  "saved": "сохранено",
+  "policy saved": "политика сохранена",
+  "Vault location": "Расположение хранилища",
+  "Old rules": "Старые правила",
+  "Agent instructions": "Инструкции агента",
+  "Daily summary": "Ежедневная сводка",
+  "App permission": "Разрешение приложения",
+  "done": "готово",
+  "to do": "сделать",
+  "Set up": "Настроить",
+  "Test Loci": "Проверить Loci",
+  "testing…": "проверка…",
+  "Test passed": "Проверка пройдена",
+  "Test failed": "Проверка не пройдена",
+  "setting up…": "настройка…",
+  "Vault path": "Путь к хранилищу",
+  "Absolute path, e.g. ~/loci/vault": "Абсолютный путь, например ~/loci/vault",
+  "Changing the vault location does not move existing notes.":
+    "Смена расположения хранилища не перемещает существующие заметки.",
+  "New vault": "Новое хранилище",
+  "Already a vault": "Уже хранилище",
+  "Folder exists (not a vault)": "Папка существует (не хранилище)",
+  "Remove this item": "Убрать этот пункт",
+  "Vault is set": "Хранилище настроено",
+  "Point Loci at a vault directory with set_vault_root.":
+    "Укажите каталог хранилища через set_vault_root.",
+  "Automatic saving is on": "Автосохранение включено",
+  "Automatic saving is off": "Автосохранение выключено",
+  "The `review_before_save` setting overrides this file and asks before saving every type.":
+    "Настройка `review_before_save` переопределяет этот файл и спрашивает перед сохранением каждого типа.",
+  "ask-first: {list}": "спрашивать сначала: {list}",
+  "No rules block automatic saving.": "Нет правил, блокирующих автоматическое сохранение.",
+  "Automatic saving is configured on the Settings page.":
+    "Автосохранение настраивается на странице «Настройки».",
+  "Save the agent-instructions text in this app's memory.":
+    "Сохраните текст инструкций агента в памяти этого приложения.",
+  "Create a scheduled task that says \"Read the Loci skill loci-daily and follow it\".":
+    "Создайте запланированную задачу с текстом «Прочитайте навык Loci loci-daily и следуйте ему».",
+  "Allow the write_vault tool in this app's permissions.":
+    "Разрешите инструмент write_vault в настройках прав этого приложения.",
 };
 
 export const MESSAGES = { "ru-RU": ru };

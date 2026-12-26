@@ -241,18 +241,20 @@ INSTRUCTIONS = (
 mcp = FastMCP("loci", instructions=INSTRUCTIONS)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def generate_uid() -> str:
     """Generate a random 8-character hex UID for a new vault item."""
     return vault.generate_uid()
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 def set_vault_root(path: str, create: bool = True) -> dict:
     """
     Point Loci at the user's vault directory. Returns {vault_root, created,
-    configured_at}, plus `notice` when adopting the vault moved files the user
-    owns — pass it on to them verbatim.
+    had_vault, configured_at}, plus `notice` when adopting the vault moved files
+    the user owns — pass it on to them verbatim. `had_vault` is True when the
+    folder already held a vault (a `meta/` dir or a version marker) before the
+    call, False otherwise.
 
     Call this when a tool has failed with LOCI_NOT_CONFIGURED, or when the user
     asks to move Loci to a different vault. It records the path, creates and
@@ -287,7 +289,7 @@ def set_vault_root(path: str, create: bool = True) -> dict:
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def check_duplicate(type: str, title: str, url: str = None) -> dict:
     """
@@ -314,7 +316,7 @@ _AUTOMATIC_SAVING_NOTICE = (
 )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def write_vault(
     type: str,
@@ -810,7 +812,75 @@ def daily_summary() -> dict:
     return vault.daily_summary()
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def setup_status() -> dict:
+    """
+    Report what Loci can determine about setup for the connected app, so the
+    setup card (or its text fallback) can render a checklist. Read-only.
+
+    When the user says "Set up Loci", call this and present the six items for
+    approval, then follow the Setup steps in the agent-instructions text
+    (`read_meta(file="agent-instructions")`): save that text in this app's
+    memory, create the daily scheduled task, show and fix the old-rules lines,
+    tell the user to allow `write_vault`, and run Test Loci.
+
+    Returns {vault, automatic_saving, ask_first, review_forced, version, items}.
+    `vault` is
+    {set, path}; `automatic_saving` and `ask_first` are the effective save
+    policy; `review_forced` is whether the global `review_before_save` force is
+    on; `version` is the running Loci; `items` is one entry per setup item
+    (vault location, automatic saving, old rules, agent instructions, daily
+    summary, app permission). The three Loci cannot determine — the agent
+    instructions in this app's own memory, the daily scheduled task, the app's
+    write_vault permission — carry `done: null` and a `detail` saying what the
+    user or the agent must do.
+    """
+    return vault.setup_status()
+
+
+# The throwaway note test_loci writes and removes, so a self-test that leaks is
+# visible as such rather than mistaken for a real note.
+_TEST_NOTE_TITLE = "Loci setup check"
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def test_loci() -> dict:
+    """
+    Run the "Test Loci" self-check: save a throwaway note, find it, remove it.
+
+    Returns {saved, found, removed}: `saved` is the throwaway note's uid, `found`
+    is whether it could be read back, and `removed` is True once it is gone. A
+    failing check returns {error} and still removes the note, so it never leaves
+    a note behind.
+    """
+    uid = None
+    try:
+        saved = vault.save(
+            type="document",
+            title=_TEST_NOTE_TITLE,
+            body="Written and removed by the Loci setup check.",
+            extra_fields={"status": "draft", "subtype": "note"},
+        )
+        uid = saved.get("uid") if isinstance(saved, dict) else None
+        if not uid:
+            raise ValueError("the write returned no uid")
+        found = bool(vault.get(uid))
+    except Exception as e:
+        if uid:
+            try:
+                vault.delete(uid)
+            except Exception:  # pragma: no cover - best-effort cleanup
+                pass
+        return {"error": str(e)}
+    try:
+        vault.delete(uid)
+    except Exception as e:
+        return {"error": f"The self-test could not remove its note: {e}"}
+    return {"saved": uid, "found": found, "removed": True}
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 def record_daily_run(iso: str = None) -> dict:
     """
     Record that a daily run finished successfully, so the next run's
@@ -863,7 +933,7 @@ def clear_session_queue(paths: list[str], as_of: str = None) -> dict:
     return {"cleared": session_queue.clear(paths, as_of=as_of)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 def record_transcript_note(path: str, uid: str) -> dict:
     """
     Record that the conversation note for a finished chat is the vault node
@@ -984,7 +1054,7 @@ def apply_review_answer(
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 def begin_batch(reason: str) -> dict:
     """
     Open a two-hour window in which write_vault needs no per-note review. Call it ONCE, and
@@ -1038,7 +1108,7 @@ def apply_review_card_setting() -> bool:
 apply_review_card_setting()
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def delete_vault(path: str) -> dict:
     """
@@ -1059,7 +1129,7 @@ def delete_vault(path: str) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def patch_vault(path: str, updates: dict, body: str = None) -> dict:
     """
@@ -1107,7 +1177,7 @@ def patch_vault(path: str, updates: dict, body: str = None) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def read_vault(path: str, commit: str = None) -> str:
     """
@@ -1128,7 +1198,7 @@ def read_vault(path: str, commit: str = None) -> str:
         return str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def read_vault_context(
     path: str,
@@ -1173,7 +1243,7 @@ def read_vault_context(
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def read_vault_chunk(
     path: str,
@@ -1202,7 +1272,7 @@ def read_vault_chunk(
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def history_vault(path: str, limit: int = 20) -> dict:
     """
@@ -1230,7 +1300,7 @@ def history_vault(path: str, limit: int = 20) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def diff_vault(path: str, commit: str) -> dict:
     """
@@ -1247,7 +1317,7 @@ def diff_vault(path: str, commit: str) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def restore_vault(path: str, commit: str) -> dict:
     """
@@ -1274,7 +1344,7 @@ def restore_vault(path: str, commit: str) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def undo_last_vault_change(commit: str = None) -> dict:
     """
@@ -1295,7 +1365,7 @@ def undo_last_vault_change(commit: str = None) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def list_conflicted_copies() -> dict:
     """
@@ -1318,7 +1388,7 @@ def list_conflicted_copies() -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def resolve_conflicted_copy(copy: str, choices: list[str] = None, token: str = None,
                             user_confirmed: bool = False) -> dict:
@@ -1349,7 +1419,7 @@ def resolve_conflicted_copy(copy: str, choices: list[str] = None, token: str = N
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def fix_duplicate_uid(path: str, user_confirmed: bool = False) -> dict:
     """
@@ -1374,7 +1444,7 @@ def fix_duplicate_uid(path: str, user_confirmed: bool = False) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> dict:
     """
@@ -1417,7 +1487,7 @@ def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> 
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def list_vault(type: str = None) -> dict:
     """
@@ -1433,7 +1503,7 @@ def list_vault(type: str = None) -> dict:
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def read_meta(file: str) -> str:
     """
     Read a vault meta file.
@@ -1493,7 +1563,7 @@ def read_meta(file: str) -> str:
         return str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def fetch_url_metadata(url: str) -> dict:
     """
     Lightly fetch a URL and extract title, site name, and description.
@@ -1503,7 +1573,7 @@ def fetch_url_metadata(url: str) -> dict:
     return vault.fetch_url_metadata(url)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def scan_directory(path: str, recursive: bool = False) -> dict:
     """
@@ -1535,7 +1605,7 @@ def scan_directory(path: str, recursive: bool = False) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def read_skill(skill: str = "loci-save") -> str:
     """
     Read a Loci skill: the packaged procedure with the user's own additions
@@ -1551,7 +1621,7 @@ def read_skill(skill: str = "loci-save") -> str:
         return str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def write_skill(content: str, skill: str = "loci-save", append: bool = False) -> str:
     """
@@ -1571,7 +1641,7 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
         return str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def validate_type(name: str, extends: str, fields: list[dict] = None) -> dict:
     """
@@ -1588,7 +1658,7 @@ def validate_type(name: str, extends: str, fields: list[dict] = None) -> dict:
     return vault.validate_type(name, extends, fields)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def define_type(
     name: str,
@@ -1620,7 +1690,7 @@ def define_type(
         return {"defined": False, "errors": [str(e)]}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def define_relation(
     name: str,
@@ -1657,7 +1727,7 @@ def define_relation(
         return {"defined": False, "errors": [str(e)], "warnings": []}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def lint_vault() -> dict:
     """
@@ -1673,7 +1743,7 @@ def lint_vault() -> dict:
     return vault.lint_vault()
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def write_meta(file: str, content: str) -> str:
     """
@@ -1690,7 +1760,40 @@ def write_meta(file: str, content: str) -> str:
         return str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def update_behavior(automatic_saving: bool, ask_first: list[str] = None, user_confirmed: bool = False) -> dict:
+    """
+    Write the user's save policy — vault/skills/behavior.yaml — setting
+    `automatic_saving` on or off and the `ask_first` type list, while
+    preserving the user's `types:` overrides and any other keys already there.
+    This is the settings screen's write.
+
+    Ask the user first, every time: changing the policy changes what saves
+    without a prompt. Show them the new automatic_saving and ask_first, then
+    call again with `user_confirmed=true` once they agree. Without it nothing
+    is written and an error says why.
+
+    Args:
+        automatic_saving: True to let every type save straight through, False
+                          to ask first for every type not in ask_first.
+        ask_first:        The types that always ask even when automatic_saving
+                          is True. Omit it to leave the existing list as it is.
+        user_confirmed:   Must be true. Callers refuse without it.
+
+    Returns {path, automatic_saving, ask_first}.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Show them the new automatic_saving and "
+                         "ask_first values, then call again with user_confirmed=true once "
+                         "they agree. Nothing was changed."}
+    try:
+        return vault.update_behavior(automatic_saving, ask_first)
+    except (OSError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def query_neighbors(uid: str) -> list[dict]:
     """
@@ -1702,7 +1805,7 @@ def query_neighbors(uid: str) -> list[dict]:
     return graph.neighbors(uid)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def query_related(uid: str, depth: int = 2) -> list[dict]:
     """
@@ -1714,7 +1817,7 @@ def query_related(uid: str, depth: int = 2) -> list[dict]:
     return graph.related(uid, depth)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def query_path(uid_from: str, uid_to: str) -> list[dict]:
     """
@@ -1726,7 +1829,7 @@ def query_path(uid_from: str, uid_to: str) -> list[dict]:
     return graph.path(uid_from, uid_to)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def find_nodes(
     type: str = None,
@@ -1789,7 +1892,7 @@ def find_nodes(
     )
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def search_vault(query: str, state: str | None = "active") -> list[dict]:
     """
@@ -1806,7 +1909,7 @@ def search_vault(query: str, state: str | None = "active") -> list[dict]:
     return graph.search(query, state=state)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def resolve_mentions(names: list[str], types: list[str] = None) -> dict:
     """
@@ -1836,7 +1939,7 @@ def resolve_mentions(names: list[str], types: list[str] = None) -> dict:
     return graph.resolve_mentions(names, types=types)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def resolve_asset(uid: str, format: str = None) -> dict:
     """
@@ -1850,7 +1953,7 @@ def resolve_asset(uid: str, format: str = None) -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def query_recent(days: int = 30, limit: int = 20, state: str | None = "active") -> list[dict]:
     """
@@ -1868,7 +1971,7 @@ def query_recent(days: int = 30, limit: int = 20, state: str | None = "active") 
     return graph.recent(days, limit, state=state)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def query_insights(limit: int = 10) -> list[dict]:
     """
@@ -1884,7 +1987,7 @@ def query_insights(limit: int = 10) -> list[dict]:
     return graph.insights(limit)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def find_unregistered_assets() -> list[str]:
     """
@@ -1895,7 +1998,7 @@ def find_unregistered_assets() -> list[str]:
     return vault.find_unregistered_assets()
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def save_asset(
     format: str,
@@ -2071,12 +2174,12 @@ def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
     return True
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def scan_inbox() -> dict:
     """
     Phase 1 of the inbox workflow: scan loci-stage/, classify all files,
-    and write .inbox-plan.yaml. Read-only — no files are moved or vault nodes created.
+    and write .inbox-plan.yaml. Destructive: it overwrites an existing plan.
 
     Classification: ebooks and PDFs are always "file" (copied as asset nodes);
     text documents and articles are "content" when 1 MiB or smaller, and "file"
@@ -2094,7 +2197,7 @@ def scan_inbox() -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def get_inbox_plan() -> dict:
     """
@@ -2108,7 +2211,7 @@ def get_inbox_plan() -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def approve_inbox_plan() -> dict:
     """
@@ -2125,7 +2228,7 @@ def approve_inbox_plan() -> dict:
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def execute_inbox_file_batch() -> dict:
     """
@@ -2152,7 +2255,7 @@ def execute_inbox_file_batch() -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def get_inbox_content_batch() -> dict:
     """
@@ -2175,7 +2278,7 @@ def get_inbox_content_batch() -> dict:
     return result
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def update_inbox_item(path: str, status: str, uid: str = None, allow_duplicate: bool = None) -> dict:
     """

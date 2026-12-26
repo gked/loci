@@ -96,7 +96,7 @@ def test_create_vault_structure_creates_asset_dirs(tmp_path):
 
 def test_meta_version_and_agent_instructions_ship_together():
     """PR 3 adds the agent-instructions meta file and bumps the version so vaults reseed it."""
-    assert META_VERSION == 21
+    assert META_VERSION == 22
     assert "agent-instructions.md" in META_FILES
     assert (vault_init.REFERENCES_DIR / "agent-instructions.md").is_file()
 
@@ -132,7 +132,14 @@ _RU_AGENT_INSTRUCTIONS = (
     "мои настройки Loci говорят спрашивать.\n"
     "- **Приватность:** никогда не сохраняй пароли, ключи и секреты. Если пользователь говорит "
     "«не сохраняй этот чат», не сохраняй его — а если заметка для этого чата уже есть, удали её "
-    "(эта просьба и есть согласие удалить именно эту заметку)."
+    "(эта просьба и есть согласие удалить именно эту заметку).\n\n"
+    "## Настройка\n\n"
+    "Когда пользователь говорит «Настрой Loci»: вызови `setup_status`, покажи список для "
+    "одобрения, сохрани текст agent-instructions (прочитай его через "
+    "`read_meta(file=\"agent-instructions\")`) в памяти этого приложения, создай ежедневную "
+    "запланированную задачу с текстом «Read the Loci skill loci-daily and follow it», покажи "
+    "строки старых правил и спрашивай перед изменением каждой, скажи пользователю разрешить "
+    "`write_vault` в приложении, затем запусти Test Loci через инструмент `test_loci`."
 )
 
 

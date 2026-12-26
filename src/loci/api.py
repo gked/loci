@@ -26,7 +26,13 @@ import yaml
 from loci import skill_assembly
 from loci.language import get_language
 from loci.tools.uid_generator import generate_uid as _generate_uid
-from loci.tools.vault_init import NON_NODE_DIRS, NOT_CONFIGURED_MESSAGE, load_config
+from loci.tools.vault_init import (
+    NON_NODE_DIRS,
+    NOT_CONFIGURED_MESSAGE,
+    load_config,
+    resolve_configured_root,
+    set_vault_root as _vault_init_set_vault_root,
+)
 from loci.tools.write_file import (
     write_item as _write_item,
     patch_item as _patch_item,
@@ -3025,6 +3031,199 @@ def app_version() -> str:
         return "unknown"
 
 
+# A line of the user's `vault/skills/loci-save.md` overlay blocks automatic
+# saving only when it names a save/write/record action AND a
+# confirm/approve/ask/consent/yes/wait/until/check/before word. Matched
+# case-insensitively after normalising curly apostrophes, so hand-written prose
+# is caught however it is capitalised or quoted — and "don't write summaries
+# longer than five lines" (no confirm word) is not mistaken for a rule against
+# automatic saving. Word boundaries keep "ask" from matching inside "task".
+#
+# A line that says the opposite — save *without* asking, never ask, don't ask —
+# must not be flagged: it is a rule FOR automatic saving, not against it. The
+# tell is which verb the negation lands on. "save … without asking", "never ask"
+# or "не спрашивай" negate the *asking* and mean automatic saving, while
+# "do not write … without asking" negates the *save* and still blocks — the
+# user is asking to be asked. So a line is dropped only when it negates asking
+# without also negating the save.
+_BLOCKING_SAVE_VERB_RE = re.compile(
+    r"\b(?:save|saves|saving|saved|write|writes|writing|wrote|written|"
+    r"record|records|recording|recorded|сохран\w*|запис\w*|запиш\w*)\b",
+    re.IGNORECASE,
+)
+
+_BLOCKING_CONFIRM_RE = re.compile(
+    r"\b(?:confirm|confirmation|confirmed|approve|approval|approved|"
+    r"ask|asking|asked|consent|yes|wait|waiting|until|unless|till|"
+    r"check|checks|checking|before|"
+    r"подтверж\w*|спроси\w*|спрашив\w*|соглас\w*|перед)\b"
+    r"|пока не|без моего",
+    re.IGNORECASE,
+)
+
+_BLOCKING_NEGATED_SAVE_RE = re.compile(
+    r"\b(?:do\s+not|don'?t|never|не)\b\s+"
+    r"\b(?:save|saves|saving|saved|write|writes|writing|wrote|written|"
+    r"record|records|recording|recorded|сохран\w*|запис\w*|запиш\w*)\b",
+    re.IGNORECASE,
+)
+
+_BLOCKING_NEGATED_ASK_RE = re.compile(
+    r"without\s+(?:asking|ask|confirm\w*|check\w*)\b"
+    r"|never\s+(?:ask\w*|confirm\w*|check\w*)\b"
+    r"|не\s+(?:спрашив\w*|спроси\w*|подтвержд\w*)\b"
+    r"|без\s+(?:вопрос\w*|запрос\w*|спрос\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def _blocking_overlay_lines(root: Optional[Path]) -> list[str]:
+    """Lines of the user's `vault/skills/loci-save.md` that block automatic saving.
+
+    Read from the overlay file itself, never the packaged seed: a missing vault
+    or a missing overlay means there is nothing to change, so the result is
+    empty and setup reports the item done.
+    """
+    if root is None:
+        return []
+    overlay = skill_assembly.overlay_path(root, "loci-save")
+    if not overlay.is_file():
+        return []
+    try:
+        text = overlay.read_text(encoding="utf-8")
+    except OSError:  # pragma: no cover — an unreadable overlay reads as absent
+        return []
+    result = []
+    for line in text.splitlines():
+        normalised = line.replace("\u2019", "'").replace("\u2018", "'")
+        if (
+            _BLOCKING_SAVE_VERB_RE.search(normalised)
+            and _BLOCKING_CONFIRM_RE.search(normalised)
+            and not (
+                _BLOCKING_NEGATED_ASK_RE.search(normalised)
+                and not _BLOCKING_NEGATED_SAVE_RE.search(normalised)
+            )
+        ):
+            result.append(line)
+    return result
+
+
+def setup_status() -> dict:
+    """
+    What Loci can determine about setup for the connected app.
+
+    The setup card and its text fallback render from this. `vault` says whether
+    a vault is configured and where; `automatic_saving` and `ask_first` are the
+    effective save policy (resolved the same way the review gate reads it);
+    `review_forced` is the global `review_before_save` force, surfaced top-level
+    so the Settings page can reflect it without parsing `automatic-saving`;
+    `version` is the running Loci; `items` is the checklist the card shows.
+
+    Three items Loci cannot determine on its own — the agent instructions live
+    in the app's own memory, the daily summary is a scheduled task the agent
+    creates, and the write_vault permission lives in the app's own settings —
+    carry `done: null` and a `detail` naming what the user or agent must do.
+    The three Loci can determine (`vault`, `automatic_saving`, `old-rules`)
+    carry a real `done` and their current value in `detail`.
+    """
+    root, _pinned = resolve_configured_root()
+    vault_set = root is not None
+    vault_path = str(root) if root is not None else None
+
+    policy = behavior_rules.load(root)
+    automatic = behavior_rules._as_bool(policy.get("automatic_saving", False))
+    raw_ask_first = policy.get("ask_first")
+    if isinstance(raw_ask_first, list):
+        ask_first = [str(x) for x in raw_ask_first]
+    elif raw_ask_first:
+        ask_first = [str(raw_ask_first)]
+    else:
+        ask_first = []
+
+    saving_detail = "Automatic saving is on" if automatic else "Automatic saving is off"
+    if ask_first:
+        saving_detail += f"; ask-first: {', '.join(ask_first)}"
+
+    from loci import review_gate
+
+    review_forced = review_gate.review_required()
+
+    blocking_lines = _blocking_overlay_lines(root)
+
+    items = [
+        {
+            "id": "vault",
+            "label": "Vault location",
+            "done": vault_set,
+            "detail": vault_path
+            if vault_set
+            else "Point Loci at a vault directory with set_vault_root.",
+        },
+        {
+            "id": "automatic-saving",
+            "label": "Automatic saving",
+            "done": not review_forced,
+            "detail": (
+                "The `review_before_save` setting is on, so Loci asks before saving "
+                "every type and this file is ignored. Unset `review_before_save` (or "
+                "`LOCI_REVIEW_BEFORE_SAVE`) to turn automatic saving back on."
+                if review_forced
+                else saving_detail
+            ),
+        },
+        {
+            "id": "old-rules",
+            "label": "Old rules",
+            "done": not blocking_lines,
+            "detail": "\n".join(blocking_lines)
+            if blocking_lines
+            else "No rules block automatic saving.",
+        },
+        {
+            "id": "agent-instructions",
+            "label": "Agent instructions",
+            "done": None,
+            "detail": "Save the agent-instructions text in this app's memory.",
+        },
+        {
+            "id": "daily-summary",
+            "label": "Daily summary",
+            "done": None,
+            "detail": 'Create a scheduled task that says "Read the Loci skill loci-daily and follow it".',
+        },
+        {
+            "id": "app-permission",
+            "label": "App permission",
+            "done": None,
+            "detail": "Allow the write_vault tool in this app's permissions.",
+        },
+    ]
+
+    return {
+        "vault": {"set": vault_set, "path": vault_path},
+        "automatic_saving": automatic,
+        "ask_first": ask_first,
+        "review_forced": review_forced,
+        "version": app_version(),
+        "items": items,
+    }
+
+
+def set_vault_root(path: str, create: bool = True) -> dict:
+    """
+    Point Loci at the user's vault directory and make it usable in one call.
+
+    Records the path, creates the directory when asked, seeds or upgrades the
+    meta files, and clears the caches — so the next call works with no restart.
+    Returns {vault_root, created, had_vault, configured_at}, plus `notice` when
+    adopting the vault moved files the user owns. `had_vault` is True when the
+    folder already held a vault (a `meta/` dir or a version marker) before the
+    call, False otherwise. Raises ValueError on a path that
+    cannot be used, and VaultNotReady when the deployment pins the root.
+    """
+    return _vault_init_set_vault_root(path, create)
+
+
 def read_meta(file: str) -> str:
     """
     Read a vault meta file.
@@ -3183,6 +3382,71 @@ def lint_vault() -> dict:
     Returns {"errors": [...], "warnings": [...], "stats": {...}}.
     """
     return _lint_vault(_vault_root())
+
+
+@_serialized
+def update_behavior(automatic_saving: bool, ask_first: Optional[list] = None) -> dict:
+    """
+    Write the user's save policy — vault/skills/behavior.yaml — setting
+    `automatic_saving` and `ask_first` to the given values while preserving the
+    user's `types:` overrides and any other top-level keys already in the file.
+    Creates the file when it is absent.
+
+    `ask_first` is None means "leave the existing list as it is"; a fresh file
+    then seeds the packaged default (["project"]). Pass [] to clear it.
+
+    Returns {path, automatic_saving, ask_first}.
+    """
+    vault_root = _vault_root()
+    p = vault_root / "skills" / "behavior.yaml"
+
+    if ask_first is not None:
+        valid = get_registry(vault_root).type_names()
+        unknown = sorted({str(t) for t in ask_first if str(t) not in valid})
+        if unknown:
+            raise ValueError(
+                f"Unknown ask-first type(s): {', '.join(unknown)}. "
+                f"Valid types: {', '.join(sorted(valid))}."
+            )
+
+    if p.exists():
+        try:
+            loaded = yaml.safe_load(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError, yaml.YAMLError) as e:
+            raise ValueError(
+                f"Cannot update vault/skills/behavior.yaml: it exists but could "
+                f"not be read as YAML, so it was left unchanged ({e})."
+            ) from e
+        if not isinstance(loaded, dict):
+            raise ValueError(
+                "Cannot update vault/skills/behavior.yaml: it exists but is not "
+                "a YAML mapping, so it was left unchanged."
+            )
+        data = loaded
+    else:
+        data = {}
+
+    if not data:
+        data = {
+            "automatic_saving": bool(automatic_saving),
+            "ask_first": list(ask_first) if ask_first is not None else ["project"],
+            "types": {},
+        }
+    else:
+        data["automatic_saving"] = bool(automatic_saving)
+        if ask_first is not None:
+            data["ask_first"] = list(ask_first)
+        data.setdefault("types", {})
+
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _before_write(p)
+    fs_retry.write_utf8(p, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    _record("Update behavior policy", p)
+    return {
+        "path": str(p),
+        "automatic_saving": data["automatic_saving"],
+        "ask_first": data.get("ask_first"),
+    }
 
 
 @_serialized

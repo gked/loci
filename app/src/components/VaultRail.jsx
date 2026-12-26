@@ -317,6 +317,7 @@ export function VaultRail({ active, onNav, nodes, types = [], userTypes = [], ac
           {t("instrumenta · tools")} <span className="roman">{types.length > 0 ? "III" : "II"}</span>
         </div>
         <Row active={active} onNav={onNav} id="cmd"      label="Command"   latin="praeceptum"  icon="⌘"/>
+        <Row active={active} onNav={onNav} id="setup"    label="Setup"     latin="apparatus"   icon="◎"/>
         <Row active={active} onNav={onNav} id="settings" label="Settings"  latin="calibratio"  icon="⚙"/>
       </div>
 
