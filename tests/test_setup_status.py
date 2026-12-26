@@ -65,6 +65,16 @@ def test_setup_status_reports_a_missing_vault(monkeypatch):
     assert by_id["vault"]["done"] is False
 
 
+def test_setup_status_reads_a_hand_edited_string_false_as_off(tmp_vault):
+    (tmp_vault / "skills" / "behavior.yaml").write_text(
+        'automatic_saving: "false"\n', encoding="utf-8"
+    )
+    out = api.setup_status()
+    assert out["automatic_saving"] is False
+    by_id = {item["id"]: item for item in out["items"]}
+    assert "Automatic saving is off" in by_id["automatic-saving"]["detail"]
+
+
 def test_setup_status_tool_answers_without_a_vault(monkeypatch):
     monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
     out = server.setup_status()
