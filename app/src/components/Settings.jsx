@@ -15,6 +15,7 @@ export function Settings() {
   const { data: status } = useQuery({
     queryKey: ["setup-status"],
     queryFn: getSetupStatus,
+    gcTime: 0, // never cache: the form must reflect the current policy, not a stale read
   });
 
   // Hydrated once from the server, then owned by the form so a refetch after
