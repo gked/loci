@@ -820,7 +820,9 @@ def setup_status() -> dict:
 
     When the user says "Set up Loci", call this and present the six items for
     approval, then follow the Setup steps in the agent-instructions text
-    (`read_meta(file="agent-instructions")`): save that text in this app's
+    (`read_meta(file="agent-instructions")`): set the vault folder with
+    `set_vault_root` (say whether the folder already has a vault), turn
+    automatic saving on with `update_behavior`, save that text in this app's
     memory, create the daily scheduled task, show and fix the old-rules lines,
     tell the user to allow `write_vault`, and run Test Loci.
 
