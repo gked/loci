@@ -28,6 +28,7 @@ from typing import Optional
 
 from filelock import FileLock, Timeout
 
+from loci.tools import fs_retry
 from loci.tools.vault_init import config_path
 
 log = logging.getLogger(__name__)
@@ -185,7 +186,13 @@ def clear(paths: list[str], as_of: Optional[str] = None) -> int:
                     removed += 1
                     continue
             kept.append(line)
-        p.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+        content = "\n".join(kept) + ("\n" if kept else "")
+        # Write to a temporary file in the same directory, then atomically replace
+        # the queue with it. A crash mid-write truncates the temp file, never the
+        # queue, so a half-written clear cannot lose every queued path.
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        fs_retry.replace(tmp, p)
         return removed
 
 
