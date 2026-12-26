@@ -49,24 +49,26 @@ def test_settings_toggle_round_trips(app_page):
     expect(app_page.locator("[data-testid='settings-notice']")).to_be_visible()
 
 
-def test_setup_page_shows_the_five_item_checklist(app_page):
+def test_setup_page_shows_the_six_item_checklist(app_page):
     app_page.locator(RAIL_SETUP).click()
     items = app_page.locator("[data-testid='setup-item']")
-    expect(items).to_have_count(5)
+    expect(items).to_have_count(6)
 
     ids = items.evaluate_all("els => els.map(e => e.dataset.id)")
     assert ids == [
         "vault",
         "automatic-saving",
+        "old-rules",
         "agent-instructions",
         "daily-summary",
         "app-permission",
     ]
 
-    # The two Loci can determine carry a real status; the three it cannot are
+    # The three Loci can determine carry a real status; the three it cannot are
     # shown as instructions for the user or agent.
     expect(app_page.locator("[data-testid='setup-item'][data-id='vault']")).to_have_attribute("data-done", "done")
     expect(app_page.locator("[data-testid='setup-item'][data-id='automatic-saving']")).to_have_attribute("data-done", "done")
+    expect(app_page.locator("[data-testid='setup-item'][data-id='old-rules']")).to_have_attribute("data-done", "done")
     for iid in ("agent-instructions", "daily-summary", "app-permission"):
         expect(app_page.locator(f"[data-testid='setup-item'][data-id='{iid}']")).to_have_attribute("data-done", "instruction")
 
@@ -75,7 +77,7 @@ def test_test_loci_leaves_no_extra_note(app_page, base_url, e2e_vault):
     before = {n["uid"] for n in _nodes(app_page, base_url)}
 
     app_page.locator(RAIL_SETUP).click()
-    expect(app_page.locator("[data-testid='setup-item']")).to_have_count(5)
+    expect(app_page.locator("[data-testid='setup-item']")).to_have_count(6)
     app_page.locator("[data-testid='test-loci']").click()
 
     result = app_page.locator("[data-testid='test-loci-result']")

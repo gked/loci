@@ -6,11 +6,11 @@ import { HeaderStrip } from "./HeaderStrip.jsx";
 import { Meridian } from "./Meridian.jsx";
 import { Corners } from "./Corners.jsx";
 
-// The setup checklist. Five items: two Loci can determine (vault location,
-// automatic saving) and three only the user or agent can do (agent
+// The setup checklist. Six items: three Loci can determine (vault location,
+// automatic saving, old rules) and three only the user or agent can do (agent
 // instructions, daily summary, app permission), which carry `done: null` and a
 // `detail` naming what to do. Those render as instructions; the determinable
-// two render their current value.
+// three render their current value.
 export function Setup() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -26,7 +26,8 @@ export function Setup() {
   const automatic = status?.automatic_saving;
   const askFirst = status?.ask_first || [];
 
-  // A localized, value-carrying detail for the two items Loci can determine.
+  // A localized, value-carrying detail for the two items that carry a computed
+  // value (vault location, automatic saving); the rest render `item.detail`.
   function detailFor(item) {
     if (item.id === "vault") {
       return item.done ? item.detail : t("Point Loci at a vault directory with set_vault_root.");

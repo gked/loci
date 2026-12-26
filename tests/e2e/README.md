@@ -182,7 +182,7 @@ style-driven markup, so text selectors break on every design pass.
 | `settings-save` | `Settings.jsx` | writes via `POST /api/behavior` |
 | `settings-error`, `settings-notice` | `Settings.jsx` | the server's refusal; the "policy saved" confirmation |
 | `setup-page` | `Setup.jsx` | — |
-| `setup-item` | `Setup.jsx` | one per checklist item; `data-id` (vault/automatic-saving/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`instruction`) |
+| `setup-item` | `Setup.jsx` | one per checklist item; `data-id` (vault/automatic-saving/old-rules/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`instruction`) |
 | `setup-item-label`, `setup-item-detail` | `Setup.jsx` | the item's label and its value or instruction |
 | `setup-action`, `setup-result`, `setup-vault-result` | `Setup.jsx` | the "Set up" toggle and the guidance it reveals |
 | `test-loci` | `Setup.jsx` | runs `POST /api/test` (save → read → delete) |

@@ -82,6 +82,7 @@ test("setup and settings strings are translated for display only", () => {
     "save",
     "saved",
     "Vault location",
+    "Old rules",
     "Agent instructions",
     "Daily summary",
     "App permission",
@@ -93,6 +94,7 @@ test("setup and settings strings are translated for display only", () => {
     "Point Loci at a vault directory with set_vault_root.",
     "Automatic saving is on",
     "Automatic saving is off",
+    "No rules block automatic saving.",
     "Save the agent-instructions text in this app's memory.",
     "Allow the write_vault tool in this app's permissions.",
   ]) {
