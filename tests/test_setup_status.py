@@ -181,7 +181,6 @@ def test_old_rules_block_on_russian_equivalents(tmp_vault, rule):
     [
         "Спрашивай меня перед сохранением.",
         "Спрашивай перед записью.",
-        "Check with me before you save.",
     ],
 )
 def test_old_rules_block_on_the_new_confirm_phrases(tmp_vault, rule):
@@ -191,6 +190,25 @@ def test_old_rules_block_on_the_new_confirm_phrases(tmp_vault, rule):
     by_id = {item["id"]: item for item in api.setup_status()["items"]}
     assert by_id["old-rules"]["done"] is False
     assert rule in by_id["old-rules"]["detail"]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Check for duplicates before saving.",
+        "Before saving, search for duplicates.",
+        "Do not ask before saving.",
+        "Don't ask, just save.",
+    ],
+)
+def test_old_rules_do_not_flag_the_standalone_before_check_triggers(tmp_vault, rule):
+    # `before` and `check` are not confirm words on their own: these are rules
+    # FOR automatic saving (verify duplicates, or don't ask), not against it.
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        f"## Rules\n\n{rule}\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is True
 
 
 @pytest.mark.parametrize(

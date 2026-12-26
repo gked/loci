@@ -3033,19 +3033,22 @@ def app_version() -> str:
 
 # A line of the user's `vault/skills/loci-save.md` overlay blocks automatic
 # saving only when it names a save/write/record action AND a
-# confirm/approve/ask/consent/yes/wait/until/check/before word. Matched
-# case-insensitively after normalising curly apostrophes, so hand-written prose
-# is caught however it is capitalised or quoted — and "don't write summaries
-# longer than five lines" (no confirm word) is not mistaken for a rule against
-# automatic saving. Word boundaries keep "ask" from matching inside "task".
+# confirm/approve/ask/consent/yes/wait/until word. Matched case-insensitively
+# after normalising curly apostrophes, so hand-written prose is caught however
+# it is capitalised or quoted — and "don't write summaries longer than five
+# lines" (no confirm word) is not mistaken for a rule against automatic saving.
+# Word boundaries keep "ask" from matching inside "task". "before", "check" and
+# "перед" are deliberately *not* confirm words: on their own they flag rules
+# FOR automatic saving ("Check for duplicates before saving", "Before saving,
+# search for duplicates"), not rules against it.
 #
 # A line that says the opposite — save *without* asking, never ask, don't ask —
 # must not be flagged: it is a rule FOR automatic saving, not against it. The
-# tell is which verb the negation lands on. "save … without asking", "never ask"
-# or "не спрашивай" negate the *asking* and mean automatic saving, while
-# "do not write … without asking" negates the *save* and still blocks — the
-# user is asking to be asked. So a line is dropped only when it negates asking
-# without also negating the save.
+# tell is which verb the negation lands on. "save … without asking", "never ask",
+# "don't ask" or "не спрашивай" negate the *asking* and mean automatic saving,
+# while "do not write … without asking" negates the *save* and still blocks —
+# the user is asking to be asked. So a line is dropped only when it negates
+# asking without also negating the save.
 _BLOCKING_SAVE_VERB_RE = re.compile(
     r"\b(?:save|saves|saving|saved|write|writes|writing|wrote|written|"
     r"record|records|recording|recorded|сохран\w*|запис\w*|запиш\w*)\b",
@@ -3055,8 +3058,7 @@ _BLOCKING_SAVE_VERB_RE = re.compile(
 _BLOCKING_CONFIRM_RE = re.compile(
     r"\b(?:confirm|confirmation|confirmed|approve|approval|approved|"
     r"ask|asking|asked|consent|yes|wait|waiting|until|unless|till|"
-    r"check|checks|checking|before|"
-    r"подтверж\w*|спроси\w*|спрашив\w*|соглас\w*|перед)\b"
+    r"подтверж\w*|спроси\w*|спрашив\w*|соглас\w*)\b"
     r"|пока не|без моего",
     re.IGNORECASE,
 )
@@ -3071,6 +3073,7 @@ _BLOCKING_NEGATED_SAVE_RE = re.compile(
 _BLOCKING_NEGATED_ASK_RE = re.compile(
     r"without\s+(?:asking|ask|confirm\w*|check\w*)\b"
     r"|never\s+(?:ask\w*|confirm\w*|check\w*)\b"
+    r"|(?:do\s+not|don'?t)\s+ask\w*\b"
     r"|не\s+(?:спрашив\w*|спроси\w*|подтвержд\w*)\b"
     r"|без\s+(?:вопрос\w*|запрос\w*|спрос\w*)\b",
     re.IGNORECASE,
