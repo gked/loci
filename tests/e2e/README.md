@@ -182,9 +182,16 @@ style-driven markup, so text selectors break on every design pass.
 | `settings-save` | `Settings.jsx` | writes via `POST /api/behavior` |
 | `settings-error`, `settings-notice` | `Settings.jsx` | the server's refusal; the "policy saved" confirmation |
 | `setup-page` | `Setup.jsx` | — |
-| `setup-item` | `Setup.jsx` | one per checklist item; `data-id` (vault/automatic-saving/old-rules/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`instruction`) |
+| `setup-count` | `Setup.jsx` | the header's "N to do" — only not-done, not-removed items |
+| `setup-item` | `Setup.jsx` | one per checklist item; `data-id` (vault/automatic-saving/old-rules/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`todo`/`instruction`) |
 | `setup-item-label`, `setup-item-detail` | `Setup.jsx` | the item's label and its value or instruction |
-| `setup-action`, `setup-result`, `setup-vault-result` | `Setup.jsx` | the "Set up" toggle and the guidance it reveals |
+| `setup-item-remove` | `Setup.jsx` | removes an item before "Set up"; `data-id` |
+| `setup-vault-input` | `Setup.jsx` | the path input shown when no vault is set |
+| `setup-vault-note` | `Setup.jsx` | the "changing the vault location does not move existing notes" note |
+| `setup-action` | `Setup.jsx` | runs "Set up" — sets the vault via `POST /api/vault-root` |
+| `setup-result`, `setup-vault-result` | `Setup.jsx` | the result of a vault set-up and the path it recorded |
+| `setup-vault-kind` | `Setup.jsx` | whether the folder was created or adopted; `data-state` (`new`/`existing`) |
+| `setup-error` | `Setup.jsx` | the server's refusal (e.g. a relative or unusable path) |
 | `test-loci` | `Setup.jsx` | runs `POST /api/test` (save → read → delete) |
 | `test-loci-result` | `Setup.jsx` | the outcome; `data-state` (`running`/`done`/`error`) |
 
