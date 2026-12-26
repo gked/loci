@@ -866,6 +866,7 @@ class TestSetupStatusEndpoint:
         assert [item["id"] for item in body["items"]] == [
             "vault",
             "automatic-saving",
+            "old-rules",
             "agent-instructions",
             "daily-summary",
             "app-permission",

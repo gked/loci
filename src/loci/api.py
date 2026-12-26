@@ -3030,6 +3030,44 @@ def app_version() -> str:
         return "unknown"
 
 
+# Phrases that, appearing in the user's `vault/skills/loci-save.md` overlay,
+# keep automatic saving from going through until the user confirms. Matched
+# case-insensitively so hand-written prose is caught however it is capitalised.
+_BLOCKING_SAVE_PHRASES = (
+    "do not write",
+    "don't write",
+    "confirm before",
+    "ask before",
+    "ask first",
+    "must confirm",
+    "wait for the user",
+    "not until the user confirms",
+)
+
+
+def _blocking_overlay_lines(root: Optional[Path]) -> list[str]:
+    """Lines of the user's `vault/skills/loci-save.md` that block automatic saving.
+
+    Read from the overlay file itself, never the packaged seed: a missing vault
+    or a missing overlay means there is nothing to change, so the result is
+    empty and setup reports the item done.
+    """
+    if root is None:
+        return []
+    overlay = skill_assembly.overlay_path(root, "loci-save")
+    if not overlay.is_file():
+        return []
+    try:
+        text = overlay.read_text(encoding="utf-8")
+    except OSError:  # pragma: no cover — an unreadable overlay reads as absent
+        return []
+    return [
+        line
+        for line in text.splitlines()
+        if any(phrase in line.lower() for phrase in _BLOCKING_SAVE_PHRASES)
+    ]
+
+
 def setup_status() -> dict:
     """
     What Loci can determine about setup for the connected app.
@@ -3043,8 +3081,8 @@ def setup_status() -> dict:
     in the app's own memory, the daily summary is a scheduled task the agent
     creates, and the write_vault permission lives in the app's own settings —
     carry `done: null` and a `detail` naming what the user or agent must do.
-    The two Loci can determine (`vault`, `automatic_saving`) carry a real
-    `done` and their current value in `detail`.
+    The three Loci can determine (`vault`, `automatic_saving`, `old-rules`)
+    carry a real `done` and their current value in `detail`.
     """
     root, _pinned = resolve_configured_root()
     vault_set = root is not None
@@ -3064,6 +3102,8 @@ def setup_status() -> dict:
     if ask_first:
         saving_detail += f"; ask-first: {', '.join(ask_first)}"
 
+    blocking_lines = _blocking_overlay_lines(root)
+
     items = [
         {
             "id": "vault",
@@ -3078,6 +3118,14 @@ def setup_status() -> dict:
             "label": "Automatic saving",
             "done": True,
             "detail": saving_detail,
+        },
+        {
+            "id": "old-rules",
+            "label": "Old rules",
+            "done": not blocking_lines,
+            "detail": "\n".join(blocking_lines)
+            if blocking_lines
+            else "No rules block automatic saving.",
         },
         {
             "id": "agent-instructions",
