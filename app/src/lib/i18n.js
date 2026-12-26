@@ -164,6 +164,43 @@ const ru = {
     "Нажмите на locus, чтобы выделить его ближайшее окружение. Перетащите, чтобы закрепить на месте. Двойной клик открывает узел.",
   "drag · pin · dblclick · open": "перетащить · закрепить · двойной клик · открыть",
   "space · pause · esc · close": "пробел · пауза · esc · закрыть",
+
+  // Setup & Settings
+  "Setup": "Настройка",
+  "save policy": "политика сохранения",
+  "Automatic saving": "Автосохранение",
+  "Let every type save straight through; the types below always ask first.":
+    "Разрешить сохранение всех типов напрямую; типы ниже всегда спрашивают.",
+  "Ask first": "Спрашивать сначала",
+  "Type names, separated by commas": "Названия типов через запятую",
+  "save": "сохранить",
+  "saved": "сохранено",
+  "policy saved": "политика сохранена",
+  "Vault location": "Расположение хранилища",
+  "Agent instructions": "Инструкции агента",
+  "Daily summary": "Ежедневная сводка",
+  "App permission": "Разрешение приложения",
+  "done": "готово",
+  "to do": "сделать",
+  "Set up": "Настроить",
+  "Test Loci": "Проверить Loci",
+  "testing…": "проверка…",
+  "Test passed": "Проверка пройдена",
+  "Test failed": "Проверка не пройдена",
+  "Vault is set": "Хранилище настроено",
+  "Point Loci at a vault directory with set_vault_root.":
+    "Укажите каталог хранилища через set_vault_root.",
+  "Automatic saving is on": "Автосохранение включено",
+  "Automatic saving is off": "Автосохранение выключено",
+  "ask-first: {list}": "спрашивать сначала: {list}",
+  "Automatic saving is configured on the Settings page.":
+    "Автосохранение настраивается на странице «Настройки».",
+  "Save the agent-instructions text in this app's memory.":
+    "Сохраните текст инструкций агента в памяти этого приложения.",
+  "Create a scheduled task that says \"Read the Loci skill loci-daily and follow it\".":
+    "Создайте запланированную задачу с текстом «Прочитайте навык Loci loci-daily и следуйте ему».",
+  "Allow the write_vault tool in this app's permissions.":
+    "Разрешите инструмент write_vault в настройках прав этого приложения.",
 };
 
 export const MESSAGES = { "ru-RU": ru };
