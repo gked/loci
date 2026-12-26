@@ -3162,7 +3162,7 @@ def setup_status() -> dict:
         {
             "id": "automatic-saving",
             "label": "Automatic saving",
-            "done": not review_forced,
+            "done": automatic and not review_forced,
             "detail": (
                 "The `review_before_save` setting is on, so Loci asks before saving "
                 "every type and this file is ignored. Unset `review_before_save` (or "

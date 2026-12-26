@@ -75,7 +75,9 @@ def test_setup_status_reads_a_hand_edited_string_false_as_off(tmp_vault):
     out = api.setup_status()
     assert out["automatic_saving"] is False
     by_id = {item["id"]: item for item in out["items"]}
-    assert "Automatic saving is off" in by_id["automatic-saving"]["detail"]
+    item = by_id["automatic-saving"]
+    assert item["done"] is False
+    assert "Automatic saving is off" in item["detail"]
 
 
 def test_setup_status_flags_the_review_before_save_override(tmp_vault, monkeypatch):
