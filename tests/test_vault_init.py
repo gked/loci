@@ -96,7 +96,7 @@ def test_create_vault_structure_creates_asset_dirs(tmp_path):
 
 def test_meta_version_and_agent_instructions_ship_together():
     """PR 3 adds the agent-instructions meta file and bumps the version so vaults reseed it."""
-    assert META_VERSION == 21
+    assert META_VERSION == 22
     assert "agent-instructions.md" in META_FILES
     assert (vault_init.REFERENCES_DIR / "agent-instructions.md").is_file()
 
