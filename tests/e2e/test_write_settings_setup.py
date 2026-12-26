@@ -199,6 +199,34 @@ def test_settings_save_with_no_edits_does_not_post(app_page, e2e_vault):
     behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
 
 
+def test_settings_save_keeps_a_concurrently_added_type(app_page, e2e_vault):
+    """Removing one ask-first type must not drop another type a concurrent
+    change added: save applies only the user's deltas over the fresh list."""
+    behavior = e2e_vault / "skills" / "behavior.yaml"
+    behavior.parent.mkdir(exist_ok=True)
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+    app_page.locator(RAIL_SETTINGS).click()
+    project = app_page.locator("[data-testid='settings-ask-first-option'][data-type='project']")
+    task = app_page.locator("[data-testid='settings-ask-first-option'][data-type='task']")
+    expect(project).to_be_checked()
+    expect(task).not_to_be_checked()
+
+    # A concurrent change on disk adds task to ask_first.
+    behavior.write_text("automatic_saving: true\nask_first: [project, task]\n", encoding="utf-8")
+
+    # The user removes only project.
+    project.uncheck()
+    app_page.locator("[data-testid='settings-save']").click()
+    expect(app_page.locator("[data-testid='settings-notice']")).to_contain_text("policy saved")
+
+    saved = yaml.safe_load(behavior.read_text(encoding="utf-8"))
+    assert saved["ask_first"] == ["task"]
+
+    # Restore the default for later runs in the same session.
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+
 def test_settings_renders_unknown_ask_first_names_and_clears_them(app_page, e2e_vault):
     """A hand-edited ask_first name that is no longer a type is shown as a
     "(removed type)" checkmark and can be unchecked so the save succeeds."""

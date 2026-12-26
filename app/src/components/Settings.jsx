@@ -31,14 +31,19 @@ export function Settings() {
   const reviewForced = status?.review_forced === true;
 
   // Hydrated once from the server, then owned by the form so a refetch after
-  // save cannot clobber the user's in-progress edits.
+  // save cannot clobber the user's in-progress edits. `originalAskFirst` is
+  // the list the form hydrated from: save compares the working set against it
+  // to compute only the names the user added or removed, so a name the user
+  // did not touch survives a concurrent change on disk.
   const [form, setForm] = useState(null);
+  const [originalAskFirst, setOriginalAskFirst] = useState(null);
   useEffect(() => {
     if (status && form === null) {
       setForm({
         automatic: status.automatic_saving,
         askFirst: new Set(status.ask_first || []),
       });
+      setOriginalAskFirst([...(status.ask_first || [])]);
     }
   }, [status, form]);
 
@@ -88,12 +93,22 @@ export function Settings() {
       let mergedAskFirst = Array.isArray(fresh.ask_first) ? [...fresh.ask_first] : [];
       const dropped = [];
       if (askFirstEdited) {
-        const kept = [];
-        for (const name of form.askFirst) {
-          if (known.has(name)) kept.push(name);
-          else dropped.push(name);
+        // Apply only the user's deltas over the freshly-read list: a name the
+        // user added is appended, one the user removed is dropped, and every
+        // other name (including one another change added) survives untouched.
+        const original = new Set(originalAskFirst || []);
+        const added = [...form.askFirst].filter((name) => !original.has(name));
+        const removed = [...original].filter((name) => !form.askFirst.has(name));
+        mergedAskFirst = mergedAskFirst.filter((name) => !removed.includes(name));
+        for (const name of added) {
+          if (!mergedAskFirst.includes(name)) mergedAskFirst.push(name);
         }
-        mergedAskFirst = kept;
+        // Unknown names still in the result (from the file, or a re-added one)
+        // are dropped rather than sent to the server, with a notice.
+        for (const name of mergedAskFirst) {
+          if (!known.has(name)) dropped.push(name);
+        }
+        mergedAskFirst = mergedAskFirst.filter((name) => known.has(name));
       }
 
       await updateBehavior({
