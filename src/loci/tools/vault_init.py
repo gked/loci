@@ -795,8 +795,11 @@ def set_vault_root(path: str, create: bool = True) -> dict:
     create=False adopts an existing vault and refuses anything else, writing
     nothing on the way out.
 
-    Returns {vault_root, created, configured_at}. Raises ValueError on a path
-    that cannot be used, and VaultNotReady when the deployment pins the root.
+    Returns {vault_root, created, had_vault, configured_at}. `had_vault` is True
+    when the folder already held a vault (a `meta/` dir or a version marker)
+    before the call, False otherwise — so `created` stays about whether the
+    folder itself had to be made. Raises ValueError on a path that cannot be
+    used, and VaultNotReady when the deployment pins the root.
     """
     pinned = _pinned_vault_root()
     if pinned:
@@ -821,6 +824,12 @@ def set_vault_root(path: str, create: bool = True) -> dict:
         raise ValueError(f"{root} is a file, not a directory. Ask for a directory path.")
 
     created = not root.exists()
+    # Whether the folder already held a vault before this call. Distinct from
+    # `created`: an empty folder with a stray PDF is neither created nor a
+    # vault, and a synced folder that already has a meta/ (or a version marker)
+    # is a vault even though it already existed. Must be read before
+    # create_vault_structure() fills the gaps in.
+    had_vault = (root / "meta").is_dir() or (root / "meta" / VERSION_MARKER).exists()
     # create=False means "touch nothing" — not just "don't mkdir". A path that
     # exists but is not a vault is the more likely mistake of the two: seeding
     # it would put a meta/ skeleton in the user's photos folder and three new
@@ -882,6 +891,7 @@ def set_vault_root(path: str, create: bool = True) -> dict:
     result = {
         "vault_root": str(root),
         "created": created,
+        "had_vault": had_vault,
         "configured_at": configured_at,
     }
     # Adopting a pre-v14 vault moves the user's own files. This is the only

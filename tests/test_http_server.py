@@ -896,10 +896,26 @@ class TestVaultRootEndpoint:
         finally:
             http_server._VAULT_ROOT = None
         assert body["created"] is True
+        assert body["had_vault"] is False
         assert body["vault_root"] == str(target)
         saved = yaml.safe_load(isolated_config.read_text(encoding="utf-8"))
         assert saved["vault_root"] == str(target)
         assert (target / "meta").is_dir()
+
+    def test_adopting_an_existing_vault_reports_had_vault_true(self, client, isolated_config, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        target = isolated_config.parent / "vault"
+        (target / "meta").mkdir(parents=True)
+        try:
+            response = client.post(
+                "/api/vault-root", json={"path": str(target)}, headers=self.HEADERS,
+            )
+            assert response.status_code == 200
+            body = response.json()
+        finally:
+            http_server._VAULT_ROOT = None
+        assert body["created"] is False
+        assert body["had_vault"] is True
 
     def test_without_a_token_writes_nothing(self, client, isolated_config, monkeypatch):
         monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
