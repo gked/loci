@@ -2132,12 +2132,12 @@ def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
     return True
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def scan_inbox() -> dict:
     """
     Phase 1 of the inbox workflow: scan loci-stage/, classify all files,
-    and write .inbox-plan.yaml. Read-only — no files are moved or vault nodes created.
+    and write .inbox-plan.yaml. Destructive: it overwrites an existing plan.
 
     Classification: ebooks and PDFs are always "file" (copied as asset nodes);
     text documents and articles are "content" when 1 MiB or smaller, and "file"
