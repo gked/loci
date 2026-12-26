@@ -933,6 +933,22 @@ def test_loci_daily_skill_step_4_treats_only_string_edits_as_prose():
     assert "НЕ снимайте" in ru_flat
 
 
+def test_loci_daily_skill_step_3_note_id_comes_only_from_write_vault():
+    """Step 3 must reuse a transcript note uid only when THIS chat created it
+    with write_vault — never a patch_vault result or another chat's note."""
+    from loci import skill_assembly
+
+    en = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.md").read_text(encoding="utf-8")
+    ru = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
+    en_flat = " ".join(en.split())
+    ru_flat = " ".join(ru.split())
+
+    assert "created the note with `loci__write_vault`" in en_flat
+    assert "is NOT this chat's note" in en_flat
+    assert "создал заметку через `loci__write_vault`" in ru_flat
+    assert "это НЕ заметка этого чата" in ru_flat
+
+
 def test_meta_version_is_21():
     from loci.tools.vault_init import META_VERSION
 
