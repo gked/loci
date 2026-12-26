@@ -177,6 +177,7 @@ const ru = {
   "saved": "сохранено",
   "policy saved": "политика сохранена",
   "Vault location": "Расположение хранилища",
+  "Old rules": "Старые правила",
   "Agent instructions": "Инструкции агента",
   "Daily summary": "Ежедневная сводка",
   "App permission": "Разрешение приложения",
@@ -193,6 +194,7 @@ const ru = {
   "Automatic saving is on": "Автосохранение включено",
   "Automatic saving is off": "Автосохранение выключено",
   "ask-first: {list}": "спрашивать сначала: {list}",
+  "No rules block automatic saving.": "Нет правил, блокирующих автоматическое сохранение.",
   "Automatic saving is configured on the Settings page.":
     "Автосохранение настраивается на странице «Настройки».",
   "Save the agent-instructions text in this app's memory.":
