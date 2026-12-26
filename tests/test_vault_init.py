@@ -139,7 +139,7 @@ _RU_AGENT_INSTRUCTIONS = (
     "`read_meta(file=\"agent-instructions\")`) в памяти этого приложения, создай ежедневную "
     "запланированную задачу с текстом «Read the Loci skill loci-daily and follow it», покажи "
     "строки старых правил и спрашивай перед изменением каждой, скажи пользователю разрешить "
-    "`write_vault` в приложении, затем запусти Test Loci."
+    "`write_vault` в приложении, затем запусти Test Loci через инструмент `test_loci`."
 )
 
 

@@ -226,6 +226,18 @@ def test_setup_status_tool_answers_without_a_vault(monkeypatch):
     assert out["vault"]["set"] is False
 
 
+def test_test_loci_saves_finds_and_removes_the_throwaway_note(tmp_vault):
+    result = server.test_loci()
+
+    assert result["saved"]
+    assert result["found"] is True
+    assert result["removed"] is True
+    # The note is gone: reading its uid back fails, and no file carries it.
+    with pytest.raises(FileNotFoundError):
+        api.get(result["saved"])
+    assert not list(tmp_vault.glob("loci-setup-check*.md"))
+
+
 # ---------------------------------------------------------------------------
 # update_behavior (the settings write)
 # ---------------------------------------------------------------------------
