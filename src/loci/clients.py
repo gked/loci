@@ -27,6 +27,12 @@ from loci.tools import fs_retry
 # Same marker skills_install uses to recognise stubs this installer wrote.
 SKILL_NAME_PREFIX = "loci-"
 
+# The command `loci setup` writes into Claude Code's settings.json as a
+# `SessionEnd` hook, so the daily summary sees every finished chat's transcript.
+# `loci hook session-end` reads the transcript path from the JSON Claude Code
+# writes to the hook's stdin.
+SESSION_END_HOOK_COMMAND = "loci hook session-end"
+
 # How long one `hermes` / `claude` subprocess may run. `hermes mcp add` tries
 # to reach the server it is registering and then waits on prompts; without a
 # bound a stalled one hangs `loci register` and setup.py for good.
@@ -339,6 +345,66 @@ def register_claude_desktop(
     except OSError as e:
         return False, f"could not write {path}: {e}"
     return True, f"registered ({path}). Restart Claude Desktop."
+
+
+def claude_settings_path() -> Path:
+    """Claude Code's user settings file: `~/.claude/settings.json`."""
+    return CLAUDE.home() / "settings.json"
+
+
+def _has_session_end_hook(hooks: dict) -> bool:
+    """True when `hooks` already carries a SessionEnd command for the hook."""
+    entries = hooks.get("SessionEnd", [])
+    if not isinstance(entries, list):
+        return False
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        for hook in entry.get("hooks", []):
+            if not isinstance(hook, dict):
+                continue
+            if hook.get("type") == "command" and hook.get("command") == SESSION_END_HOOK_COMMAND:
+                return True
+    return False
+
+
+def install_session_end_hook() -> tuple[bool, str]:
+    """Add the SessionEnd hook to Claude Code's settings file.
+
+    Writes `loci hook session-end` as a `SessionEnd` `command` hook. The file is
+    read, the hook merged in, and the file written back, so a user's other hooks
+    and settings survive. Idempotent: a hook that is already present is left
+    exactly as it is, so a second run adds nothing.
+    """
+    path = claude_settings_path()
+    config: dict = {}
+    if path.exists():
+        try:
+            config = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            return False, f"{path} is not valid JSON. Add the hook yourself."
+        if not isinstance(config, dict):
+            return False, f"{path} is not a JSON object. Add the hook yourself."
+
+    hooks = config.setdefault("hooks", {})
+    if not isinstance(hooks, dict):
+        return False, f"{path} has a non-object `hooks` value. Add the hook yourself."
+
+    if _has_session_end_hook(hooks):
+        return True, "session-end hook already present"
+
+    entry = {"hooks": [{"type": "command", "command": SESSION_END_HOOK_COMMAND}]}
+    entries = hooks.setdefault("SessionEnd", [])
+    if not isinstance(entries, list):
+        return False, f"{path} has a non-list `hooks.SessionEnd` value. Add the hook yourself."
+    entries.append(entry)
+
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fs_retry.write_utf8(path, json.dumps(config, indent=2))
+    except OSError as e:
+        return False, f"could not write {path}: {e}"
+    return True, f"session-end hook installed ({path})"
 
 
 def run_register(argv: list[str] | None = None, stdin=None, stdout=None) -> int:

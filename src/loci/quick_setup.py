@@ -1,8 +1,9 @@
 """
-`loci setup`: skills and MCP registration in one command.
+`loci setup`: skills, MCP registration, and the session-end hook in one command.
 
-Nothing new happens here. It is `loci skills` followed by `loci register`, with
-the choice of agents made once and handed to both, so a fresh install is
+It is `loci skills` followed by `loci register`, with the choice of agents made
+once and handed to both, then — for Claude Code — the SessionEnd hook written
+into `~/.claude/settings.json`, so a fresh install is
 
     uv tool install loci-vault
     loci setup
@@ -50,6 +51,12 @@ def run(argv: list[str] | None = None, stdin=None, stdout=None) -> int:
         code = 1
     print("MCP server", file=out)
     code = clients.run_register(["--target", spec], stdin=stream, stdout=out) or code
+
+    if any(c.key == "claude" for c in targets):
+        print("Session-end hook", file=out)
+        ok, message = clients.install_session_end_hook()
+        print(f"  Claude Code: {message}", file=out)
+        code = code or (0 if ok else 1)
 
     print("", file=out)
     if code == 0:
