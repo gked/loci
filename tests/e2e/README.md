@@ -176,6 +176,17 @@ style-driven markup, so text selectors break on every design pass.
 | `review-candidates`, `review-candidate`, `review-no-candidates` | `ReviewList.jsx` | the relation "Another <type>" picker; candidate carries `data-uid` |
 | `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit" confirmation |
 | `review-error`, `review-empty`, `review-more` | `ReviewList.jsx` | the list-level fetch error; the empty state; the pagination "more" button |
+| `settings-page` | `Settings.jsx` | — |
+| `settings-automatic-toggle` | `Settings.jsx` | a checkbox: `automatic_saving`; checked on/off mirrors the policy |
+| `settings-ask-first-input` | `Settings.jsx` | comma-separated `ask_first` type list |
+| `settings-save` | `Settings.jsx` | writes via `POST /api/behavior` |
+| `settings-error`, `settings-notice` | `Settings.jsx` | the server's refusal; the "policy saved" confirmation |
+| `setup-page` | `Setup.jsx` | — |
+| `setup-item` | `Setup.jsx` | one per checklist item; `data-id` (vault/automatic-saving/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`instruction`) |
+| `setup-item-label`, `setup-item-detail` | `Setup.jsx` | the item's label and its value or instruction |
+| `setup-action`, `setup-result`, `setup-vault-result` | `Setup.jsx` | the "Set up" toggle and the guidance it reveals |
+| `test-loci` | `Setup.jsx` | runs `POST /api/test` (save → read → delete) |
+| `test-loci-result` | `Setup.jsx` | the outcome; `data-state` (`running`/`done`/`error`) |
 
 Elements with a real accessible name (`aria-label="filter tags"`, placeholders)
 use `get_by_role` / `get_by_placeholder` instead — no testid needed.
