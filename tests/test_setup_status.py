@@ -382,3 +382,11 @@ def test_every_tool_has_a_read_only_or_destructive_annotation():
         if read_only == destructive:  # both False, or both True
             bad.append(f"{name}: readOnly={read_only} destructive={destructive}")
     assert bad == []
+
+
+def test_get_inbox_content_batch_is_marked_destructive():
+    """get_inbox_content_batch reopens the two-hour no-question batch window, so
+    it must not be labelled read-only."""
+    tool = _registered_tools()["get_inbox_content_batch"]
+    assert tool.annotations.destructiveHint is True
+    assert not tool.annotations.readOnlyHint

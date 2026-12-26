@@ -2257,7 +2257,7 @@ def execute_inbox_file_batch() -> dict:
         return {"error": str(e)}
 
 
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def get_inbox_content_batch() -> dict:
     """
