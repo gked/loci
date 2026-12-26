@@ -70,7 +70,9 @@ Keep the result; Steps 1, 3 and 4 work from it.
 
 For each path in `queued_transcripts`:
 
-1. Read the transcript file at that path.
+1. Read the transcript file at that path. If the file is missing or cannot be
+   read, mark the path as handled (there is nothing to summarise) and move on,
+   noting it for the summary — never leave it queued, or it re-queues every run.
 2. Skip a transcript that is the `loci-daily` run itself, not a normal chat: if
    its content is the daily-summary work (it names the `loci-daily` skill as
    what it did), there is no conversation to summarise — mark its path as
