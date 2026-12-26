@@ -901,17 +901,20 @@ def apply_stored_edits() -> dict:
         the TARGET's kind (its type and subtype) with that name — never the node
         the user rejected — or create ONE such node, never one per note, then
         re-point each note's relation edge that pointed at the old uid to that
-        node and resolve the review item.
+        node and resolve the review item. An existing ask-first node IS linked:
+        only creating one is refused.
       * node "Change type" ({"type": X}): patch the note's type to X and
         resolve the review item.
-      * task "Edit" (a plain string): NOT applied — returned under `unapplied`
-        for you to apply as a prose edit to the note's body.
+      * task "Edit" (a plain string): returned under `unapplied` for you to map
+        to the concrete field it names (due_date, status, or title), patch that
+        field, and resolve the review item yourself.
 
-    Not every edit applies: an entity edit whose target is ask-first or
-    unbuildable, one whose name matches more than one node, an invalid type
-    change, and every task "Edit" come back under `unapplied` with their review
-    items intact. Do NOT resolve those — report them in the daily summary. Each
-    `unapplied` entry carries a `reason` saying why it was not applied.
+    Not every edit applies here: an entity edit whose target has no existing
+    node and is ask-first or unbuildable, one whose name matches more than one
+    node, and an invalid type change come back under `unapplied` with their
+    review items intact — keep those (do NOT resolve them) and report them in
+    the daily summary. Each `unapplied` entry carries a `reason` saying why it
+    was not applied; a task "Edit" is the one you apply yourself.
 
     Returns {"applied": N, "unapplied": [{uid, item, edit, reason}, ...]}.
 
