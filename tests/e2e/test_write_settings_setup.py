@@ -400,6 +400,56 @@ def test_setup_sets_a_new_vault_path(unpinned_page, tmp_path):
     assert target.is_dir()
 
 
+def test_setup_vault_change_refetches_the_node_list(unpinned_page, tmp_path):
+    """Changing the vault invalidates the node list, so the index drops the old
+    vault's note and shows the new (empty) vault's instead of stale notes."""
+    vault_a = tmp_path / "vault-a"
+    vault_a.mkdir()
+    (vault_a / "meta").mkdir()
+    (vault_a / "a-note.md").write_text(
+        "---\n"
+        "uid: aaaa0001\n"
+        "type: document\n"
+        "subtype: note\n"
+        "title: A note in vault A\n"
+        "author: self\n"
+        "state: active\n"
+        "created_at: '2026-01-04T00:00:00Z'\n"
+        "updated_at: '2026-01-04T00:00:00Z'\n"
+        "tags: []\n"
+        "domains: []\n"
+        "relations: []\n"
+        "references: []\n"
+        "---\n\nBody of the vault A note.\n",
+        encoding="utf-8",
+    )
+    vault_b = tmp_path / "vault-b"
+    vault_b.mkdir()
+    (vault_b / "meta").mkdir()
+
+    page = unpinned_page
+    page.locator(RAIL_SETUP).click()
+    page.locator("[data-testid='setup-vault-input']").fill(str(vault_a))
+    page.locator("[data-testid='setup-action']").click()
+    expect(page.locator("[data-testid='setup-vault-kind']")).to_have_attribute("data-state", "vault")
+
+    # Reload so the node list is read from vault A.
+    page.reload()
+    page.wait_for_selector("[data-testid='vault-index']")
+    expect(page.locator("[data-testid='node-row'][data-uid='aaaa0001']")).to_be_visible()
+
+    # Change to vault B without reloading: the index must drop vault A's note.
+    page.locator(RAIL_SETUP).click()
+    page.locator("[data-testid='setup-vault-change']").click()
+    page.locator("[data-testid='setup-vault-input']").fill(str(vault_b))
+    page.locator("[data-testid='setup-action']").click()
+    expect(page.locator("[data-testid='setup-vault-kind']")).to_have_attribute("data-state", "vault")
+
+    page.locator("[data-testid='rail-row'][data-rail-id='all']").click()
+    expect(page.locator("[data-testid='index-empty']")).to_be_visible()
+    expect(page.locator("[data-testid='node-row']")).to_have_count(0)
+
+
 def test_setup_names_an_existing_empty_folder(unpinned_page, tmp_path):
     target = tmp_path / "vault-folder"
     target.mkdir()

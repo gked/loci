@@ -111,7 +111,7 @@ export function Setup() {
         }
       }
       await applySetup();
-      queryClient.invalidateQueries({ queryKey: ["setup-status"] });
+      queryClient.invalidateQueries();
     } catch (e) {
       setSetupError(e.message);
     } finally {
@@ -126,7 +126,7 @@ export function Setup() {
     try {
       setPendingVault(false);
       await applySetup();
-      queryClient.invalidateQueries({ queryKey: ["setup-status"] });
+      queryClient.invalidateQueries();
     } catch (e) {
       setSetupError(e.message);
     } finally {
