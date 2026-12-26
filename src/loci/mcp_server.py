@@ -822,9 +822,11 @@ def setup_status() -> dict:
     memory, create the daily scheduled task, show and fix the old-rules lines,
     tell the user to allow `write_vault`, and run Test Loci.
 
-    Returns {vault, automatic_saving, ask_first, version, items}. `vault` is
+    Returns {vault, automatic_saving, ask_first, review_forced, version, items}.
+    `vault` is
     {set, path}; `automatic_saving` and `ask_first` are the effective save
-    policy; `version` is the running Loci; `items` is one entry per setup item
+    policy; `review_forced` is whether the global `review_before_save` force is
+    on; `version` is the running Loci; `items` is one entry per setup item
     (vault location, automatic saving, old rules, agent instructions, daily
     summary, app permission). The three Loci cannot determine — the agent
     instructions in this app's own memory, the daily scheduled task, the app's

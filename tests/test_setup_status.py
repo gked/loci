@@ -89,6 +89,15 @@ def test_setup_status_flags_the_review_before_save_override(tmp_vault, monkeypat
     assert "LOCI_REVIEW_BEFORE_SAVE" in item["detail"]
 
 
+def test_setup_status_reports_review_forced_at_the_top_level(tmp_vault, monkeypatch):
+    from loci import review_gate
+
+    assert api.setup_status()["review_forced"] is False
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "true")
+    assert api.setup_status()["review_forced"] is True
+
+
 def test_setup_status_flags_an_old_rule_that_blocks_automatic_saving(tmp_vault):
     (tmp_vault / "skills" / "loci-save.md").write_text(
         "## Rules\n\n"

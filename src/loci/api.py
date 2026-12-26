@@ -3084,6 +3084,8 @@ def setup_status() -> dict:
     The setup card and its text fallback render from this. `vault` says whether
     a vault is configured and where; `automatic_saving` and `ask_first` are the
     effective save policy (resolved the same way the review gate reads it);
+    `review_forced` is the global `review_before_save` force, surfaced top-level
+    so the Settings page can reflect it without parsing `automatic-saving`;
     `version` is the running Loci; `items` is the checklist the card shows.
 
     Three items Loci cannot determine on its own — the agent instructions live
@@ -3170,6 +3172,7 @@ def setup_status() -> dict:
         "vault": {"set": vault_set, "path": vault_path},
         "automatic_saving": automatic,
         "ask_first": ask_first,
+        "review_forced": review_forced,
         "version": app_version(),
         "items": items,
     }
