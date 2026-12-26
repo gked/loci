@@ -3269,6 +3269,54 @@ def lint_vault() -> dict:
 
 
 @_serialized
+def update_behavior(automatic_saving: bool, ask_first: Optional[list] = None) -> dict:
+    """
+    Write the user's save policy — vault/skills/behavior.yaml — setting
+    `automatic_saving` and `ask_first` to the given values while preserving the
+    user's `types:` overrides and any other top-level keys already in the file.
+    Creates the file when it is absent.
+
+    `ask_first` is None means "leave the existing list as it is"; a fresh file
+    then seeds the packaged default (["project"]). Pass [] to clear it.
+
+    Returns {path, automatic_saving, ask_first}.
+    """
+    vault_root = _vault_root()
+    p = vault_root / "skills" / "behavior.yaml"
+
+    data: dict = {}
+    if p.exists():
+        try:
+            loaded = yaml.safe_load(p.read_text(encoding="utf-8"))
+        except (OSError, yaml.YAMLError):
+            loaded = None
+        if isinstance(loaded, dict):
+            data = loaded
+
+    if not data:
+        data = {
+            "automatic_saving": bool(automatic_saving),
+            "ask_first": list(ask_first) if ask_first is not None else ["project"],
+            "types": {},
+        }
+    else:
+        data["automatic_saving"] = bool(automatic_saving)
+        if ask_first is not None:
+            data["ask_first"] = list(ask_first)
+        data.setdefault("types", {})
+
+    p.parent.mkdir(parents=True, exist_ok=True)
+    _before_write(p)
+    fs_retry.write_utf8(p, yaml.safe_dump(data, sort_keys=False, allow_unicode=True))
+    _record("Update behavior policy", p)
+    return {
+        "path": str(p),
+        "automatic_saving": data["automatic_saving"],
+        "ask_first": data.get("ask_first"),
+    }
+
+
+@_serialized
 def write_skill(content: str, skill: str = "loci-save", append: bool = False) -> str:
     """
     Write the user's additions for a skill — vault/skills/<skill>.md, the

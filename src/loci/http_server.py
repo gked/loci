@@ -672,6 +672,29 @@ def review_answer(
         raise HTTPException(status_code=500, detail=f"Could not apply the answer: {e}") from e
 
 
+class BehaviorUpdate(BaseModel):
+    automatic_saving: bool
+    ask_first: list[str] | None = None
+
+
+@app.post("/api/behavior")
+def behavior_update(
+    body: BehaviorUpdate,
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """Write the save policy — vault/skills/behavior.yaml — setting
+    `automatic_saving` and `ask_first` while preserving `types:` overrides.
+    Writes, so it takes the same origin and token check as /api/undo. The web
+    app is the user, so it needs no user_confirmed."""
+    _authorize_local_request(origin, x_loci_token, host)
+    try:
+        return vault_api.update_behavior(body.automatic_saving, body.ask_first)
+    except (OSError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+
+
 @app.get("/api/nodes/recent")
 def nodes_recent(
     days: int = Query(30),
