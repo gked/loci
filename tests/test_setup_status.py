@@ -5,6 +5,7 @@ Setup and settings: the read-only setup_status report, the settings write
 annotation on every MCP tool.
 """
 
+import pytest
 import yaml
 
 from loci import api, mcp_server as server
@@ -187,6 +188,16 @@ def test_update_behavior_can_clear_ask_first(tmp_vault):
     api.update_behavior(True, [])
     saved = yaml.safe_load((tmp_vault / "skills" / "behavior.yaml").read_text(encoding="utf-8"))
     assert saved["ask_first"] == []
+
+
+def test_update_behavior_refuses_an_unknown_ask_first_type(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    before = policy.read_text(encoding="utf-8")
+
+    with pytest.raises(ValueError, match="Valid types"):
+        api.update_behavior(True, ["not-a-type"])
+
+    assert policy.read_text(encoding="utf-8") == before
 
 
 def test_update_behavior_tool_refuses_without_user_confirmed(tmp_vault):
