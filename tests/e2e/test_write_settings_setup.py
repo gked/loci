@@ -313,6 +313,59 @@ def test_setup_adopts_an_existing_vault(unpinned_page, tmp_path):
     )
 
 
+def test_setup_requires_confirm_for_a_non_vault_non_empty_folder(unpinned_page, tmp_path):
+    """A folder that exists, is not a vault, and has files must not be written
+    into until the user confirms — "Set up" inspects it first and holds off."""
+    target = tmp_path / "not-a-vault"
+    target.mkdir()
+    (target / "notes.txt").write_text("keep me", encoding="utf-8")
+
+    unpinned_page.locator(RAIL_SETUP).click()
+    expect(unpinned_page.locator("[data-testid='setup-vault-input']")).to_be_visible()
+
+    unpinned_page.locator("[data-testid='setup-vault-input']").fill(str(target))
+    unpinned_page.locator("[data-testid='setup-action']").click()
+
+    confirm = unpinned_page.locator("[data-testid='setup-vault-confirm']")
+    expect(confirm).to_be_visible()
+    expect(unpinned_page.locator("[data-testid='setup-vault-inspect']")).to_have_attribute(
+        "data-state", "folder"
+    )
+    expect(confirm).to_contain_text("not a vault")
+    expect(unpinned_page.locator("[data-testid='setup-item'][data-id='vault']")).to_have_attribute(
+        "data-done", "todo"
+    )
+    assert not (target / "meta").exists()
+
+    unpinned_page.locator("[data-testid='setup-vault-confirm-yes']").click()
+
+    expect(unpinned_page.locator("[data-testid='setup-vault-kind']")).to_have_attribute(
+        "data-state", "folder"
+    )
+    assert (target / "meta").is_dir()
+    assert (target / "notes.txt").exists()
+
+
+def test_setup_cancel_leaves_a_non_vault_folder_untouched(unpinned_page, tmp_path):
+    """Cancelling the confirm writes nothing and keeps the vault item to-do."""
+    target = tmp_path / "keep-out"
+    target.mkdir()
+    (target / "photos").mkdir()
+
+    unpinned_page.locator(RAIL_SETUP).click()
+    unpinned_page.locator("[data-testid='setup-vault-input']").fill(str(target))
+    unpinned_page.locator("[data-testid='setup-action']").click()
+
+    expect(unpinned_page.locator("[data-testid='setup-vault-confirm']")).to_be_visible()
+    unpinned_page.locator("[data-testid='setup-vault-confirm-no']").click()
+
+    expect(unpinned_page.locator("[data-testid='setup-vault-confirm']")).to_have_count(0)
+    assert not (target / "meta").exists()
+    expect(unpinned_page.locator("[data-testid='setup-item'][data-id='vault']")).to_have_attribute(
+        "data-done", "todo"
+    )
+
+
 # ---------------------------------------------------------------------------
 # review_before_save is a global force the shared api_server deliberately leaves
 # unset. These tests start their own server with LOCI_REVIEW_BEFORE_SAVE=true so

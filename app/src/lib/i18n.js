@@ -214,6 +214,13 @@ const ru = {
     "Создайте запланированную задачу с текстом «Прочитайте навык Loci loci-daily и следуйте ему».",
   "Allow the write_vault tool in this app's permissions.":
     "Разрешите инструмент write_vault в настройках прав этого приложения.",
+  "This folder already has files.": "В этой папке уже есть файлы.",
+  "Set it up as a vault anyway?": "Всё равно настроить её как хранилище?",
+  "Confirm": "Подтвердить",
+  "No changes to save.": "Нет изменений для сохранения.",
+  "removed type": "удалённый тип",
+  "Dropped unknown ask-first type(s): {list}":
+    "Отброшены неизвестные типы «спрашивать сначала»: {list}",
 };
 
 export const MESSAGES = { "ru-RU": ru };

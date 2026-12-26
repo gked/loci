@@ -312,12 +312,19 @@ def _is_same_origin(origin: str, host: str | None) -> bool:
 
 
 def _authorize_local_request(
-    origin: str | None, token: str | None, host: str | None = None
+    origin: str | None, token: str | None, host: str | None = None, *, require_origin: bool = True
 ) -> None:
-    """Raise 403 unless the caller is this app's own frontend."""
-    if origin is None:
+    """Raise 403 unless the caller is this app's own frontend.
+
+    Browsers set Origin themselves on cross-origin requests and on non-GET
+    requests, but a same-origin GET carries no Origin header. Read-only GET
+    endpoints that are token-gated therefore pass `require_origin=False`: the
+    token alone is the gate, and a custom header cannot be set cross-origin
+    without a preflight the origin allowlist would refuse.
+    """
+    if require_origin and origin is None:
         raise HTTPException(status_code=403, detail="Missing Origin header")
-    if not _is_same_origin(origin, host) and origin.rstrip("/") not in _allowed_origins():
+    if origin is not None and not _is_same_origin(origin, host) and origin.rstrip("/") not in _allowed_origins():
         raise HTTPException(
             status_code=403, detail="Cross-origin requests are not allowed"
         )
@@ -706,11 +713,13 @@ def vault_inspect(
     x_loci_token: str | None = Header(None),
     host: str | None = Header(None),
 ):
-    """Describe a candidate vault directory — whether it exists and whether it
-    already holds a vault — without writing anything. Read-only, but it inspects
-    an arbitrary local path, so it takes the same origin and token check as the
-    write endpoints. The Setup page calls this before POST /api/vault-root."""
-    _authorize_local_request(origin, x_loci_token, host)
+    """Describe a candidate vault directory — whether it exists, whether it
+    already holds a vault, and whether it is empty — without writing anything.
+    Read-only, but it inspects an arbitrary local path, so it takes the same
+    token check as the write endpoints. A browser does not send Origin on a
+    same-origin GET, so Origin is not required here; the token alone gates it.
+    The Setup page calls this before POST /api/vault-root."""
+    _authorize_local_request(origin, x_loci_token, host, require_origin=False)
     try:
         return vault_api.inspect_vault_path(path)
     except ValueError as e:

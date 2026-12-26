@@ -191,6 +191,9 @@ style-driven markup, so text selectors break on every design pass.
 | `setup-vault-input` | `Setup.jsx` | the path input shown when no vault is set (or after "Change") |
 | `setup-vault-change` | `Setup.jsx` | re-opens the path input on a set vault item |
 | `setup-vault-note` | `Setup.jsx` | the "changing the vault location does not move existing notes" note |
+| `setup-vault-confirm` | `Setup.jsx` | the confirm prompt shown before writing into a non-vault, non-empty folder |
+| `setup-vault-inspect` | `Setup.jsx` | the folder-state line inside the confirm; `data-state` (`new`/`vault`/`folder`) |
+| `setup-vault-confirm-yes`, `setup-vault-confirm-no` | `Setup.jsx` | the confirm and cancel buttons in that prompt |
 | `setup-review-forced` | `Setup.jsx` | the automatic-saving detail when `review_before_save` overrides the file |
 | `setup-action` | `Setup.jsx` | runs "Set up" — sets the vault via `POST /api/vault-root` |
 | `setup-result`, `setup-vault-result` | `Setup.jsx` | the result of a vault set-up and the path it recorded |

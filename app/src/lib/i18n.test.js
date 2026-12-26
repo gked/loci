@@ -107,6 +107,12 @@ test("setup and settings strings are translated for display only", () => {
     "No rules block automatic saving.",
     "Save the agent-instructions text in this app's memory.",
     "Allow the write_vault tool in this app's permissions.",
+    "This folder already has files.",
+    "Set it up as a vault anyway?",
+    "Confirm",
+    "No changes to save.",
+    "removed type",
+    "Dropped unknown ask-first type(s): {list}",
   ]) {
     const ru = translate(en, "ru-RU");
     assert.notEqual(ru, en, `${en} must have a Russian entry`);

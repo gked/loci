@@ -219,6 +219,25 @@ export function getSetupStatus() {
   return request("/setup-status");
 }
 
+// Describe a candidate vault directory via GET /api/vault-inspect, without
+// writing anything: {exists, had_vault, empty}. Read-only, but it inspects an
+// arbitrary local path, so it sends the token header like the write endpoints.
+export async function inspectVault(path, fetchImpl = fetch) {
+  const res = await fetchImpl(`${BASE}/vault-inspect${qs({ path })}`, {
+    headers: { [TOKEN_HEADER]: getApiToken() },
+  });
+  if (!res.ok) {
+    let detail = `${res.status} ${res.statusText}`;
+    try {
+      detail = (await res.json()).detail || detail;
+    } catch {
+      // Keep the HTTP status when the response has no JSON error body.
+    }
+    throw new Error(detail);
+  }
+  return res.json();
+}
+
 // Point Loci at a vault directory via POST /api/vault-root. The server creates
 // or adopts the directory and returns {vault_root, created, configured_at}.
 export async function setVaultRoot(path, fetchImpl = fetch) {

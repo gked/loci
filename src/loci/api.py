@@ -3233,11 +3233,14 @@ def inspect_vault_path(path: str) -> dict:
     """
     Describe a candidate vault directory without writing anything.
 
-    Returns {"exists": bool, "had_vault": bool}: whether the folder already
-    exists, and whether it already holds a vault (a `meta/` dir or the
-    meta-version marker). Read-only — the web app calls this before POST
-    /api/vault-root so it can say what the folder is *before* creating or
-    adopting it. Raises ValueError on a path that cannot be used.
+    Returns {"exists": bool, "had_vault": bool, "empty": bool}: whether the
+    folder already exists, whether it already holds a vault (a `meta/` dir or
+    the meta-version marker), and whether it is empty. A missing folder counts
+    as empty, so the UI treats it as "new"; an existing non-vault folder that
+    is non-empty is what the UI asks the user to confirm before adopting.
+    Read-only — the web app calls this before POST /api/vault-root so it can say
+    what the folder is *before* creating or adopting it. Raises ValueError on a
+    path that cannot be used.
     """
     raw = (path or "").strip()
     if not raw:
@@ -3252,7 +3255,8 @@ def inspect_vault_path(path: str) -> dict:
         raise ValueError(f"{root} is not an absolute path. Ask for one starting with / or ~/.")
     exists = root.exists()
     had_vault = (root / "meta").is_dir() or (root / "meta" / VERSION_MARKER).exists()
-    return {"exists": exists, "had_vault": had_vault}
+    empty = not exists or (root.is_dir() and not any(root.iterdir()))
+    return {"exists": exists, "had_vault": had_vault, "empty": empty}
 
 
 def read_meta(file: str) -> str:

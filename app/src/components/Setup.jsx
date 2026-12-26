@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../lib/I18nProvider.jsx";
-import { getSetupStatus, setVaultRoot, updateBehavior, testLoci } from "../lib/api.js";
+import { getSetupStatus, setVaultRoot, updateBehavior, testLoci, inspectVault } from "../lib/api.js";
 import { HeaderStrip } from "./HeaderStrip.jsx";
 import { Meridian } from "./Meridian.jsx";
 import { Corners } from "./Corners.jsx";
@@ -30,6 +30,7 @@ export function Setup() {
   const [editingVault, setEditingVault] = useState(false);
   const [busy, setBusy] = useState(false);
   const [vaultResult, setVaultResult] = useState(null); // {vault_root, created, had_vault}
+  const [pendingVault, setPendingVault] = useState(false); // awaiting confirm: non-vault, non-empty folder
   const [setupError, setSetupError] = useState("");
   const [testState, setTestState] = useState("idle");    // idle | running | done | error
   const [testMessage, setTestMessage] = useState("");
@@ -74,26 +75,67 @@ export function Setup() {
     return t(item.detail);
   }
 
+  const needsVaultWrite = () => {
+    const vaultItem = items.find((i) => i.id === "vault");
+    return vaultItem && (vaultItem.done !== true || editingVault) && !skipped.has("vault");
+  };
+
+  // Set the vault (when needed) and turn automatic saving back on (when it is
+  // off). Turning automatic saving on sends no `ask_first`: after a folder
+  // change the stale list captured at page load belongs to the *old* vault, and
+  // omitting it makes the new vault keep its own list.
+  const applySetup = async () => {
+    if (needsVaultWrite()) {
+      setVaultResult(await setVaultRoot(vaultPath));
+      setEditingVault(false);
+    }
+    if (status?.automatic_saving === false && !skipped.has("automatic-saving")) {
+      await updateBehavior({ automatic_saving: true });
+    }
+  };
+
   const runSetup = async () => {
     if (busy) return;
     setBusy(true);
     setSetupError("");
     setVaultResult(null);
+    setPendingVault(false);
     try {
-      const vaultItem = items.find((i) => i.id === "vault");
-      if (vaultItem && (vaultItem.done !== true || editingVault) && !skipped.has("vault")) {
-        setVaultResult(await setVaultRoot(vaultPath));
-        setEditingVault(false);
+      if (needsVaultWrite()) {
+        // Inspect before writing so the app can say what the folder is, and
+        // refuse to write into a non-vault, non-empty folder without a confirm.
+        const inspect = await inspectVault(vaultPath);
+        if (inspect.exists && !inspect.had_vault && !inspect.empty) {
+          setPendingVault(true);
+          return;
+        }
       }
-      if (status?.automatic_saving === false && !skipped.has("automatic-saving")) {
-        await updateBehavior({ automatic_saving: true, ask_first: askFirst });
-      }
+      await applySetup();
       queryClient.invalidateQueries({ queryKey: ["setup-status"] });
     } catch (e) {
       setSetupError(e.message);
     } finally {
       setBusy(false);
     }
+  };
+
+  const confirmVault = async () => {
+    if (busy) return;
+    setBusy(true);
+    setSetupError("");
+    try {
+      setPendingVault(false);
+      await applySetup();
+      queryClient.invalidateQueries({ queryKey: ["setup-status"] });
+    } catch (e) {
+      setSetupError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cancelVault = () => {
+    setPendingVault(false);
   };
 
   const runTest = async () => {
@@ -166,7 +208,10 @@ export function Setup() {
                           data-testid="setup-vault-input"
                           className="t-input"
                           value={vaultPath}
-                          onChange={(e) => setVaultPath(e.target.value)}
+                          onChange={(e) => {
+                            setVaultPath(e.target.value);
+                            setPendingVault(false);
+                          }}
                           placeholder={t("Absolute path, e.g. ~/loci/vault")}
                           aria-label={t("Vault path")}
                           style={{ fontSize: 14, padding: "6px 8px", marginTop: 4, width: "100%" }}
@@ -174,6 +219,39 @@ export function Setup() {
                         <div data-testid="setup-vault-note" style={{ marginTop: 6 }}>
                           {t("Changing the vault location does not move existing notes.")}
                         </div>
+                        {pendingVault && (
+                          <div data-testid="setup-vault-confirm" style={{
+                            marginTop: 10, padding: "10px 12px",
+                            border: "1px solid var(--t-rule)", maxWidth: 640,
+                            display: "flex", flexDirection: "column", gap: 6,
+                          }}>
+                            <div data-testid="setup-vault-inspect" data-state="folder" className="tel">
+                              {t("Folder exists (not a vault)")}
+                            </div>
+                            <div className="tel">{t("This folder already has files.")}</div>
+                            <div className="tel">{t("Set it up as a vault anyway?")}</div>
+                            <div style={{ display: "flex", gap: 10, marginTop: 4 }}>
+                              <button
+                                data-testid="setup-vault-confirm-yes"
+                                onClick={confirmVault}
+                                disabled={busy}
+                                className="t-btn solid"
+                                style={{ padding: "6px 14px", fontSize: 12 }}
+                              >
+                                {t("Confirm")}
+                              </button>
+                              <button
+                                data-testid="setup-vault-confirm-no"
+                                onClick={cancelVault}
+                                disabled={busy}
+                                className="t-btn"
+                                style={{ padding: "6px 14px", fontSize: 12 }}
+                              >
+                                {t("cancel")}
+                              </button>
+                            </div>
+                          </div>
+                        )}
                       </>
                     ) : (
                       <>
