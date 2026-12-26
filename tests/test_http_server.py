@@ -850,3 +850,54 @@ class TestBehaviorEndpoint:
         )
         assert response.status_code == 403
         assert policy.read_text(encoding="utf-8") == before
+
+
+class TestSetupStatusEndpoint:
+    """GET /api/setup-status hands the Setup and Settings pages the checklist."""
+
+    def test_reports_the_checklist(self, client, tmp_vault):
+        response = client.get("/api/setup-status")
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["vault"] == {"set": True, "path": str(tmp_vault)}
+        assert body["automatic_saving"] is True
+        assert body["ask_first"] == ["project"]
+        assert [item["id"] for item in body["items"]] == [
+            "vault",
+            "automatic-saving",
+            "agent-instructions",
+            "daily-summary",
+            "app-permission",
+        ]
+
+    def test_reports_an_unset_vault(self, client, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        body = client.get("/api/setup-status").json()
+        assert body["vault"] == {"set": False, "path": None}
+
+
+class TestSelfTestEndpoint:
+    """POST /api/test saves, reads and removes a throwaway note, taking the same
+    origin and token check as the other mutating endpoints."""
+
+    HEADERS = {"Origin": "http://localhost:5173", "X-Loci-Token": TOKEN}
+
+    def test_saves_finds_and_removes_the_note(self, client, tmp_vault):
+        response = client.post("/api/test", headers=self.HEADERS)
+
+        assert response.status_code == 200
+        body = response.json()
+        assert body["ok"] is True
+        assert body["found"] is True
+        assert body["removed"] is True
+        # The note is gone: reading its uid back fails, and no file carries it.
+        with pytest.raises(FileNotFoundError):
+            vault_api.get(body["saved"])
+        assert not list(tmp_vault.glob("loci-setup-check*.md"))
+
+    def test_without_a_token_writes_nothing(self, client, tmp_vault):
+        before = {p.name for p in tmp_vault.glob("*.md")}
+        response = client.post("/api/test", headers={"Origin": "http://localhost:5173"})
+        assert response.status_code == 403
+        assert {p.name for p in tmp_vault.glob("*.md")} == before
