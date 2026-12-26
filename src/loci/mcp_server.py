@@ -838,6 +838,48 @@ def setup_status() -> dict:
     return vault.setup_status()
 
 
+# The throwaway note test_loci writes and removes, so a self-test that leaks is
+# visible as such rather than mistaken for a real note.
+_TEST_NOTE_TITLE = "Loci setup check"
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def test_loci() -> dict:
+    """
+    Run the "Test Loci" self-check: save a throwaway note, find it, remove it.
+
+    Returns {saved, found, removed}: `saved` is the throwaway note's uid, `found`
+    is whether it could be read back, and `removed` is True once it is gone. A
+    failing check returns {error} and still removes the note, so it never leaves
+    a note behind.
+    """
+    uid = None
+    try:
+        saved = vault.save(
+            type="document",
+            title=_TEST_NOTE_TITLE,
+            body="Written and removed by the Loci setup check.",
+            extra_fields={"status": "draft", "subtype": "note"},
+        )
+        uid = saved.get("uid") if isinstance(saved, dict) else None
+        if not uid:
+            raise ValueError("the write returned no uid")
+        found = bool(vault.get(uid))
+    except Exception as e:
+        if uid:
+            try:
+                vault.delete(uid)
+            except Exception:  # pragma: no cover - best-effort cleanup
+                pass
+        return {"error": str(e)}
+    try:
+        vault.delete(uid)
+    except Exception as e:
+        return {"error": f"The self-test could not remove its note: {e}"}
+    return {"saved": uid, "found": found, "removed": True}
+
+
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 def record_daily_run(iso: str = None) -> dict:
     """
