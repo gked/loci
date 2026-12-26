@@ -744,6 +744,42 @@ def test_apply_stored_edits_ask_first_target_is_unapplied(tmp_vault):
     assert fm["needs_user_review"][0]["edit"] == {"entity": "New Project"}
 
 
+def test_apply_stored_edits_ask_first_target_links_to_an_existing_node(tmp_vault):
+    """An ask-first target (project) is still linked when the typed name matches
+    an existing project: the link re-points to it, and no new node is created."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    # The note links to a project the user rejected; they typed a DIFFERENT
+    # project's name, and that project already exists.
+    (tmp_vault / "project-rejected.md").write_text(_project_node("33330000", "Some Project"), encoding="utf-8")
+    (tmp_vault / "project-existing.md").write_text(_project_node("33330001", "Other Project"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "33330000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "33330000", "reason": "which project?", "added": "2026-01-07", "edit": {"entity": "Other Project"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+
+    # No new project was made: "Other Project" is still the same existing node.
+    others = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "Other Project"
+    ]
+    assert [fm["uid"] for fm in others] == ["33330001"]
+
+    fm, _ = load_frontmatter((tmp_vault / "note-aaaa0001.md").read_text(encoding="utf-8"))
+    assert [r["uid"] for r in fm["relations"]] == ["33330001"]
+    assert not fm.get("needs_user_review")
+
+
 def test_apply_stored_edits_person_target_makes_a_person(tmp_vault):
     """A relation whose target is a person entity creates (or reuses) a person,
     subtype person — not a hardcoded person when the target is something else."""

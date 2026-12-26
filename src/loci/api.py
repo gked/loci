@@ -2848,10 +2848,12 @@ def apply_stored_edits() -> dict:
 
       * ``{"entity": <name>}`` (relation "Someone else" / "Another <type>"):
         grouped by normalized name AND by the item's target uid. For each group
-        a node of the TARGET's kind (type and subtype) with that name is reused,
-        or ONE such node is created — never one per note, and never a hardcoded
-        person. A target whose kind is ask-first (e.g. `project`) or cannot be
-        built safely is NOT created: the entries are returned under `unapplied`
+        an existing node of the TARGET's kind (type and subtype) with that name
+        is reused first — even when the kind is ask-first, because linking to an
+        existing node needs no creation. Only when none exists is ONE such node
+        created, and then never one per note and never a hardcoded person: a
+        target whose kind is ask-first (e.g. `project`) or cannot be built
+        safely is NOT created, and the entries are returned under `unapplied`
         with their review items intact, so the user decides. A name that matches
         more than one existing node of that kind is likewise returned under
         `unapplied` rather than picking one and clearing the mark. Every note in
@@ -2910,12 +2912,8 @@ def apply_stored_edits() -> dict:
         name = group["name"]
         target_uid = group["target_uid"]
         target_type, target_subtype = _target_note_kind(target_uid)
-        if not target_type or not behavior_rules.save_is_automatic(target_type, target_subtype or None):
-            reason = (
-                "the target note could not be read, so its kind is unknown"
-                if not target_type
-                else f"{target_type} is an ask-first kind, so Loci does not create it without asking"
-            )
+        if not target_type:
+            reason = "the target note could not be read, so its kind is unknown"
             for note in group["notes"]:
                 unapplied.append({
                     "uid": note["uid"], "item": note["item"], "edit": {"entity": name}, "reason": reason,
@@ -2927,6 +2925,9 @@ def apply_stored_edits() -> dict:
         # name is the very node this group's user rejected, resolve again
         # excluding it (which either finds a different node or creates a new one).
         if entity_uid is None or entity_uid == target_uid:
+            # Search for an existing node FIRST, whatever the kind: an exact
+            # match is a link to a node that already exists, which needs no
+            # creation and so no ask-first permission.
             try:
                 entity_uid = _existing_entity_uid(name, target_type, target_subtype, exclude_uid=target_uid)
             except _AmbiguousEntityName:
@@ -2937,6 +2938,16 @@ def apply_stored_edits() -> dict:
                     })
                 continue
             if entity_uid is None:
+                # No existing node to link to: creation is needed, and an
+                # ask-first kind (or one that cannot be built safely) is not
+                # created without asking.
+                if not behavior_rules.save_is_automatic(target_type, target_subtype or None):
+                    for note in group["notes"]:
+                        unapplied.append({
+                            "uid": note["uid"], "item": note["item"], "edit": {"entity": name},
+                            "reason": f"{target_type} is an ask-first kind, so Loci does not create it without asking",
+                        })
+                    continue
                 built = _build_entity_file(name, target_type, target_subtype)
                 if built is None:
                     for note in group["notes"]:
