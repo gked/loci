@@ -177,8 +177,10 @@ style-driven markup, so text selectors break on every design pass.
 | `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit" confirmation |
 | `review-error`, `review-empty`, `review-more` | `ReviewList.jsx` | the list-level fetch error; the empty state; the pagination "more" button |
 | `settings-page` | `Settings.jsx` | — |
-| `settings-automatic-toggle` | `Settings.jsx` | a checkbox: `automatic_saving`; checked on/off mirrors the policy |
-| `settings-ask-first-input` | `Settings.jsx` | comma-separated `ask_first` type list |
+| `settings-automatic-toggle` | `Settings.jsx` | a checkbox: `automatic_saving`; unchecked + disabled when `review_forced` is true |
+| `settings-review-forced` | `Settings.jsx` | the banner shown when the global `review_before_save` force is on |
+| `settings-ask-first` | `Settings.jsx` | the "Ask first" checkbox list (one per registry type) |
+| `settings-ask-first-option` | `Settings.jsx` | one checkbox per type name; `data-type`, checked mirrors `ask_first` |
 | `settings-save` | `Settings.jsx` | writes via `POST /api/behavior` |
 | `settings-error`, `settings-notice` | `Settings.jsx` | the server's refusal; the "policy saved" confirmation |
 | `setup-page` | `Setup.jsx` | — |
@@ -186,11 +188,13 @@ style-driven markup, so text selectors break on every design pass.
 | `setup-item` | `Setup.jsx` | one per checklist item; `data-id` (vault/automatic-saving/old-rules/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`todo`/`instruction`) |
 | `setup-item-label`, `setup-item-detail` | `Setup.jsx` | the item's label and its value or instruction |
 | `setup-item-remove` | `Setup.jsx` | removes an item before "Set up"; `data-id` |
-| `setup-vault-input` | `Setup.jsx` | the path input shown when no vault is set |
+| `setup-vault-input` | `Setup.jsx` | the path input shown when no vault is set (or after "Change") |
+| `setup-vault-change` | `Setup.jsx` | re-opens the path input on a set vault item |
 | `setup-vault-note` | `Setup.jsx` | the "changing the vault location does not move existing notes" note |
+| `setup-review-forced` | `Setup.jsx` | the automatic-saving detail when `review_before_save` overrides the file |
 | `setup-action` | `Setup.jsx` | runs "Set up" — sets the vault via `POST /api/vault-root` |
 | `setup-result`, `setup-vault-result` | `Setup.jsx` | the result of a vault set-up and the path it recorded |
-| `setup-vault-kind` | `Setup.jsx` | whether the folder was created or adopted; `data-state` (`new`/`existing`) |
+| `setup-vault-kind` | `Setup.jsx` | whether the folder was created, was already a vault, or exists as a plain folder; `data-state` (`new`/`vault`/`folder`) |
 | `setup-error` | `Setup.jsx` | the server's refusal (e.g. a relative or unusable path) |
 | `test-loci` | `Setup.jsx` | runs `POST /api/test` (save → read → delete) |
 | `test-loci-result` | `Setup.jsx` | the outcome; `data-state` (`running`/`done`/`error`) |
