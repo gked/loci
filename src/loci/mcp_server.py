@@ -940,6 +940,49 @@ def fix_duplicate_uid(path: str, user_confirmed: bool = False) -> dict:
 
 @mcp.tool()
 @requires_vault
+def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> dict:
+    """
+    Remove one review item from a note's needs_user_review list, as a single
+    recorded change (history_vault shows it; undo_last_vault_change undoes it).
+
+    `item` is a dict identifying the item to remove, in the same shape a note's
+    needs_user_review list holds (keys such as `item`, `uid`, `reason`,
+    `added`). The resolver matches by VALUE, not position: it canonicalizes the
+    passed item to a key (item kind, uid, reason, date-only `added`) and removes
+    the first stored item whose key matches. `added` is compared by date only
+    (`str(value)[:10]`), so time and timezone are ignored. Pass the item exactly
+    as the note stores it (or re-read the note first); a no-match refuses with
+    an error telling you to re-read the note.
+
+    This is the canonical resolver for the review field: later tools call it once
+    the user has acted on an item — accepted a suggested relation, resolved a
+    duplicate, completed a task, or reviewed a node. It removes exactly one item
+    and deletes the needs_user_review field entirely when the list becomes empty.
+
+    Ask the user first, every time: removing the item changes the note. Show them
+    the item, then call this with `user_confirmed=true` only after they said yes.
+    Without it nothing is written and an error says why.
+
+    Args:
+        path: 8-character hex UID (e.g. "0b74b77c"), absolute path, or path
+              relative to vault_root (e.g. "notes/my-note.md"). Prefer the UID.
+        item: Dict identifying the item to remove, matching a stored item by
+              value (item kind, uid, reason, and date-only `added`).
+        user_confirmed: Must be true. Callers refuse without it.
+
+    Returns {path, uid, removed, remaining, commit} or {error}.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Show them the review item, then call again "
+                         "with user_confirmed=true once they agree. Nothing was changed."}
+    try:
+        return vault.resolve_review_item(path, item, user_confirmed=True)
+    except (OSError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool()
+@requires_vault
 def list_vault(type: str = None) -> dict:
     """
     List items in a vault type folder. Omit type to list all folders.
@@ -1210,7 +1253,7 @@ def query_neighbors(uid: str) -> list[dict]:
     """
     Return the direct neighbors of a vault node — one hop only.
     Includes both outgoing and incoming edges with their relation type and direction.
-    Each entry: {uid, title, type, rel_type, direction} where direction is 'in' or 'out'.
+    Each entry: {uid, title, type, rel_type, direction, needs_review} where direction is 'in' or 'out'.
     """
     graph.get(vault._vault_root())
     return graph.neighbors(uid)
@@ -1256,6 +1299,7 @@ def find_nodes(
     language: str = None,
     has_asset: bool = None,
     has_asset_scheme: str = None,
+    needs_review: bool = None,
 ) -> list[dict]:
     """
     Find vault nodes matching any combination of filters. At least one should be provided.
@@ -1280,6 +1324,8 @@ def find_nodes(
         has_asset: True to return only nodes with an asset; False for nodes without
         has_asset_scheme: scheme name (e.g. "google-drive") — return only nodes
                           with a has_asset location using that scheme (case-insensitive)
+        needs_review: True to return only nodes with a non-empty needs_user_review
+                      list; False for nodes whose list is empty or absent
     """
     graph.get(vault._vault_root())
     return graph.find(
@@ -1296,6 +1342,7 @@ def find_nodes(
         language=language,
         has_asset=has_asset,
         has_asset_scheme=has_asset_scheme,
+        needs_review=needs_review,
     )
 
 

@@ -16,7 +16,8 @@ import io
 import logging
 import re
 import sys
-from datetime import datetime
+from collections import Counter
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -33,11 +34,12 @@ from loci.tools.write_file import (
     find_uid,
     validate_required_fields,
     UID_RE,
+    serialize_frontmatter,
 )
 from loci.tools.scheme_registry import get_scheme_registry, has_asset_issues
 from loci.tools.type_registry import get_registry
 from loci.tools.relation_registry import get_relation_registry
-from loci.tools.frontmatter import load_frontmatter, split_frontmatter
+from loci.tools.frontmatter import json_safe, load_frontmatter, split_frontmatter
 from loci.tools import nx_graph as graph
 from loci.tools import tag_hygiene
 from loci.tools import fs_retry, node_merge, vault_history
@@ -110,6 +112,65 @@ def _frontmatter_uid(p: Path):
         return None
     fm, _ = load_frontmatter(raw)
     return fm.get("uid") if fm else None
+
+
+def _current_review_items(p: Path) -> list:
+    """The note's current needs_user_review items, or [] when absent or
+    unreadable. Every mapping is protected: a single mapping is returned as a
+    one-item list, and a list returns only its mapping elements — non-mapping
+    elements are ignored. A value that holds no mapping (None, a string, a bool,
+    or a list of non-mappings) yields [] so the patch drop guard has nothing to
+    protect and the repair path can replace it."""
+    try:
+        fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
+    except OSError:
+        return []
+    value = (fm or {}).get("needs_user_review")
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _validate_review_shape(value) -> None:
+    """Raise ValueError when `value` is neither None nor a list of mappings.
+
+    Enforced on every write path (save and patch) so a malformed value can
+    never reach the graph, whose reader iterates the field as a list of items.
+    """
+    if value is None:
+        return
+    if not isinstance(value, list):
+        raise ValueError(
+            "needs_user_review must be a list of review-item mappings; "
+            f"got {type(value).__name__}. Nothing was changed."
+        )
+    if any(not isinstance(item, dict) for item in value):
+        raise ValueError(
+            "needs_user_review must be a list of review-item mappings; "
+            "every element must be a mapping. Nothing was changed."
+        )
+
+
+def _review_item_key(item) -> tuple:
+    """A hashable canonical key for one review item, shared by the patch drop
+    guard and `resolve_review_item`.
+
+    `added` is normalized to its date-only form with `str(value)[:10]`, so
+    ``2026-12-23``, ``2026-12-23T10:00:00Z``, ``2026-12-23T10:00:00+00:00`` and
+    a parsed date/datetime all compare equal — time and timezone are ignored.
+    A non-mapping item keys as its own repr, so it never matches a mapping."""
+    if not isinstance(item, dict):
+        return (str(item),)
+    uid = item.get("uid")
+    added = item.get("added")
+    return (
+        str(item.get("item")),
+        str(uid) if uid else None,
+        str(item.get("reason")),
+        str(added)[:10] if added is not None else None,
+    )
 
 
 def _resolve_vault_path(path: str) -> Path:
@@ -208,6 +269,7 @@ def save(
     Only source_url takes part in the URL check. `references` are pages the
     item cites, and citing a bookmarked page is not saving it twice.
     """
+    _validate_review_shape((extra_fields or {}).get("needs_user_review"))
     source_url = (extra_fields or {}).get("source_url")
     if not allow_duplicate:
         # Validate the type first so a bad type is reported as such rather
@@ -250,6 +312,7 @@ def save(
             state="active",
             source_url=str((extra_fields or {}).get("source_url") or ""),
             subtype=str((extra_fields or {}).get("subtype") or ""),
+            needs_user_review=(extra_fields or {}).get("needs_user_review") or [],
             path=result["path"],
         )
         graph.index_edges(result["uid"], relations or [])
@@ -287,6 +350,11 @@ def propose_save(
     errors: list[str] = []
     warnings: list[str] = []
     extra = dict(extra_fields or {})
+
+    try:
+        _validate_review_shape(extra.get("needs_user_review"))
+    except ValueError as exc:
+        errors.append(str(exc))
 
     # 'body' is not a frontmatter field; write_item reroutes it, so the draft says where it lands.
     if "body" in extra:
@@ -499,6 +567,32 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
     Returns {uid, path, type, title}.
     """
     p = _resolve_vault_path(path)
+    if "needs_user_review" in (updates or {}):
+        proposed = updates.get("needs_user_review")
+        _validate_review_shape(proposed)
+        if proposed is None:
+            proposed = []
+        # Review items are removed only through resolve_review_item, so a patch
+        # that would drop one or more of them is refused here — even a same-length
+        # replacement. Compare as multisets of date-normalized keys so a proposal
+        # that keeps every current item (and may add more) passes, while one that
+        # loses any current item is refused.
+        #
+        # The guard reads the note's *current* value through _current_review_items,
+        # which returns [] unless it is a well-formed list of mappings. A malformed
+        # current value (a mapping, string, bool, or list of non-mappings) has no
+        # items to protect, so the guard is skipped and the patch repairs it with
+        # the proposed valid list.
+        current = _current_review_items(p)
+        current_counts = Counter(_review_item_key(i) for i in current)
+        proposed_counts = Counter(_review_item_key(i) for i in proposed)
+        dropped = current_counts - proposed_counts
+        if dropped:
+            raise ValueError(
+                "patch_vault cannot remove needs_user_review items: this patch would "
+                f"drop {sum(dropped.values())} review item(s). "
+                "Call resolve_review_item to remove one item at a time."
+            )
     _before_write(p)
     index = _name_index()   # before the write: see _name_index. The merged tags are checked,
                             # so a patch that only sets the subtype still wants the index.
@@ -517,6 +611,7 @@ def patch(path: str, updates: dict, body: str = None) -> dict:
             subtype=result.get("subtype", ""),
             aliases=result.get("aliases", []),
             language=result.get("language", ""),
+            needs_user_review=result.get("needs_user_review") or [],
             path=str(p),
         )
         graph.index_edges(result["uid"], result.get("relations", []))
@@ -1059,6 +1154,7 @@ def save_asset(
         summary=summary or "",
         state="active",
         subtype=effective_subtype,
+        needs_user_review=[],
         path=result["path"],
     )
     graph.index_edges(uid, relations or [])
@@ -1591,6 +1687,91 @@ def resolve_conflicted_copy(copy: str, choices: list = None, token: str = None) 
     return node_merge.resolve(_vault_root(), copy, choices, token)
 
 
+@_serialized
+def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> dict:
+    """
+    Remove one review item from a note's `needs_user_review` list, as a single
+    recorded change (history_vault shows it; undo_last_vault_change undoes it).
+
+    `item` is a dict identifying the item to remove, in the same shape a note's
+    `needs_user_review` list holds (keys such as `item`, `uid`, `reason`,
+    `added`). The resolver matches by VALUE, not position: it canonicalizes the
+    passed item to a key — (item kind, uid, reason, date-only `added`) — and
+    removes the first stored item whose key equals it. `added` is compared by
+    date only (`str(value)[:10]`), so time and timezone are ignored; pass the
+    item exactly as the note stores it (or re-read the note first), and a
+    no-match refuses with a prompt to re-read.
+
+    This is the canonical resolver for the review field: later PRs call it once
+    the user has acted on an item — accepted a suggested relation, resolved a
+    duplicate, completed a task, or reviewed a node. It removes exactly one
+    item and deletes the `needs_user_review` field entirely when the list
+    becomes empty.
+
+    Raises ValueError unless user_confirmed=True (nothing is written without the
+    user's yes), when the stored `needs_user_review` is not a list, or when no
+    stored item matches `item`. Raises FileNotFoundError when there is no such
+    note. Returns {path, uid, removed, remaining, commit}.
+    """
+    if not user_confirmed:
+        raise ValueError(
+            "Ask the user first. Show them the review item, then call again "
+            "with user_confirmed=True once they agree. Nothing was changed."
+        )
+    p = _resolve_vault_path(path)
+    if not p.exists():
+        raise FileNotFoundError(f"Vault file not found: {p}")
+    if p.is_dir():
+        raise ValueError(f"{p.name} is a folder, not a note; nothing was changed.")
+    text = p.read_text(encoding="utf-8")
+    fm, body = load_frontmatter(text)
+    if fm is None:
+        raise ValueError(
+            f"{p.name} has no readable frontmatter (it is missing, not closed, "
+            "not valid YAML, or not a mapping); nothing was changed."
+        )
+    uid = str(fm.get("uid") or "")
+    stored = fm.get("needs_user_review")
+    if stored is None:
+        items = []
+    elif isinstance(stored, list):
+        items = list(stored)
+    else:
+        raise ValueError(
+            f"{p.name}'s needs_user_review is not a list (it is a "
+            f"{type(stored).__name__}); nothing was changed."
+        )
+    target = _review_item_key(item)
+    for position, candidate in enumerate(items):
+        if _review_item_key(candidate) == target:
+            removed = items.pop(position)
+            break
+    else:
+        raise ValueError(
+            "No stored review item matches the item you passed. Re-read the note "
+            "and pass the item exactly as it is stored. Nothing was changed."
+        )
+    if items:
+        # Normalize any date/datetime an unquoted `added` parsed into, so the
+        # items written back serialize cleanly (and to strings, not date objects).
+        fm["needs_user_review"] = json_safe(items)
+    else:
+        fm.pop("needs_user_review", None)
+    fm["updated_at"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # yaml.safe_load converts datetime strings to Python datetime objects; convert
+    # them back to strings so yaml.dump preserves the canonical format (see patch_item).
+    for key, val in fm.items():
+        if isinstance(val, datetime):
+            fm[key] = val.strftime("%Y-%m-%dT%H:%M:%SZ")
+    content = serialize_frontmatter(fm) + "\n" + body.lstrip("\n")
+    out = {"path": str(p), "uid": uid, "removed": json_safe(removed), "remaining": len(items)}
+    _before_write(p)
+    _apply_files({p: content.encode("utf-8")},
+                 f"Resolve review item on {p.name}", out)
+    _reindex_quietly(p)
+    return out
+
+
 def app_version() -> str:
     """
     The installed distribution's version.
@@ -1979,6 +2160,7 @@ def _reindex_from_file(p: Path) -> None:
         subtype=fm.get("subtype", ""),
         aliases=fm.get("aliases", []),
         language=fm.get("language", ""),
+        needs_user_review=fm.get("needs_user_review") or [],
         path=str(p),
     )
     graph.index_edges(str(uid), fm.get("relations", []))

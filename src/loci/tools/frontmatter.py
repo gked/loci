@@ -11,6 +11,8 @@ opaque "found unexpected end of stream". Only a line that is exactly `---`
 closes the block, so that is what we match.
 """
 
+from datetime import date, datetime
+
 import yaml
 from typing import Optional
 
@@ -74,3 +76,20 @@ def uid_rank(fm: dict, path) -> tuple:
     `created_at` wins, then the file name, then the full path, so the graph and
     the uid lookup always agree, even for a copy with an identical header."""
     return (str(fm.get("created_at") or "~"), path.name, str(path))
+
+
+def json_safe(v):
+    """Return a JSON-serializable copy of `v`.
+
+    yaml.safe_load parses an unquoted `added: 2026-12-23` as a datetime.date,
+    which a JSON serializer (FastMCP's, say) cannot emit. Convert date/datetime
+    values to their ISO strings and recurse through dicts and lists so the result
+    round-trips through json.dumps.
+    """
+    if isinstance(v, (datetime, date)):
+        return v.isoformat()
+    if isinstance(v, dict):
+        return {key: json_safe(val) for key, val in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [json_safe(item) for item in v]
+    return v

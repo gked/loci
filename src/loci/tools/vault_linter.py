@@ -193,6 +193,9 @@ def lint_file(
     for severity, code, message in has_asset_issues(fm.get("has_asset"), scheme_registry):
         issues.append(LintIssue(name, severity, code, message))
 
+    # needs_user_review — shape check for the review field
+    issues.extend(_lint_needs_user_review(name, fm.get("needs_user_review")))
+
     return issues
 
 
@@ -307,6 +310,46 @@ def lint_vault(vault_root: Path) -> dict:
 def _is_ignorable(name: str) -> bool:
     """Hidden files and the editor and sync leftovers history already ignores."""
     return name.startswith(".") or name.endswith(("~", ".tmp", ".swp"))
+
+
+def _lint_needs_user_review(name: str, value) -> list[LintIssue]:
+    """Shape-check the `needs_user_review` field.
+
+    The field is a list of review items; each item is a mapping:
+      {item: relation|duplicate|task|node, uid?, reason, added}
+    `uid` is required (8-char hex) for `relation` and `duplicate` items and
+    absent for `task` and `node`. Structural violations are errors; a missing
+    `reason` or `added` is a warning. An absent field is not an issue.
+    """
+    if value is None:
+        return []
+    issues: list[LintIssue] = []
+    if not isinstance(value, list):
+        issues.append(LintIssue(name, "error", "invalid-review-field",
+            "'needs_user_review' must be a list of review items, not a single value"))
+        return issues
+    for i, entry in enumerate(value):
+        if not isinstance(entry, dict):
+            issues.append(LintIssue(name, "error", "invalid-review-item",
+                f"needs_user_review[{i}] is not a mapping"))
+            continue
+        item_kind = entry.get("item")
+        if item_kind not in ("relation", "duplicate", "task", "node"):
+            issues.append(LintIssue(name, "error", "invalid-review-kind",
+                f"needs_user_review[{i}] has invalid 'item' value {item_kind!r}; "
+                "expected one of: relation, duplicate, task, node"))
+        if item_kind in ("relation", "duplicate"):
+            uid = entry.get("uid")
+            if not uid or not UID_RE.match(str(uid)):
+                issues.append(LintIssue(name, "error", "invalid-review-uid",
+                    f"needs_user_review[{i}] ({item_kind}) needs an 8-hex 'uid'"))
+        if not entry.get("reason"):
+            issues.append(LintIssue(name, "warning", "missing-review-reason",
+                f"needs_user_review[{i}] has no 'reason'"))
+        if not entry.get("added"):
+            issues.append(LintIssue(name, "warning", "missing-review-added",
+                f"needs_user_review[{i}] has no 'added' date"))
+    return issues
 
 
 def _lint_tags(parsed: list[tuple[str, dict]]) -> list[LintIssue]:

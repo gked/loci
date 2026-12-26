@@ -31,7 +31,7 @@ from loci.tools.vault_init import NON_NODE_DIRS, NOT_CONFIGURED_MESSAGE, load_co
 from loci.tools.type_registry import get_registry
 from loci.tools.relation_registry import get_relation_registry
 from loci.tools.scheme_registry import get_scheme_registry, has_asset_issues
-from loci.tools.frontmatter import load_frontmatter, split_frontmatter, uid_rank
+from loci.tools.frontmatter import json_safe, load_frontmatter, split_frontmatter, uid_rank
 from loci.tools.node_merge import is_conflicted_copy
 from loci.tools.vault_files import is_appledouble
 from loci.tools.tag_hygiene import as_tag_list
@@ -512,6 +512,7 @@ def patch_item(path: str, updates: dict, body: str = None) -> dict:
         "subtype": fm.get("subtype") or "",
         "aliases": fm.get("aliases") or [],
         "language": fm.get("language") or "",
+        "needs_user_review": json_safe(fm.get("needs_user_review") or []),
     }
     if relation_warnings:
         result["relation_warnings"] = relation_warnings
