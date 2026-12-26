@@ -3342,6 +3342,15 @@ def update_behavior(automatic_saving: bool, ask_first: Optional[list] = None) ->
     vault_root = _vault_root()
     p = vault_root / "skills" / "behavior.yaml"
 
+    if ask_first is not None:
+        valid = get_registry(vault_root).type_names()
+        unknown = sorted({str(t) for t in ask_first if str(t) not in valid})
+        if unknown:
+            raise ValueError(
+                f"Unknown ask-first type(s): {', '.join(unknown)}. "
+                f"Valid types: {', '.join(sorted(valid))}."
+            )
+
     data: dict = {}
     if p.exists():
         try:
