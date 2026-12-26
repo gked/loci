@@ -897,16 +897,23 @@ def apply_stored_edits() -> dict:
     the user typed in the web app and stored for the daily run to apply.
     Applies them correctly, as ONE commit per edit group:
 
-      * relation "Someone else" ({"entity": name}): reuse the existing entity
-        node with that name, or create ONE entity node (type entity, subtype
-        person) — never one per note — then re-point each note's relation edge
-        that pointed at the old uid to that entity and resolve the review item.
+      * relation "Someone else" ({"entity": name}): reuse the existing node of
+        the TARGET's kind (its type and subtype) with that name — never the node
+        the user rejected — or create ONE such node, never one per note, then
+        re-point each note's relation edge that pointed at the old uid to that
+        node and resolve the review item.
       * node "Change type" ({"type": X}): patch the note's type to X and
         resolve the review item.
       * task "Edit" (a plain string): NOT applied — returned under `unapplied`
         for you to apply as a prose edit to the note's body.
 
-    Returns {"applied": N, "unapplied": [{uid, item, edit}, ...]}.
+    Not every edit applies: an entity edit whose target is ask-first or
+    unbuildable, one whose name matches more than one node, an invalid type
+    change, and every task "Edit" come back under `unapplied` with their review
+    items intact. Do NOT resolve those — report them in the daily summary. Each
+    `unapplied` entry carries a `reason` saying why it was not applied.
+
+    Returns {"applied": N, "unapplied": [{uid, item, edit, reason}, ...]}.
 
     The edits are decisions the user already stored via the review UI, so this
     needs no user_confirmed: applying them is following the user's stored

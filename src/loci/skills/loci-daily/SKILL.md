@@ -118,17 +118,26 @@ only reads the queue; it never clears it.
 ## Step 4 — Apply the stored edits
 
 Call `loci__apply_stored_edits()`. It applies the edits the user stored in the
-web app, correctly, as one commit per edit group: it reuses or creates ONE
-entity per name and re-points the old relation edges, patches a type change, and
-resolves each review item it applies. These are decisions the user already
-stored, so it needs no `user_confirmed`.
+web app, correctly, as one commit per edit group: it reuses or creates ONE node
+of the target's kind per name and re-points the old relation edges, patches a
+type change, and resolves each review item it applies. These are decisions the
+user already stored, so it needs no `user_confirmed`.
 
-For each entry it returns under `unapplied` (a raw-text edit the tool does not
-apply), apply the edit as a prose edit to the note's body with
-`loci__patch_vault`, then clear its review item with `loci__resolve_review_item`
-(`path=<uid>`, the stored `item`, `user_confirmed=true`) — the edit itself is
-the user's stored "yes". Read the note first (`loci__read_vault`) when the
-stored `item` no longer matches; pass the item exactly as stored.
+Look at each entry it returns under `unapplied` and act on its `edit`, which says
+what kind of edit it is:
+
+- Only an entry whose `edit` is a STRING is a prose edit: apply it to the note's
+  body with `loci__patch_vault`, then clear its review item with
+  `loci__resolve_review_item` (`path=<uid>`, the stored `item`,
+  `user_confirmed=true`) — the edit itself is the user's stored "yes".
+- An entry whose `edit` is `{"entity": ...}` or `{"type": ...}` is an entity or
+  type edit this tool could not apply (ask-first target, ambiguous name, or
+  invalid type — its `reason` says which). Keep it: do NOT patch the note, do NOT
+  resolve its review item, and report it to the user in the daily summary
+  (Step 6) with its `reason`.
+
+Read the note first (`loci__read_vault`) when the stored `item` no longer
+matches; pass the item exactly as stored.
 
 ---
 
@@ -162,8 +171,9 @@ gave that instruction in the web app.
 ## Step 6 — Show the summary
 
 Show one short line: what was saved today and how many items wait for review.
-Then call `loci__review_list()` and present the list (the card if the client can
-show one, otherwise the text). Then call `loci__record_daily_run(iso=<start time>)` with
+Also name any stored edits Step 4 kept (with their `reason`), so the user knows
+they still need a decision. Then call `loci__review_list()` and present the list
+(the card if the client can show one, otherwise the text). Then call `loci__record_daily_run(iso=<start time>)` with
 the start time you noted in Step 1 to record the run as successful, and stop —
 the NEXT run starts after this run's START, not its end, so a Slack message or a
 chat that arrived mid-run is not skipped. Do not answer the review questions

@@ -622,6 +622,7 @@ def test_apply_stored_edits_returns_raw_text_unapplied(tmp_vault):
     assert entry["uid"] == "dddd0001"
     assert entry["edit"] == "move it to Monday"
     assert entry["item"]["item"] == "task"
+    assert entry["reason"]  # the agent reads why, and this entry is the prose path
 
     # The stored item is still there for the agent to apply as a prose edit.
     fm, _ = load_frontmatter((tmp_vault / "raw-edit-note.md").read_text(encoding="utf-8"))
@@ -646,6 +647,7 @@ def test_apply_stored_edits_unknown_type_is_unapplied(tmp_vault):
     assert len(result["unapplied"]) == 1
     assert result["unapplied"][0]["uid"] == "cccc0001"
     assert result["unapplied"][0]["edit"] == {"type": "not-a-type"}
+    assert result["unapplied"][0]["reason"]  # a type edit that cannot apply says why
 
     fm, _ = load_frontmatter((tmp_vault / "type-edit-note.md").read_text(encoding="utf-8"))
     assert fm["type"] == "task"
@@ -696,6 +698,7 @@ def test_apply_stored_edits_ask_first_target_is_unapplied(tmp_vault):
     assert result["applied"] == 0
     assert len(result["unapplied"]) == 1
     assert result["unapplied"][0]["edit"] == {"entity": "New Project"}
+    assert result["unapplied"][0]["reason"]  # an ask-first target says why it was not created
 
     titles = {
         fm.get("title")
@@ -790,6 +793,7 @@ def test_apply_stored_edits_two_matches_are_unapplied(tmp_vault):
     assert result["applied"] == 0
     assert len(result["unapplied"]) == 1
     assert result["unapplied"][0]["edit"] == {"entity": "John Doe"}
+    assert result["unapplied"][0]["reason"]  # an ambiguous name says why no node was picked
 
     johns = [
         fm for p in tmp_vault.glob("*.md")
@@ -840,6 +844,29 @@ def test_loci_daily_skill_mentions_the_daily_tools():
             "last_success",
         ):
             assert token in text, f"{name}: {token}"
+
+
+def test_loci_daily_skill_step_4_treats_only_string_edits_as_prose():
+    """Step 4 must apply ONLY a string `edit` as prose; an entity/type edit is
+    kept and reported, never resolved — in both languages."""
+    from loci import skill_assembly
+
+    en = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.md").read_text(encoding="utf-8")
+    ru = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
+    en_flat = " ".join(en.split())
+    ru_flat = " ".join(ru.split())
+
+    # English: a string edit is the prose path, an entity/type edit is kept.
+    assert "is a STRING" in en_flat
+    assert '{"entity": ...}' in en_flat
+    assert '{"type": ...}' in en_flat
+    assert "do NOT resolve" in en_flat
+
+    # Russian: the same distinction, in the user's language.
+    assert "это СТРОКА" in ru_flat
+    assert '{"entity": ...}' in ru_flat
+    assert '{"type": ...}' in ru_flat
+    assert "НЕ снимайте" in ru_flat
 
 
 def test_meta_version_is_21():
