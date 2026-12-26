@@ -805,6 +805,70 @@ def test_apply_stored_edits_two_matches_are_unapplied(tmp_vault):
     assert fm["needs_user_review"][0]["edit"] == {"entity": "John Doe"}
 
 
+def test_apply_stored_edits_name_matching_only_rejected_target_creates_new(tmp_vault):
+    """A "Someone else" whose name matches ONLY the rejected target never keeps
+    the old uid: the rejected node is excluded, so a NEW node is created."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    # The note links to a "John Doe" entity the user rejected; they typed the
+    # same name to mean a DIFFERENT John Doe.
+    (tmp_vault / "john-rejected.md").write_text(_entity_node("11110000", "John Doe"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "11110000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "11110000", "reason": "who?", "added": "2026-01-07", "edit": {"entity": "John Doe"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+
+    johns = [
+        fm for p in tmp_vault.glob("*.md")
+        if (fm := (load_frontmatter(p.read_text(encoding="utf-8"))[0] or {})) and fm.get("title") == "John Doe"
+    ]
+    assert len(johns) == 2          # the rejected one, plus the newly created one
+    new_uid = next(fm["uid"] for fm in johns if fm["uid"] != "11110000")
+
+    fm, _ = load_frontmatter((tmp_vault / "note-aaaa0001.md").read_text(encoding="utf-8"))
+    rel_uids = [r["uid"] for r in (fm.get("relations") or [])]
+    assert rel_uids == [new_uid]
+    assert "11110000" not in rel_uids
+    assert not fm.get("needs_user_review")
+
+
+def test_apply_stored_edits_name_matching_rejected_and_another_resolves_to_other(tmp_vault):
+    """A name that matches BOTH the rejected target and a different node resolves
+    to the different node — the rejected target is excluded, never kept."""
+    from loci import api as vault_api
+    from loci.tools.frontmatter import load_frontmatter
+
+    (tmp_vault / "john-rejected.md").write_text(_entity_node("11110000", "John Doe"), encoding="utf-8")
+    (tmp_vault / "john-correct.md").write_text(_entity_node("22220000", "John Doe"), encoding="utf-8")
+    (tmp_vault / "note-aaaa0001.md").write_text(
+        _doc_note(
+            "aaaa0001", "Note",
+            [{"uid": "11110000", "type": "relates-to"}],
+            [{"item": "relation", "uid": "11110000", "reason": "who?", "added": "2026-01-07", "edit": {"entity": "John Doe"}}],
+        ),
+        encoding="utf-8",
+    )
+
+    result = vault_api.apply_stored_edits()
+
+    assert result["applied"] == 1
+    assert result["unapplied"] == []
+
+    fm, _ = load_frontmatter((tmp_vault / "note-aaaa0001.md").read_text(encoding="utf-8"))
+    assert [r["uid"] for r in fm["relations"]] == ["22220000"]
+    assert not fm.get("needs_user_review")
+
+
 # ---------------------------------------------------------------------------
 # the loci-daily skill and the version bump
 # ---------------------------------------------------------------------------
