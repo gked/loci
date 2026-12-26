@@ -177,9 +177,11 @@ gave that instruction in the web app.
 Before Step 3 saves or updates a conversation note for a transcript, check the
 transcript for the user's request not to save that chat ("do not save this
 chat", "don't save this", or the same in the user's words). If it is present,
-save nothing for that transcript — do not create or update a note, and do not
-delete or keep anything — report it in the summary (Step 6), and mark that path
-as handled so it leaves the queue and does not come back every run.
+save nothing for that transcript — do not create or update a note — and if a
+conversation note already exists for that transcript, delete it (the user's
+"do not save this chat" is the yes for deleting that one note); report it in the
+summary (Step 6) and mark that path as handled so it leaves the queue and does
+not come back every run.
 
 ---
 
