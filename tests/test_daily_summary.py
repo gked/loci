@@ -1033,6 +1033,22 @@ def test_loci_daily_skill_step_3_marks_a_missing_transcript_handled():
     assert "никогда не оставляйте его в очереди" in ru_flat
 
 
+def test_loci_daily_skill_do_not_save_chat_rule():
+    """Step 3 must not save a chat the user asked not to save, in both languages."""
+    from loci import skill_assembly
+
+    en = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.md").read_text(encoding="utf-8")
+    ru = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
+    en_flat = " ".join(en.split())
+    ru_flat = " ".join(ru.split())
+
+    assert "do not save this chat" in en_flat
+    assert "do not create or update a note" in en_flat
+
+    assert "не сохраняй этот чат" in ru_flat
+    assert "не создавайте и не обновляйте заметку" in ru_flat
+
+
 def test_meta_version_is_21():
     from loci.tools.vault_init import META_VERSION
 
