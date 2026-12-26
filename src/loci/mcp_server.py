@@ -810,7 +810,25 @@ def daily_summary() -> dict:
     return vault.daily_summary()
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def setup_status() -> dict:
+    """
+    Report what Loci can determine about setup for the connected app, so the
+    setup card (or its text fallback) can render a checklist. Read-only.
+
+    Returns {vault, automatic_saving, ask_first, version, items}. `vault` is
+    {set, path}; `automatic_saving` and `ask_first` are the effective save
+    policy; `version` is the running Loci; `items` is one entry per setup item
+    (vault location, automatic saving, agent instructions, daily summary, app
+    permission). The three Loci cannot determine — the agent instructions in
+    this app's own memory, the daily scheduled task, the app's write_vault
+    permission — carry `done: null` and a `detail` saying what the user or the
+    agent must do.
+    """
+    return vault.setup_status()
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 def record_daily_run(iso: str = None) -> dict:
     """
     Record that a daily run finished successfully, so the next run's
