@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useI18n } from "../lib/I18nProvider.jsx";
-import { getSetupStatus, setVaultRoot, testLoci } from "../lib/api.js";
+import { getSetupStatus, setVaultRoot, updateBehavior, testLoci } from "../lib/api.js";
 import { HeaderStrip } from "./HeaderStrip.jsx";
 import { Meridian } from "./Meridian.jsx";
 import { Corners } from "./Corners.jsx";
@@ -12,10 +12,10 @@ import { Corners } from "./Corners.jsx";
 // `detail` naming what to do. Those render as instructions; the determinable
 // three render their current value.
 //
-// "Set up" does the one thing Loci can do here on its own: point itself at a
-// vault. Every item can be removed before "Set up" so a step the user means to
-// handle elsewhere (or skip) is not attempted; the three instruction items are
-// never sent to the server either way.
+// "Set up" does what Loci can do here on its own: point itself at a vault and
+// turn automatic saving back on when it is off. Every item can be removed
+// before "Set up" so a step the user means to handle elsewhere (or skip) is not
+// attempted; the three instruction items are never sent to the server either way.
 export function Setup() {
   const { t } = useI18n();
   const queryClient = useQueryClient();
@@ -27,8 +27,9 @@ export function Setup() {
 
   const [skipped, setSkipped] = useState(() => new Set());
   const [vaultPath, setVaultPath] = useState("");
+  const [editingVault, setEditingVault] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [vaultResult, setVaultResult] = useState(null); // {vault_root, created}
+  const [vaultResult, setVaultResult] = useState(null); // {vault_root, created, had_vault}
   const [setupError, setSetupError] = useState("");
   const [testState, setTestState] = useState("idle");    // idle | running | done | error
   const [testMessage, setTestMessage] = useState("");
@@ -38,6 +39,7 @@ export function Setup() {
   const toDoCount = visibleItems.filter((i) => i.done !== true).length;
   const automatic = status?.automatic_saving;
   const askFirst = status?.ask_first || [];
+  const reviewForced = status?.review_forced === true;
 
   const removeItem = (id) => {
     setSkipped((prev) => {
@@ -47,6 +49,11 @@ export function Setup() {
     });
   };
 
+  const startEditingVault = (currentPath) => {
+    setVaultPath(currentPath || "");
+    setEditingVault(true);
+  };
+
   // A localized, value-carrying detail for the items that carry a computed
   // value; the rest render `item.detail`.
   function detailFor(item) {
@@ -54,6 +61,13 @@ export function Setup() {
       return item.done ? item.detail : t("Point Loci at a vault directory with set_vault_root.");
     }
     if (item.id === "automatic-saving") {
+      if (reviewForced) {
+        return (
+          <span data-testid="setup-review-forced">
+            {t("The `review_before_save` setting overrides this file and asks before saving every type.")}
+          </span>
+        );
+      }
       const on = t(automatic ? "Automatic saving is on" : "Automatic saving is off");
       return askFirst.length ? `${on} · ${t("ask-first: {list}", { list: askFirst.join(", ") })}` : on;
     }
@@ -67,8 +81,12 @@ export function Setup() {
     setVaultResult(null);
     try {
       const vaultItem = items.find((i) => i.id === "vault");
-      if (vaultItem && vaultItem.done !== true && !skipped.has("vault")) {
+      if (vaultItem && (vaultItem.done !== true || editingVault) && !skipped.has("vault")) {
         setVaultResult(await setVaultRoot(vaultPath));
+        setEditingVault(false);
+      }
+      if (status?.automatic_saving === false && !skipped.has("automatic-saving")) {
+        await updateBehavior({ automatic_saving: true, ask_first: askFirst });
       }
       queryClient.invalidateQueries({ queryKey: ["setup-status"] });
     } catch (e) {
@@ -109,6 +127,7 @@ export function Setup() {
         <div style={{ maxWidth: 640, display: "flex", flexDirection: "column", gap: 2 }}>
           {visibleItems.map((item) => {
             const done = item.done;
+            const showInput = item.id === "vault" && (done !== true || editingVault);
             return (
               <div
                 key={item.id}
@@ -141,7 +160,7 @@ export function Setup() {
                     color: done === null ? "var(--t-fg-mute)" : "var(--t-fg-faint)",
                     whiteSpace: "pre-wrap", overflowWrap: "anywhere",
                   }}>
-                    {item.id === "vault" && done !== true ? (
+                    {showInput ? (
                       <>
                         <input
                           data-testid="setup-vault-input"
@@ -160,9 +179,19 @@ export function Setup() {
                       <>
                         {detailFor(item)}
                         {item.id === "vault" && (
-                          <div data-testid="setup-vault-note" style={{ marginTop: 6 }}>
-                            {t("Changing the vault location does not move existing notes.")}
-                          </div>
+                          <>
+                            <button
+                              data-testid="setup-vault-change"
+                              onClick={() => startEditingVault(item.detail)}
+                              className="t-btn"
+                              style={{ marginTop: 6, padding: "2px 10px", fontSize: 11, alignSelf: "flex-start" }}
+                            >
+                              {t("Change")}
+                            </button>
+                            <div data-testid="setup-vault-note" style={{ marginTop: 6 }}>
+                              {t("Changing the vault location does not move existing notes.")}
+                            </div>
+                          </>
                         )}
                       </>
                     )}
@@ -217,9 +246,13 @@ export function Setup() {
               <b>{t("Vault is set")}</b> · {vaultResult.vault_root}
             </div>
             <div data-testid="setup-vault-kind"
-              data-state={vaultResult.created ? "new" : "existing"}
+              data-state={vaultResult.created ? "new" : vaultResult.had_vault ? "vault" : "folder"}
               className="tel">
-              {vaultResult.created ? t("New vault") : t("Existing vault")}
+              {vaultResult.created
+                ? t("New vault")
+                : vaultResult.had_vault
+                  ? t("Already a vault")
+                  : t("Folder exists (not a vault)")}
             </div>
           </div>
         )}
