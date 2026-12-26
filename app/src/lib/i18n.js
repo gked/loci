@@ -172,7 +172,7 @@ const ru = {
   "Let every type save straight through; the types below always ask first.":
     "Разрешить сохранение всех типов напрямую; типы ниже всегда спрашивают.",
   "Ask first": "Спрашивать сначала",
-  "Type names, separated by commas": "Названия типов через запятую",
+  "Change": "Изменить",
   "save": "сохранить",
   "saved": "сохранено",
   "policy saved": "политика сохранена",
@@ -194,13 +194,16 @@ const ru = {
   "Changing the vault location does not move existing notes.":
     "Смена расположения хранилища не перемещает существующие заметки.",
   "New vault": "Новое хранилище",
-  "Existing vault": "Существующее хранилище",
+  "Already a vault": "Уже хранилище",
+  "Folder exists (not a vault)": "Папка существует (не хранилище)",
   "Remove this item": "Убрать этот пункт",
   "Vault is set": "Хранилище настроено",
   "Point Loci at a vault directory with set_vault_root.":
     "Укажите каталог хранилища через set_vault_root.",
   "Automatic saving is on": "Автосохранение включено",
   "Automatic saving is off": "Автосохранение выключено",
+  "The `review_before_save` setting overrides this file and asks before saving every type.":
+    "Настройка `review_before_save` переопределяет этот файл и спрашивает перед сохранением каждого типа.",
   "ask-first: {list}": "спрашивать сначала: {list}",
   "No rules block automatic saving.": "Нет правил, блокирующих автоматическое сохранение.",
   "Automatic saving is configured on the Settings page.":
