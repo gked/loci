@@ -26,7 +26,12 @@ import yaml
 from loci import skill_assembly
 from loci.language import get_language
 from loci.tools.uid_generator import generate_uid as _generate_uid
-from loci.tools.vault_init import NON_NODE_DIRS, NOT_CONFIGURED_MESSAGE, load_config
+from loci.tools.vault_init import (
+    NON_NODE_DIRS,
+    NOT_CONFIGURED_MESSAGE,
+    load_config,
+    resolve_configured_root,
+)
 from loci.tools.write_file import (
     write_item as _write_item,
     patch_item as _patch_item,
@@ -3023,6 +3028,84 @@ def app_version() -> str:
         return version("loci-vault")
     except PackageNotFoundError:  # pragma: no cover — running from a bare tree
         return "unknown"
+
+
+def setup_status() -> dict:
+    """
+    What Loci can determine about setup for the connected app.
+
+    The setup card and its text fallback render from this. `vault` says whether
+    a vault is configured and where; `automatic_saving` and `ask_first` are the
+    effective save policy (resolved the same way the review gate reads it);
+    `version` is the running Loci; `items` is the checklist the card shows.
+
+    Three items Loci cannot determine on its own — the agent instructions live
+    in the app's own memory, the daily summary is a scheduled task the agent
+    creates, and the write_vault permission lives in the app's own settings —
+    carry `done: null` and a `detail` naming what the user or agent must do.
+    The two Loci can determine (`vault`, `automatic_saving`) carry a real
+    `done` and their current value in `detail`.
+    """
+    root, _pinned = resolve_configured_root()
+    vault_set = root is not None
+    vault_path = str(root) if root is not None else None
+
+    policy = behavior_rules.load(root)
+    automatic = bool(policy.get("automatic_saving", False))
+    raw_ask_first = policy.get("ask_first")
+    if isinstance(raw_ask_first, list):
+        ask_first = [str(x) for x in raw_ask_first]
+    elif raw_ask_first:
+        ask_first = [str(raw_ask_first)]
+    else:
+        ask_first = []
+
+    saving_detail = "Automatic saving is on" if automatic else "Automatic saving is off"
+    if ask_first:
+        saving_detail += f"; ask-first: {', '.join(ask_first)}"
+
+    items = [
+        {
+            "id": "vault",
+            "label": "Vault location",
+            "done": vault_set,
+            "detail": vault_path
+            if vault_set
+            else "Point Loci at a vault directory with set_vault_root.",
+        },
+        {
+            "id": "automatic-saving",
+            "label": "Automatic saving",
+            "done": True,
+            "detail": saving_detail,
+        },
+        {
+            "id": "agent-instructions",
+            "label": "Agent instructions",
+            "done": None,
+            "detail": "Save the agent-instructions text in this app's memory.",
+        },
+        {
+            "id": "daily-summary",
+            "label": "Daily summary",
+            "done": None,
+            "detail": 'Create a scheduled task that says "Read the Loci skill loci-daily and follow it".',
+        },
+        {
+            "id": "app-permission",
+            "label": "App permission",
+            "done": None,
+            "detail": "Allow the write_vault tool in this app's permissions.",
+        },
+    ]
+
+    return {
+        "vault": {"set": vault_set, "path": vault_path},
+        "automatic_saving": automatic,
+        "ask_first": ask_first,
+        "version": app_version(),
+        "items": items,
+    }
 
 
 def read_meta(file: str) -> str:
