@@ -3051,7 +3051,7 @@ def setup_status() -> dict:
     vault_path = str(root) if root is not None else None
 
     policy = behavior_rules.load(root)
-    automatic = bool(policy.get("automatic_saving", False))
+    automatic = behavior_rules._as_bool(policy.get("automatic_saving", False))
     raw_ask_first = policy.get("ask_first")
     if isinstance(raw_ask_first, list):
         ask_first = [str(x) for x in raw_ask_first]
