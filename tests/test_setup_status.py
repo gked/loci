@@ -389,6 +389,30 @@ def test_update_behavior_refuses_a_damaged_behavior_yaml(tmp_vault, damaged):
     assert policy.read_text(encoding="utf-8") == damaged
 
 
+@pytest.mark.parametrize(
+    "content",
+    [
+        "",                        # an empty file
+        "# just a comment\n",      # comments only
+        "\n\n# a comment-only file\n# with blank lines\n",
+    ],
+)
+def test_update_behavior_treats_an_empty_file_as_the_default(tmp_vault, content):
+    """An empty (or comment-only) behavior.yaml is the default, not an error:
+    the write seeds the file instead of refusing "not a YAML mapping"."""
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.write_text(content, encoding="utf-8")
+
+    result = api.update_behavior(False, ["task"])
+
+    assert result["automatic_saving"] is False
+    assert result["ask_first"] == ["task"]
+    saved = yaml.safe_load(policy.read_text(encoding="utf-8"))
+    assert saved["automatic_saving"] is False
+    assert saved["ask_first"] == ["task"]
+    assert saved["types"] == {}
+
+
 def test_update_behavior_tool_refuses_without_user_confirmed(tmp_vault):
     before = (tmp_vault / "skills" / "behavior.yaml").read_text(encoding="utf-8")
     result = server.update_behavior(False, ["task"], user_confirmed=False)

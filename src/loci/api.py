@@ -3455,12 +3455,17 @@ def update_behavior(automatic_saving: bool, ask_first: Optional[list] = None) ->
                 f"Cannot update vault/skills/behavior.yaml: it exists but could "
                 f"not be read as YAML, so it was left unchanged ({e})."
             ) from e
-        if not isinstance(loaded, dict):
+        # An empty file (or one of comments only) parses to None — that is the
+        # default, not a mapping, and the write below seeds it like a fresh file.
+        if loaded is None:
+            data = {}
+        elif not isinstance(loaded, dict):
             raise ValueError(
                 "Cannot update vault/skills/behavior.yaml: it exists but is not "
                 "a YAML mapping, so it was left unchanged."
             )
-        data = loaded
+        else:
+            data = loaded
     else:
         data = {}
 
