@@ -1,0 +1,169 @@
+"""
+tests/test_setup_status.py
+Setup and settings: the read-only setup_status report, the settings write
+(update_behavior → vault/skills/behavior.yaml), and the read-only/destructive
+annotation on every MCP tool.
+"""
+
+import yaml
+
+from loci import api, mcp_server as server
+from loci.tools import behavior_rules
+
+
+def _registered_tools():
+    """The tools as FastMCP holds them, keyed by name."""
+    return {t.name: t for t in server.mcp._tool_manager.list_tools()}
+
+
+# ---------------------------------------------------------------------------
+# setup_status
+# ---------------------------------------------------------------------------
+
+def test_setup_status_reports_vault_policy_version_and_items(tmp_vault):
+    out = api.setup_status()
+    assert out["vault"] == {"set": True, "path": str(tmp_vault)}
+    assert out["automatic_saving"] is True
+    assert out["ask_first"] == ["project"]      # packaged default, merged in
+    assert out["version"] == api.app_version()
+
+    ids = [item["id"] for item in out["items"]]
+    assert ids == [
+        "vault",
+        "automatic-saving",
+        "agent-instructions",
+        "daily-summary",
+        "app-permission",
+    ]
+
+
+def test_setup_status_marks_the_three_undeterminable_items_unknown(tmp_vault):
+    out = api.setup_status()
+    by_id = {item["id"]: item for item in out["items"]}
+
+    # Loci cannot see the agent instructions, the scheduled task, or the app
+    # permission, so those carry done=null and a detail naming what to do.
+    for key in ("agent-instructions", "daily-summary", "app-permission"):
+        assert by_id[key]["done"] is None
+        assert by_id[key]["detail"]
+
+    # The two Loci can determine carry a real bool and a current-value detail.
+    assert by_id["vault"]["done"] is True
+    assert by_id["vault"]["detail"] == str(tmp_vault)
+    assert by_id["automatic-saving"]["done"] is True
+    assert "Automatic saving is on" in by_id["automatic-saving"]["detail"]
+
+
+def test_setup_status_reports_a_missing_vault(monkeypatch):
+    monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+    out = api.setup_status()
+    assert out["vault"] == {"set": False, "path": None}
+    # No vault file, so the packaged default still answers the policy fields.
+    assert out["automatic_saving"] is True
+    assert out["ask_first"] == ["project"]
+    by_id = {item["id"]: item for item in out["items"]}
+    assert by_id["vault"]["done"] is False
+
+
+def test_setup_status_tool_answers_without_a_vault(monkeypatch):
+    monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+    out = server.setup_status()
+    assert out["vault"]["set"] is False
+
+
+# ---------------------------------------------------------------------------
+# update_behavior (the settings write)
+# ---------------------------------------------------------------------------
+
+def test_update_behavior_round_trips_and_preserves_types(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.write_text(
+        "automatic_saving: false\n"
+        "ask_first: [project]\n"
+        "types:\n"
+        "  document:\n"
+        "    automatic_saving: false\n"
+        "custom_key: keep-me\n",
+        encoding="utf-8",
+    )
+
+    result = api.update_behavior(True, ["task"])
+
+    assert result["automatic_saving"] is True
+    assert result["ask_first"] == ["task"]
+
+    saved = yaml.safe_load(policy.read_text(encoding="utf-8"))
+    assert saved["automatic_saving"] is True
+    assert saved["ask_first"] == ["task"]
+    assert saved["types"] == {"document": {"automatic_saving": False}}
+    assert saved["custom_key"] == "keep-me"
+
+    # The review gate now reads the new values through the same loader.
+    rules = behavior_rules.load(tmp_vault)
+    assert rules["automatic_saving"] is True
+    assert rules["ask_first"] == ["task"]
+    assert rules["types"] == {"document": {"automatic_saving": False}}
+
+
+def test_update_behavior_creates_the_file_when_absent(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.unlink()
+
+    result = api.update_behavior(False)
+
+    assert result["automatic_saving"] is False
+    assert result["ask_first"] == ["project"]      # packaged default when omitted
+
+    saved = yaml.safe_load(policy.read_text(encoding="utf-8"))
+    assert saved["automatic_saving"] is False
+    assert saved["ask_first"] == ["project"]
+    assert saved["types"] == {}
+
+
+def test_update_behavior_leaves_ask_first_when_omitted(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.write_text("automatic_saving: true\nask_first: [project, task]\n", encoding="utf-8")
+
+    api.update_behavior(False)
+
+    saved = yaml.safe_load(policy.read_text(encoding="utf-8"))
+    assert saved["automatic_saving"] is False
+    assert saved["ask_first"] == ["project", "task"]
+
+
+def test_update_behavior_can_clear_ask_first(tmp_vault):
+    api.update_behavior(True, [])
+    saved = yaml.safe_load((tmp_vault / "skills" / "behavior.yaml").read_text(encoding="utf-8"))
+    assert saved["ask_first"] == []
+
+
+def test_update_behavior_tool_refuses_without_user_confirmed(tmp_vault):
+    before = (tmp_vault / "skills" / "behavior.yaml").read_text(encoding="utf-8")
+    result = server.update_behavior(False, ["task"], user_confirmed=False)
+    assert "error" in result
+    after = (tmp_vault / "skills" / "behavior.yaml").read_text(encoding="utf-8")
+    assert after == before
+
+
+def test_update_behavior_tool_writes_with_user_confirmed(tmp_vault):
+    result = server.update_behavior(False, ["task"], user_confirmed=True)
+    assert result["automatic_saving"] is False
+    assert result["ask_first"] == ["task"]
+
+
+# ---------------------------------------------------------------------------
+# Tool labels: every tool is read-only or destructive
+# ---------------------------------------------------------------------------
+
+def test_every_tool_has_a_read_only_or_destructive_annotation():
+    bad = []
+    for name, tool in _registered_tools().items():
+        annotations = tool.annotations
+        if annotations is None:
+            bad.append(f"{name}: no annotation")
+            continue
+        read_only = bool(annotations.readOnlyHint)
+        destructive = bool(annotations.destructiveHint)
+        if read_only == destructive:  # both False, or both True
+            bad.append(f"{name}: readOnly={read_only} destructive={destructive}")
+    assert bad == []
