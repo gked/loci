@@ -3184,8 +3184,10 @@ def set_vault_root(path: str, create: bool = True) -> dict:
 
     Records the path, creates the directory when asked, seeds or upgrades the
     meta files, and clears the caches — so the next call works with no restart.
-    Returns {vault_root, created, configured_at}, plus `notice` when adopting
-    the vault moved files the user owns. Raises ValueError on a path that
+    Returns {vault_root, created, had_vault, configured_at}, plus `notice` when
+    adopting the vault moved files the user owns. `had_vault` is True when the
+    folder already held a vault (a `meta/` dir or a version marker) before the
+    call, False otherwise. Raises ValueError on a path that
     cannot be used, and VaultNotReady when the deployment pins the root.
     """
     return _vault_init_set_vault_root(path, create)

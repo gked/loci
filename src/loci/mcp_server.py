@@ -251,8 +251,10 @@ def generate_uid() -> str:
 def set_vault_root(path: str, create: bool = True) -> dict:
     """
     Point Loci at the user's vault directory. Returns {vault_root, created,
-    configured_at}, plus `notice` when adopting the vault moved files the user
-    owns — pass it on to them verbatim.
+    had_vault, configured_at}, plus `notice` when adopting the vault moved files
+    the user owns — pass it on to them verbatim. `had_vault` is True when the
+    folder already held a vault (a `meta/` dir or a version marker) before the
+    call, False otherwise.
 
     Call this when a tool has failed with LOCI_NOT_CONFIGURED, or when the user
     asks to move Loci to a different vault. It records the path, creates and
