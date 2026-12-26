@@ -8,6 +8,7 @@ agent that already has Loci stubs, which is refreshed rather than enrolled.
 """
 
 import io
+import json
 import subprocess
 
 import pytest
@@ -479,6 +480,61 @@ def test_run_register_for_claude_also_reports_claude_desktop(desktop, monkeypatc
 
     assert clients.run_register(["--target", "claude"], stdout=out) == 0
     assert "Claude Desktop: registered" in out.getvalue()
+
+
+# -- SessionEnd hook ---------------------------------------------------------
+
+def test_session_end_hook_merges_preserves_and_is_idempotent(fake_home):
+    settings = fake_home / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({
+        "hooks": {
+            "PostToolUse": [
+                {"matcher": "Write", "hooks": [{"type": "command", "command": "echo hi"}]}
+            ]
+        },
+        "permissions": {"allow": ["Read"]},
+    }))
+
+    ok, message = clients.install_session_end_hook()
+
+    assert ok and "installed" in message
+    first = settings.read_text()
+    data = json.loads(first)
+    assert data["hooks"]["SessionEnd"] == [
+        {"hooks": [{"type": "command", "command": "loci hook session-end"}]}
+    ]
+    # The unrelated hook and other settings survive the merge.
+    assert data["hooks"]["PostToolUse"][0]["hooks"][0]["command"] == "echo hi"
+    assert data["permissions"] == {"allow": ["Read"]}
+
+    ok, message = clients.install_session_end_hook()
+    assert ok and "already" in message
+    assert settings.read_text() == first          # a second run adds nothing
+
+
+def test_session_end_hook_creates_the_settings_file_when_missing(fake_home):
+    ok, message = clients.install_session_end_hook()
+
+    assert ok and "installed" in message
+    data = json.loads((fake_home / ".claude" / "settings.json").read_text())
+    assert data["hooks"]["SessionEnd"] == [
+        {"hooks": [{"type": "command", "command": "loci hook session-end"}]}
+    ]
+
+
+def test_session_end_hook_reports_broken_json_without_overwriting(fake_home):
+    settings = fake_home / ".claude" / "settings.json"
+    settings.parent.mkdir()
+    settings.write_text("{nope")
+
+    ok, _ = clients.install_session_end_hook()
+
+    assert not ok and settings.read_text() == "{nope"
+
+
+def test_claude_settings_path_is_the_claude_home_settings_file(fake_home):
+    assert clients.claude_settings_path() == fake_home / ".claude" / "settings.json"
 
 
 # --- Windows: where the agents keep their files --------------------------------
