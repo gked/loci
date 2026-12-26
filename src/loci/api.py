@@ -31,6 +31,7 @@ from loci.tools.vault_init import (
     NOT_CONFIGURED_MESSAGE,
     load_config,
     resolve_configured_root,
+    set_vault_root as _vault_init_set_vault_root,
 )
 from loci.tools.write_file import (
     write_item as _write_item,
@@ -3172,6 +3173,19 @@ def setup_status() -> dict:
         "version": app_version(),
         "items": items,
     }
+
+
+def set_vault_root(path: str, create: bool = True) -> dict:
+    """
+    Point Loci at the user's vault directory and make it usable in one call.
+
+    Records the path, creates the directory when asked, seeds or upgrades the
+    meta files, and clears the caches — so the next call works with no restart.
+    Returns {vault_root, created, configured_at}, plus `notice` when adopting
+    the vault moved files the user owns. Raises ValueError on a path that
+    cannot be used, and VaultNotReady when the deployment pins the root.
+    """
+    return _vault_init_set_vault_root(path, create)
 
 
 def read_meta(file: str) -> str:

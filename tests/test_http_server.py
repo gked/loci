@@ -878,6 +878,49 @@ class TestSetupStatusEndpoint:
         assert body["vault"] == {"set": False, "path": None}
 
 
+class TestVaultRootEndpoint:
+    """POST /api/vault-root points Loci at a vault, taking the same origin and
+    token check as the other mutating endpoints."""
+
+    HEADERS = {"Origin": "http://localhost:5173", "X-Loci-Token": TOKEN}
+
+    def test_creates_a_new_vault_and_records_it(self, client, isolated_config, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        target = isolated_config.parent / "vault"
+        try:
+            response = client.post(
+                "/api/vault-root", json={"path": str(target)}, headers=self.HEADERS,
+            )
+            assert response.status_code == 200
+            body = response.json()
+        finally:
+            http_server._VAULT_ROOT = None
+        assert body["created"] is True
+        assert body["vault_root"] == str(target)
+        saved = yaml.safe_load(isolated_config.read_text(encoding="utf-8"))
+        assert saved["vault_root"] == str(target)
+        assert (target / "meta").is_dir()
+
+    def test_without_a_token_writes_nothing(self, client, isolated_config, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        target = isolated_config.parent / "vault"
+        response = client.post(
+            "/api/vault-root",
+            json={"path": str(target)},
+            headers={"Origin": "http://localhost:5173"},
+        )
+        assert response.status_code == 403
+        assert not target.exists()
+
+    def test_rejects_a_relative_path(self, client, monkeypatch):
+        monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+        response = client.post(
+            "/api/vault-root", json={"path": "relative/vault"}, headers=self.HEADERS,
+        )
+        assert response.status_code == 400
+        assert "absolute" in response.json()["detail"]
+
+
 class TestSelfTestEndpoint:
     """POST /api/test saves, reads and removes a throwaway note, taking the same
     origin and token check as the other mutating endpoints."""

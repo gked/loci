@@ -28,6 +28,7 @@ from pydantic import BaseModel
 from loci.tools.vault_init import (
     HOW_TO_CONFIGURE,
     NOT_CONFIGURED_MESSAGE,
+    VaultNotReady,
     config_path,
     expand_user_path,
     load_config,
@@ -324,18 +325,37 @@ def _authorize_local_request(
         raise HTTPException(status_code=403, detail="Missing or invalid API token")
 
 
+_WATCHER: VaultWatcher | None = None
+
+
 def _start_watcher():
     """Record edits made outside Loci soon after they happen. History is a
     convenience, so a watcher that cannot start must not stop the server."""
+    global _WATCHER
     if _VAULT_ROOT is None or not vault_history.enabled():
         return None
     try:
         watcher = VaultWatcher(_VAULT_ROOT)
         watcher.start()
+        _WATCHER = watcher
         return watcher
     except Exception as e:
         log.warning("Vault watcher did not start: %s", e)
         return None
+
+
+def _stop_watcher() -> None:
+    """Stop the running watcher, if any."""
+    global _WATCHER
+    if _WATCHER is not None:
+        _WATCHER.stop()
+        _WATCHER = None
+
+
+def _restart_watcher() -> None:
+    """Move the watcher to the vault now configured (e.g. after set_vault_root)."""
+    _stop_watcher()
+    _start_watcher()
 
 
 @asynccontextmanager
@@ -355,12 +375,11 @@ async def lifespan(app: FastAPI):
     # to paste in.
     log.info("API token: %s", _api_token())
     log.info("Allowed origins: %s", ", ".join(_allowed_origins()))
-    watcher = _start_watcher()
+    _start_watcher()
     try:
         yield
     finally:
-        if watcher is not None:
-            watcher.stop()
+        _stop_watcher()
 
 
 app = FastAPI(lifespan=lifespan)
@@ -678,6 +697,33 @@ def setup_status():
     save policy, version) plus the steps only the user or agent can do. Read-only;
     the Settings and Setup pages render from it."""
     return vault_api.setup_status()
+
+
+class VaultRootUpdate(BaseModel):
+    path: str
+
+
+@app.post("/api/vault-root")
+def vault_root_update(
+    body: VaultRootUpdate,
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """Point Loci at a vault directory, creating or adopting it. Writes config,
+    so it takes the same origin and token check as /api/undo. After the call the
+    server reads and watches the new root without a restart."""
+    _authorize_local_request(origin, x_loci_token, host)
+    global _VAULT_ROOT
+    try:
+        result = vault_api.set_vault_root(body.path, create=True)
+    except VaultNotReady as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    _VAULT_ROOT = Path(result["vault_root"])
+    _restart_watcher()
+    return result
 
 
 class BehaviorUpdate(BaseModel):
