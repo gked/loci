@@ -273,7 +273,8 @@ def test_run_hook_stdin_json_without_transcript_path_errors(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_importing_cli_does_not_import_fastapi():
-    """The session-end hook has 1.5 seconds; the CLI must not drag in FastAPI.
+    """The session-end hook has 1.5 seconds; the CLI and the hook's real import
+    chain must not drag in FastAPI, uvicorn or the HTTP server.
 
     Run in a fresh interpreter: this test process has already imported
     loci.http_server (and FastAPI with it) through the rest of the suite, so an
@@ -285,8 +286,12 @@ def test_importing_cli_does_not_import_fastapi():
     code = (
         "import sys\n"
         "import loci.cli\n"
-        "assert 'fastapi' not in sys.modules, 'fastapi imported by loci.cli'\n"
-        "assert 'uvicorn' not in sys.modules, 'uvicorn imported by loci.cli'\n"
+        "import loci.tools.session_queue\n"
+        "import loci.tools.vault_init\n"
+        "import loci.skill_assembly\n"
+        "assert 'fastapi' not in sys.modules, 'fastapi imported by the hook chain'\n"
+        "assert 'uvicorn' not in sys.modules, 'uvicorn imported by the hook chain'\n"
+        "assert 'loci.http_server' not in sys.modules, 'loci.http_server imported by the hook chain'\n"
     )
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert done.returncode == 0, done.stderr
