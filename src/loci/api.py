@@ -3102,6 +3102,10 @@ def setup_status() -> dict:
     if ask_first:
         saving_detail += f"; ask-first: {', '.join(ask_first)}"
 
+    from loci import review_gate
+
+    review_forced = review_gate.review_required()
+
     blocking_lines = _blocking_overlay_lines(root)
 
     items = [
@@ -3116,8 +3120,14 @@ def setup_status() -> dict:
         {
             "id": "automatic-saving",
             "label": "Automatic saving",
-            "done": True,
-            "detail": saving_detail,
+            "done": not review_forced,
+            "detail": (
+                "The `review_before_save` setting is on, so Loci asks before saving "
+                "every type and this file is ignored. Unset `review_before_save` (or "
+                "`LOCI_REVIEW_BEFORE_SAVE`) to turn automatic saving back on."
+                if review_forced
+                else saving_detail
+            ),
         },
         {
             "id": "old-rules",

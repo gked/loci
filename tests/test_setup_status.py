@@ -77,6 +77,17 @@ def test_setup_status_reads_a_hand_edited_string_false_as_off(tmp_vault):
     assert "Automatic saving is off" in by_id["automatic-saving"]["detail"]
 
 
+def test_setup_status_flags_the_review_before_save_override(tmp_vault, monkeypatch):
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "true")
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    item = by_id["automatic-saving"]
+    assert item["done"] is False
+    assert "review_before_save" in item["detail"]
+    assert "LOCI_REVIEW_BEFORE_SAVE" in item["detail"]
+
+
 def test_setup_status_flags_an_old_rule_that_blocks_automatic_saving(tmp_vault):
     (tmp_vault / "skills" / "loci-save.md").write_text(
         "## Rules\n\n"
