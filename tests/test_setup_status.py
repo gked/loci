@@ -195,6 +195,43 @@ def test_old_rules_block_on_the_new_confirm_phrases(tmp_vault, rule):
 @pytest.mark.parametrize(
     "rule",
     [
+        "Check with me before saving.",
+        "Only save after I say so.",
+        "Get my OK before saving.",
+    ],
+)
+def test_old_rules_block_on_a_save_verb_plus_a_consent_phrase(tmp_vault, rule):
+    # A save verb plus a consent phrase ("check with me", "I say so", "my OK")
+    # is the user asking to be asked, so it blocks automatic saving.
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        f"## Rules\n\n{rule}\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is False
+    assert rule in by_id["old-rules"]["detail"]
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        "Check for duplicates before saving.",
+        "Check for duplicate titles before saving anything.",
+    ],
+)
+def test_old_rules_do_not_flag_a_check_for_duplicates_rule(tmp_vault, rule):
+    # "check" is not a consent word on its own: a rule to verify duplicates is
+    # FOR automatic saving, not against it — the earlier false positive must
+    # not come back with the new consent phrases.
+    (tmp_vault / "skills" / "loci-save.md").write_text(
+        f"## Rules\n\n{rule}\n", encoding="utf-8"
+    )
+    by_id = {item["id"]: item for item in api.setup_status()["items"]}
+    assert by_id["old-rules"]["done"] is True
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
         "Check for duplicates before saving.",
         "Before saving, search for duplicates.",
         "Do not ask before saving.",

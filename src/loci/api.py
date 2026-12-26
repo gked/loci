@@ -3061,7 +3061,10 @@ _BLOCKING_CONFIRM_RE = re.compile(
     r"\b(?:confirm|confirmation|confirmed|approve|approval|approved|"
     r"ask|asking|asked|consent|yes|wait|waiting|until|unless|till|"
     r"подтверж\w*|спроси\w*|спрашив\w*|соглас\w*)\b"
-    r"|пока не|без моего",
+    r"|пока не|без моего"
+    r"|check\s+with\s+me\b"
+    r"|I\s+say\s+so\b"
+    r"|my\s+(?:ok|okay)\b",
     re.IGNORECASE,
 )
 
