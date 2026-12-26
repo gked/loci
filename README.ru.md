@@ -89,6 +89,11 @@
 Агенты (Claude Code, Claude Desktop, Hermes) описаны по платформам в
 [руководстве по установке](https://github.com/gked/loci/blob/main/docs/ru-RU/setup.md).
 
+**Короче: попросите агента сделать это.** В Claude Code скажите *«Install Loci
+and set it up for me»*. Агент запустит `uv tool install loci-vault` и
+`loci setup` (сначала спросив у вас разрешения), затем попросит перезапустить
+Claude Code и сказать *«Set up Loci»*. Шаги ниже делают то же самое вручную.
+
 **1. Установите из PyPI**
 
 ```bash
