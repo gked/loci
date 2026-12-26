@@ -188,6 +188,14 @@ const ru = {
   "testing…": "проверка…",
   "Test passed": "Проверка пройдена",
   "Test failed": "Проверка не пройдена",
+  "setting up…": "настройка…",
+  "Vault path": "Путь к хранилищу",
+  "Absolute path, e.g. ~/loci/vault": "Абсолютный путь, например ~/loci/vault",
+  "Changing the vault location does not move existing notes.":
+    "Смена расположения хранилища не перемещает существующие заметки.",
+  "New vault": "Новое хранилище",
+  "Existing vault": "Существующее хранилище",
+  "Remove this item": "Убрать этот пункт",
   "Vault is set": "Хранилище настроено",
   "Point Loci at a vault directory with set_vault_root.":
     "Укажите каталог хранилища через set_vault_root.",
