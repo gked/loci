@@ -51,6 +51,15 @@ export function Settings() {
   const [automaticEdited, setAutomaticEdited] = useState(false);
   const [askFirstEdited, setAskFirstEdited] = useState(false);
 
+  const knownNames = new Set(types.map((ty) => ty.name));
+  // Unknown names are read from the *current* file (status), not the form, so
+  // unchecking one leaves its checkbox rendered (just unchecked) until save —
+  // the working copy drops it, the file still lists it, and the checkbox
+  // disappears only after the save writes the file.
+  const unknownAskFirst = status
+    ? (status.ask_first || []).filter((name) => !knownNames.has(name))
+    : [];
+
   const toggleAskFirst = (name) => (e) => {
     const checked = e.target.checked;
     setAskFirstEdited(true);
@@ -74,10 +83,18 @@ export function Settings() {
         return;
       }
 
+      const known = new Set(types.map((ty) => ty.name));
       const mergedAutomatic = automaticEdited ? form.automatic : fresh.automatic_saving;
-      const mergedAskFirst = askFirstEdited
-        ? [...form.askFirst]
-        : (Array.isArray(fresh.ask_first) ? [...fresh.ask_first] : []);
+      let mergedAskFirst = Array.isArray(fresh.ask_first) ? [...fresh.ask_first] : [];
+      const dropped = [];
+      if (askFirstEdited) {
+        const kept = [];
+        for (const name of form.askFirst) {
+          if (known.has(name)) kept.push(name);
+          else dropped.push(name);
+        }
+        mergedAskFirst = kept;
+      }
 
       await updateBehavior({
         automatic_saving: mergedAutomatic,
@@ -86,7 +103,11 @@ export function Settings() {
       setForm({ automatic: mergedAutomatic, askFirst: new Set(mergedAskFirst) });
       setAutomaticEdited(false);
       setAskFirstEdited(false);
-      setNotice(t("policy saved"));
+      setNotice(
+        dropped.length
+          ? t("Dropped unknown ask-first type(s): {list}", { list: dropped.join(", ") })
+          : t("policy saved"),
+      );
       queryClient.invalidateQueries({ queryKey: ["setup-status"] });
     } catch (e) {
       setError(e.message);
@@ -162,6 +183,22 @@ export function Settings() {
                       onChange={toggleAskFirst(ty.name)}
                     />
                     <span>{ty.name}</span>
+                  </label>
+                ))}
+                {unknownAskFirst.map((name) => (
+                  <label key={name} style={{
+                    display: "flex", alignItems: "center", gap: 10, cursor: "pointer",
+                    color: "var(--t-fg-mute)", fontFamily: "var(--font-display)", fontSize: 14,
+                  }}>
+                    <input
+                      type="checkbox"
+                      data-testid="settings-ask-first-option"
+                      data-type={name}
+                      data-unknown="true"
+                      checked={form.askFirst.has(name)}
+                      onChange={toggleAskFirst(name)}
+                    />
+                    <span>{name} <span className="tel">({t("removed type")})</span></span>
                   </label>
                 ))}
               </div>

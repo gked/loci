@@ -199,6 +199,52 @@ def test_settings_save_with_no_edits_does_not_post(app_page, e2e_vault):
     behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
 
 
+def test_settings_renders_unknown_ask_first_names_and_clears_them(app_page, e2e_vault):
+    """A hand-edited ask_first name that is no longer a type is shown as a
+    "(removed type)" checkmark and can be unchecked so the save succeeds."""
+    behavior = e2e_vault / "skills" / "behavior.yaml"
+    behavior.parent.mkdir(exist_ok=True)
+    behavior.write_text("automatic_saving: true\nask_first: [project, ghost-type]\n", encoding="utf-8")
+
+    app_page.locator(RAIL_SETTINGS).click()
+    ghost = app_page.locator("[data-testid='settings-ask-first-option'][data-type='ghost-type']")
+    expect(ghost).to_be_checked()
+    expect(ghost).to_have_attribute("data-unknown", "true")
+    expect(app_page.locator("[data-testid='settings-ask-first']")).to_contain_text("removed type")
+
+    ghost.uncheck()
+    app_page.locator("[data-testid='settings-save']").click()
+    expect(app_page.locator("[data-testid='settings-notice']")).to_contain_text("policy saved")
+
+    saved = yaml.safe_load(behavior.read_text(encoding="utf-8"))
+    assert saved["ask_first"] == ["project"]
+
+    # Restore the default for later runs in the same session.
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+
+def test_settings_save_drops_an_unknown_ask_first_name_with_a_notice(app_page, e2e_vault):
+    """An unknown ask-first name still checked at save time is dropped (with a
+    notice) rather than sent to the server and refused."""
+    behavior = e2e_vault / "skills" / "behavior.yaml"
+    behavior.parent.mkdir(exist_ok=True)
+    behavior.write_text("automatic_saving: true\nask_first: [project, ghost-type]\n", encoding="utf-8")
+
+    app_page.locator(RAIL_SETTINGS).click()
+    expect(app_page.locator("[data-testid='settings-ask-first-option'][data-type='ghost-type']")).to_be_checked()
+
+    # Edit ask-first while leaving the unknown name checked.
+    app_page.locator("[data-testid='settings-ask-first-option'][data-type='task']").check()
+    app_page.locator("[data-testid='settings-save']").click()
+    expect(app_page.locator("[data-testid='settings-notice']")).to_contain_text("Dropped unknown")
+
+    saved = yaml.safe_load(behavior.read_text(encoding="utf-8"))
+    assert saved["ask_first"] == ["project", "task"]
+
+    # Restore the default for later runs in the same session.
+    behavior.write_text("automatic_saving: true\nask_first: [project]\n", encoding="utf-8")
+
+
 def test_setup_header_count_reflects_todo_items(app_page):
     """The "N to do" count names only the not-done items, and drops as items are
     removed before "Set up"."""

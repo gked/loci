@@ -180,7 +180,7 @@ style-driven markup, so text selectors break on every design pass.
 | `settings-automatic-toggle` | `Settings.jsx` | a checkbox: `automatic_saving`; unchecked + disabled when `review_forced` is true |
 | `settings-review-forced` | `Settings.jsx` | the banner shown when the global `review_before_save` force is on |
 | `settings-ask-first` | `Settings.jsx` | the "Ask first" checkbox list (one per registry type) |
-| `settings-ask-first-option` | `Settings.jsx` | one checkbox per type name; `data-type`, checked mirrors `ask_first` |
+| `settings-ask-first-option` | `Settings.jsx` | one checkbox per type name; `data-type`, checked mirrors `ask_first`; an unknown (removed) type also carries `data-unknown` |
 | `settings-save` | `Settings.jsx` | writes via `POST /api/behavior` |
 | `settings-error`, `settings-notice` | `Settings.jsx` | the server's refusal; the "policy saved" confirmation |
 | `setup-page` | `Setup.jsx` | — |
