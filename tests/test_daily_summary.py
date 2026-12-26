@@ -949,6 +949,22 @@ def test_loci_daily_skill_step_3_note_id_comes_only_from_write_vault():
     assert "это НЕ заметка этого чата" in ru_flat
 
 
+def test_loci_daily_skill_step_3_marks_a_missing_transcript_handled():
+    """Step 3 must clear a queued path whose transcript is gone, not leave it
+    queued to fail again every run."""
+    from loci import skill_assembly
+
+    en = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.md").read_text(encoding="utf-8")
+    ru = (Path(skill_assembly.SKILLS_DIR) / "loci-daily" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
+    en_flat = " ".join(en.split())
+    ru_flat = " ".join(ru.split())
+
+    assert "mark the path as handled" in en_flat
+    assert "never leave it queued" in en_flat
+    assert "отметьте путь как обработанный" in ru_flat
+    assert "никогда не оставляйте его в очереди" in ru_flat
+
+
 def test_meta_version_is_21():
     from loci.tools.vault_init import META_VERSION
 
