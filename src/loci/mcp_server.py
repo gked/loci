@@ -1708,7 +1708,40 @@ def write_meta(file: str, content: str) -> str:
         return str(e)
 
 
-@mcp.tool()
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def update_behavior(automatic_saving: bool, ask_first: list[str] = None, user_confirmed: bool = False) -> dict:
+    """
+    Write the user's save policy — vault/skills/behavior.yaml — setting
+    `automatic_saving` on or off and the `ask_first` type list, while
+    preserving the user's `types:` overrides and any other keys already there.
+    This is the settings screen's write.
+
+    Ask the user first, every time: changing the policy changes what saves
+    without a prompt. Show them the new automatic_saving and ask_first, then
+    call again with `user_confirmed=true` once they agree. Without it nothing
+    is written and an error says why.
+
+    Args:
+        automatic_saving: True to let every type save straight through, False
+                          to ask first for every type not in ask_first.
+        ask_first:        The types that always ask even when automatic_saving
+                          is True. Omit it to leave the existing list as it is.
+        user_confirmed:   Must be true. Callers refuse without it.
+
+    Returns {path, automatic_saving, ask_first}.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Show them the new automatic_saving and "
+                         "ask_first values, then call again with user_confirmed=true once "
+                         "they agree. Nothing was changed."}
+    try:
+        return vault.update_behavior(automatic_saving, ask_first)
+    except (OSError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def query_neighbors(uid: str) -> list[dict]:
     """
