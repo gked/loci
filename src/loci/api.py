@@ -2897,6 +2897,17 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
 
     for field in ("source_url", "summary", "has_asset"):
         if _field_present(field, merged_fm.get(field)):
+            # The target wins. `summary`/`source_url` are single-valued, so a
+            # duplicate that holds a DIFFERENT non-empty value is preserved in the
+            # body rather than dropped. `has_asset` is judged by real file locations
+            # and a conflicting file already refused the merge, so there is nothing
+            # more to record.
+            if field != "has_asset":
+                target_val = merged_fm.get(field)
+                for uid, p, fm, body in dups:
+                    dup_val = fm.get(field)
+                    if _present(dup_val) and dup_val != target_val:
+                        body_notes.append(_carried_note(field, dup_val))
             continue
         for uid, p, fm, body in dups:
             if _field_present(field, fm.get(field)):

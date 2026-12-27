@@ -1292,6 +1292,36 @@ def test_duplicate_merge_union_keeps_target_duplicates_and_order(tmp_vault):
     assert fm["roles"] == ["CEO", "CEO", "Founder"]          # the target's "CEO" repeat stays
 
 
+def test_duplicate_merge_preserves_summary_source_url_conflict_in_body(tmp_vault):
+    """`summary`/`source_url` are single-valued: when both sides are non-empty and
+    DIFFER, the target's value stays and the duplicate's is recorded in the body,
+    never dropped."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"summary": "target summary", "source_url": "https://target.example"},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "summary": "dup summary",
+            "source_url": "https://dup.example",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["summary"] == "target summary"
+    assert fm["source_url"] == "https://target.example"
+    raw = vault_api.get(original["uid"])
+    assert "Merged from a duplicate: summary: dup summary" in raw
+    assert "Merged from a duplicate: source_url: https://dup.example" in raw
+
+
 def test_duplicate_merge_adds_duplicate_title_to_aliases(tmp_vault):
     """The duplicate's title becomes an alias, so a name that used to find the
     duplicate still finds the surviving note."""
