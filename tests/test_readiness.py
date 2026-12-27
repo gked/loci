@@ -447,6 +447,7 @@ VAULT_FREE_TOOLS = {
     "record_daily_run",     # the last-success timestamp beside config.yml, not the vault
     "record_transcript_note",  # the transcript→note map beside config.yml, not the vault
     "setup_status",         # answers from config + the packaged behavior default, vault or none
+    "settings",             # the save policy, read from config + the packaged default, vault or none
 }
 
 
