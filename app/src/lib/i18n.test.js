@@ -74,6 +74,52 @@ test("review questions are translated for display only", () => {
   }
 });
 
+test("setup and settings strings are translated for display only", () => {
+  for (const en of [
+    "Setup",
+    "Automatic saving",
+    "Ask first",
+    "save",
+    "saved",
+    "Vault location",
+    "Old rules",
+    "Agent instructions",
+    "Daily summary",
+    "App permission",
+    "Set up",
+    "Test Loci",
+    "Test passed",
+    "Test failed",
+    "setting up…",
+    "Vault path",
+    "Enter a vault path.",
+    "Absolute path, e.g. ~/loci/vault",
+    "Changing the vault location does not move existing notes.",
+    "New vault",
+    "Already a vault",
+    "Folder exists (not a vault)",
+    "Change",
+    "Remove this item",
+    "Vault is set",
+    "Point Loci at a vault directory with set_vault_root.",
+    "Automatic saving is on",
+    "Automatic saving is off",
+    "The `review_before_save` setting overrides this file and asks before saving every type.",
+    "No rules block automatic saving.",
+    "Save the agent-instructions text in this app's memory.",
+    "Allow the write_vault tool in this app's permissions.",
+    "This folder already has files.",
+    "Set it up as a vault anyway?",
+    "Confirm",
+    "No changes to save.",
+    "removed type",
+    "Dropped unknown ask-first type(s): {list}",
+  ]) {
+    const ru = translate(en, "ru-RU");
+    assert.notEqual(ru, en, `${en} must have a Russian entry`);
+  }
+});
+
 test("normalizeLanguage accepts the spellings people write", () => {
   assert.equal(normalizeLanguage("ru"), "ru-RU");
   assert.equal(normalizeLanguage("ru_RU"), "ru-RU");

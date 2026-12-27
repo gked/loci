@@ -5,6 +5,8 @@ import { VaultIndex } from "./components/VaultIndex.jsx";
 import { NodeDetail } from "./components/NodeDetail.jsx";
 import { GraphView } from "./components/GraphView.jsx";
 import { ReviewList } from "./components/ReviewList.jsx";
+import { Settings } from "./components/Settings.jsx";
+import { Setup } from "./components/Setup.jsx";
 import { CommandPalette } from "./components/CommandPalette.jsx";
 import { useI18n } from "./lib/I18nProvider.jsx";
 import { getNodes, getNode, getNodeNeighbors, getRecentNodes, getGraph, getTypes } from "./lib/api.js";
@@ -295,28 +297,12 @@ export default function App() {
           <ReviewList/>
         )}
 
+        {section === "setup" && (
+          <Setup/>
+        )}
+
         {section === "settings" && (
-          <div style={{ flex: 1, display: "flex", flexDirection: "column" }} className="canvas">
-            <div style={{
-              padding: "14px 24px 12px", borderBottom: "1px solid var(--t-rule)",
-              background: "rgba(6,9,20,0.65)", flexShrink: 0,
-              display: "flex", alignItems: "center", gap: 14,
-            }}>
-              <span style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: 18, color: "var(--t-fg)" }}>{t("Calibration")}</span>
-              <span className="latin-twin">{t("calibratio · vault health")}</span>
-              <span style={{ flex: 1 }}/>
-              <span className="tel">{t("vault")} · <b>{allNodes.length}</b> loci</span>
-            </div>
-            <div style={{ flex: 1, display: "grid", placeItems: "center" }}>
-              <div style={{ textAlign: "center" }}>
-                <div className="smcaps" style={{ marginBottom: 14 }}>{t("valetudo · health")}</div>
-                <div style={{ fontFamily: "var(--font-display)", fontWeight: 500, fontSize: 72, color: "var(--t-fg)", lineHeight: 1 }}>
-                  {allNodes.length}
-                </div>
-                <div className="tel" style={{ marginTop: 8 }}>{t("loci in vault")}</div>
-              </div>
-            </div>
-          </div>
+          <Settings/>
         )}
 
         {/* Command palette overlay */}

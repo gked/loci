@@ -401,6 +401,34 @@ def test_set_vault_root_expands_a_tilde(unconfigured, tmp_path, monkeypatch):
     assert (tmp_path / "vault" / "meta").is_dir()
 
 
+def test_set_vault_root_reports_had_vault_false_for_a_folder_that_is_not_a_vault(unconfigured, tmp_path, monkeypatch):
+    """An existing folder with a stray PDF is not a vault: created and had_vault
+    both stay False even though the directory already existed."""
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "cfg" / "config.yml"))
+    target = tmp_path / "folder"
+    target.mkdir()
+    (target / "scan.pdf").write_bytes(b"%PDF-1.4")
+
+    result = set_vault_root(str(target), create=True)
+
+    assert result["created"] is False
+    assert result["had_vault"] is False
+    assert (target / "meta").is_dir()   # it was seeded after the fact
+
+
+def test_set_vault_root_reports_had_vault_true_for_an_existing_vault(unconfigured, tmp_path, monkeypatch):
+    """A folder that already held a meta/ dir is a vault: created is False but
+    had_vault is True."""
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "cfg" / "config.yml"))
+    target = tmp_path / "vault"
+    (target / "meta").mkdir(parents=True)
+
+    result = set_vault_root(str(target), create=True)
+
+    assert result["created"] is False
+    assert result["had_vault"] is True
+
+
 # ---------------------------------------------------------------------------
 # Which tools are guarded
 # ---------------------------------------------------------------------------
@@ -418,6 +446,7 @@ VAULT_FREE_TOOLS = {
     "clear_session_queue",  # the local session queue beside config.yml, not the vault
     "record_daily_run",     # the last-success timestamp beside config.yml, not the vault
     "record_transcript_note",  # the transcript→note map beside config.yml, not the vault
+    "setup_status",         # answers from config + the packaged behavior default, vault or none
 }
 
 
