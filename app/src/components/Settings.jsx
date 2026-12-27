@@ -140,7 +140,7 @@ export function Settings() {
       <HeaderStrip
         label={t("Settings")}
         latin="calibratio"
-        telemetry={<><b>{status?.ask_first?.length ?? 0}</b> {t("Ask first").toLowerCase()}</>}
+        telemetry={<><b>{status?.ask_first?.length ?? 0}</b> {t("ask before saving")}</>}
       />
 
       {form === null ? (
@@ -183,7 +183,7 @@ export function Settings() {
             </div>
 
             <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 8 }}>
-              <div className="smcaps">{t("Ask first")}</div>
+              <div className="smcaps">{t("Ask before saving these types")}</div>
               <div data-testid="settings-ask-first" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                 {types.map((ty) => (
                   <label key={ty.name} style={{
