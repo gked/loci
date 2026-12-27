@@ -216,9 +216,12 @@ INSTRUCTIONS = (
     "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
     "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
     "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
-    "render one) and the save happens only once they confirm. With review before save on (the "
-    "default) write_vault refuses a save that did not come through propose_save, with an error "
-    "that says so. In a client that shows the card, the card holds the save token and you are not "
+    "render one) and the save happens only once they confirm. Whether a type saves automatically "
+    "or must be reviewed first is set in vault/skills/behavior.yaml (ask-first by default); "
+    "write_vault refuses a save that did not come through propose_save, with an error that says "
+    "so, and review_before_save: true forces that review for every note type (files saved "
+    "through save_asset are not gated). In a client that shows "
+    "the card, the card holds the save token and you are not "
     "given one; in others pass the review_token propose_save returned, with the note unchanged, "
     "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
     "import) are the exception: a batch window (begin_batch) lets them through without a token. "
@@ -304,11 +307,13 @@ def write_vault(
     review_token: str = None,
 ) -> dict:
     """
-    Write a new item to the Loci vault. To save something on the user's behalf, call
-    propose_save first: it shows them the draft and they confirm (a card in clients that
-    can render one). With review before save on (the default) this refuses a save that did
-    not come through propose_save; pass the review_token it returned, with the note
-    unchanged, once the user has confirmed.
+    Write a new item to the Loci vault. Whether a save needs a review first is governed
+    by `behavior.yaml` (vault/skills/behavior.yaml): a type marked automatic saves straight
+    through, while an ask-first type must come through propose_save — call it first, it
+    shows the user the draft and they confirm (a card in clients that can render one);
+    pass the review_token it returned, with the note unchanged, once the user has confirmed.
+    Setting `review_before_save: true` (or LOCI_REVIEW_BEFORE_SAVE=true) forces that review
+    for every note type, automatic ones included (files saved through save_asset are not gated).
 
     Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
@@ -344,6 +349,13 @@ def write_vault(
                       the user has chosen "save as new".
         review_token: The token propose_save returned for this note.
     """
+    extra_type = (extra_fields or {}).get("type")
+    if extra_type is not None and extra_type != type:
+        return {"error": (
+            f"extra_fields.type ({extra_type!r}) must match the type argument ({type!r}). "
+            "Pass the type as the `type` argument; a different type inside extra_fields "
+            "would override it after the save gate has run."
+        )}
     review_gate.check(
         dict(type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
              author=author, relations=relations, references=references, extra_fields=extra_fields),
@@ -1486,9 +1498,10 @@ def save_asset(
 
     Provide either source_path OR content — not both.
 
-    Not for notes: with review before save on, a `document` whose inline content is
-    text (plain, or base64 that decodes to text) is refused outside an approved
-    batch; write it with propose_save and write_vault so the user reviews it.
+    Not for notes: a `document` whose inline content is text (plain, or base64 that
+    decodes to text) is refused outside an approved batch when the `document` rule
+    is ask-first or `review_before_save` is on; write it with propose_save and
+    write_vault so the user reviews it.
 
     Choosing the right mode:
     - Use source_path whenever the file exists on disk. The server reads it
@@ -1521,9 +1534,15 @@ def save_asset(
         allow_duplicate: Write even though a node with this title exists. Only
                      after the user has chosen "save as new".
     """
+    if node_type not in ("document", "asset"):
+        return {"error": (
+            f"node_type must be 'document' or 'asset', not {node_type!r}. "
+            "save_asset writes a file or media proxy node; other note types go "
+            "through propose_save and write_vault so the user reviews them."
+        )}
     import base64 as _base64
     if (node_type == "document" and content is not None and not is_base64
-            and review_gate.review_required() and not review_gate.batch_open()):
+            and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
         # A document written from text is a note: it takes the same review as write_vault.
         return dict(_DOCUMENT_FROM_TEXT)
     try:
@@ -1541,7 +1560,7 @@ def save_asset(
                 content_bytes = _base64.b64decode(normalized, validate=True)
                 # Base64 is no proof of binary: encoded text is still a note written from text.
                 if (node_type == "document" and _is_text(content_bytes, mime_type, format)
-                        and review_gate.review_required() and not review_gate.batch_open()):
+                        and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
                     return dict(_DOCUMENT_FROM_TEXT)
             else:
                 content_bytes = content.encode("utf-8")

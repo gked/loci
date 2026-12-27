@@ -1,0 +1,4 @@
+# User policy for how agents save notes. Seeded once to vault/skills/, never overwritten.
+automatic_saving: false   # default for every type; a later release flips this to true
+ask_first: [project]      # types that always ask, even when automatic_saving is true
+types: {}                 # optional per-type / per-subtype overrides (most specific wins)

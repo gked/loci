@@ -3,9 +3,10 @@ tests/test_review_gate.py
 Review before save, enforced by the server.
 
 A rule in the loci-save skill is advice, and Claude Desktop skipped the skill: it called
-write_vault directly and the review card never appeared. With `review_before_save` on (the
-default) write_vault refuses a save that did not come through propose_save. These tests pin the
-setting, the tokens, and what a model and the card each see.
+write_vault directly and the review card never appeared. With the global force on
+(`review_before_save`) write_vault refuses a save that did not come through propose_save,
+whatever the type. These tests pin the setting, the tokens, and what a model and the card
+each see; test_behavior_rules.py covers the per-type rule that decides when the force is off.
 """
 import asyncio
 import json
@@ -86,9 +87,9 @@ def _write(args, **extra):
 # the setting
 # ---------------------------------------------------------------------------
 
-def test_review_is_required_by_default(monkeypatch):
+def test_review_is_not_required_by_default(monkeypatch):
     monkeypatch.delenv(gate.ENV_VAR)
-    assert gate.review_required() is True
+    assert gate.review_required() is False
 
 
 @pytest.mark.parametrize("value, expected", [
@@ -119,25 +120,29 @@ def test_the_environment_beats_the_config_file(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize("junk", ["maybe", "", "2"])
-def test_a_value_it_cannot_read_falls_through_to_on(monkeypatch, tmp_path, junk):
-    """A typo in a setting must not quietly turn a safeguard off."""
+def test_a_value_it_cannot_read_falls_through_to_off(monkeypatch, tmp_path, junk):
+    """A typo must not quietly force review for every type."""
     monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "none.yml"))
     monkeypatch.setenv(gate.ENV_VAR, junk)
-    assert gate.review_required() is True
+    assert gate.review_required() is False
 
 
-def test_an_unreadable_config_file_leaves_it_on(monkeypatch, tmp_path):
+def test_an_unreadable_config_file_leaves_it_off(monkeypatch, tmp_path):
     cfg = tmp_path / "config.yml"
     cfg.write_text(": : not yaml : [", encoding="utf-8")
     monkeypatch.setenv("LOCI_CONFIG", str(cfg))
     monkeypatch.delenv(gate.ENV_VAR)
-    assert gate.review_required() is True
+    assert gate.review_required() is False
 
 
-def test_with_the_setting_off_nothing_is_checked():
+def test_with_the_setting_off_an_ask_first_type_still_needs_a_token(monkeypatch):
+    """Off is no longer a way around review: with the force unset, the per-type rule
+    decides, and the packaged default (automatic_saving false) makes every type ask first."""
     import os
+    monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
     os.environ[gate.ENV_VAR] = "0"
-    gate.check(GOOD, None)              # no token, no error
+    with pytest.raises(gate.ReviewRequired, match="propose_save"):
+        gate.check(GOOD, None)
 
 
 # ---------------------------------------------------------------------------
@@ -374,7 +379,9 @@ def test_a_failed_inbox_approval_opens_nothing(tmp_vault, monkeypatch):
     assert _write(GOOD).isError
 
 
-def test_with_the_setting_off_write_vault_works_as_before(tmp_vault, monkeypatch):
+def test_an_automatic_type_writes_without_a_token(tmp_vault, monkeypatch):
+    """The suite's tmp_vault seeds automatic_saving: true, so a write needs no token even
+    with the global force unset."""
     monkeypatch.setenv(gate.ENV_VAR, "0")
     assert not _write(GOOD).isError
 
@@ -492,6 +499,17 @@ def test_a_history_failure_after_the_file_was_written_spends_the_token(tmp_vault
     assert gate.is_valid_card_token(out["review_token"]) is False
     with pytest.raises(gate.ReviewRequired):
         gate.check(out["draft"], out["review_token"])
+
+
+def test_save_asset_refuses_a_node_type_other_than_document_or_asset(tmp_vault):
+    """save_asset writes a file or media proxy node only; any other note type must not
+    skip the review gate by being written here."""
+    args = dict(format="md", mime_type="text/markdown", title="Entity note",
+                content="# hi", node_type="entity")
+    refused = _structured(_call("save_asset", args))
+    assert not refused.get("uid")
+    assert "node_type must be 'document' or 'asset'" in refused.get("error", "")
+    assert not (tmp_vault / "entity-note.md").exists()
 
 
 def test_save_asset_will_not_write_a_document_from_text_without_a_review(tmp_vault):
