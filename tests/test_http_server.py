@@ -924,7 +924,7 @@ class TestVaultInspectEndpoint:
     def test_version_marker_is_a_vault(self, tmp_path):
         target = tmp_path / "vault"
         (target / "meta").mkdir(parents=True)
-        (target / "meta" / vault_init.VERSION_MARKER).write_text("22\n", encoding="utf-8")
+        (target / "meta" / vault_init.VERSION_MARKER).write_text("23\n", encoding="utf-8")
         assert vault_api.inspect_vault_path(str(target)) == {
             "exists": True,
             "had_vault": True,

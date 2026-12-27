@@ -179,7 +179,7 @@ node saved without those links is a node the graph cannot find later.
    organisation the user will meet again, a project), not for every noun.
 
 **Topics:** when saving a `topic` with a `parent_topic`, resolve the parent through the same
-call. One hit → use its UID and add a `child-of` relation. Several → pick the best, add a `child-of`
+call. One hit → use its UID and add a `belongs-to` relation. Several → pick the best, add a `belongs-to`
 plus a `relation` review item on that `uid`; none → no `relation` item, note it in the body. After the save, offer: "Want me to scan
 existing vault content for items to link to this topic?" — on yes, `loci__search_vault` for the
 title, present candidates grouped by type, and patch the topic with the confirmed links. (Step 2 lists existing topics to avoid a duplicate; here you link to them.)

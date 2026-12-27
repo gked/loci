@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from loci import api, mcp_server, skill_assembly
+from loci.tools.relation_registry import REFERENCES_DIR, RelationRegistry
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SKILLS_DIR = REPO_ROOT / "src" / "loci" / "skills"
@@ -234,6 +235,35 @@ MAX_SKILL_LINES = 305
 TOOL_CALL = re.compile(r"`loci__([a-z_]+)")
 META_READ = re.compile(r'loci__read_meta\(file="([a-z-]+)"\)')
 
+# A backtick token that is lowercase and hyphenated: the canonical shape of a
+# multi-word relation name (define_relation requires lowercase-hyphenated
+# names), which is also where a made-up name like `child-of` hides.
+BACKTICKED_KEBAB = re.compile(r"`([a-z][a-z0-9]*(?:-[a-z0-9]+)+)`")
+
+# Hyphenated backtick tokens in the skills that are NOT relation names — other
+# vocabulary the skills legitimately name in backticks. Each entry is recorded
+# with its home so a future author decides deliberately: a new hyphenated
+# non-relation token goes here, never into the relation dictionary just to
+# satisfy the guard.
+NON_RELATION_KEBAB_TOKENS = {
+    # read_meta keys (api.read_meta file_map)
+    "field-dictionary",
+    "has-asset-guide",
+    "relation-dictionary",
+    "relation-dictionary-user",
+    # document subtypes (ontology.yaml)
+    "blog-post",
+    "meeting-notes",
+    # lint codes (vault_linter)
+    "conflicted-copy",
+    "duplicate-uid",
+    # domain values (write_vault `domains`)
+    "technology-engineering",
+}
+
+# A skill's own slug (`loci-daily`, `loci-save`, ...) is prose, not a relation.
+SKILL_SLUGS = {p.parent.name for p in SKILL_FILES}
+
 
 @pytest.mark.parametrize("skill", SKILL_FILES, ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_skill_stays_short_enough_to_be_followed(skill):
@@ -247,6 +277,15 @@ def test_skill_stays_short_enough_to_be_followed(skill):
 
 def _registered_tool_names() -> set[str]:
     return {t.name for t in mcp_server.mcp._tool_manager.list_tools()}
+
+
+def _registered_relation_names() -> set[str]:
+    """Relation names the server will accept: canonical + user additions."""
+    registry = RelationRegistry.load(
+        REFERENCES_DIR / "relation-dictionary.yaml",
+        REFERENCES_DIR / "relation-dictionary-user.yaml",
+    )
+    return registry.relation_names()
 
 
 @pytest.mark.parametrize("skill", SKILL_FILES, ids=lambda p: f"{p.parent.name}/{p.name}")
@@ -272,6 +311,65 @@ def test_every_meta_key_a_skill_reads_exists(skill, tmp_vault):
         pytest.skip("reads no meta file")
     for key in sorted(keys):
         assert api.read_meta(key).strip(), f"{skill.parent.name} reads unknown meta key {key!r}"
+
+
+@pytest.mark.parametrize("skill", SKILL_FILES, ids=lambda p: f"{p.parent.name}/{p.name}")
+def test_every_relation_a_skill_names_is_registered(skill):
+    """
+    A skill that tells the model to add a relation that is not in the relation
+    registry sends the model to a write the server rejects. This bit loci-save:
+    it told the model to add `child-of` for a topic's parent, but `child-of` is
+    not a registered relation — a child topic links to its parent with
+    `belongs-to`.
+
+    Relation names are lowercase-hyphenated, so the guard scans every backtick
+    token that contains a hyphen and asserts it is a registered relation (or
+    another known hyphenated vocabulary word, or the skill's own slug).
+    Single-word relation names (`about`, `uses`) are indistinguishable from
+    ordinary prose in a deterministic check and are not scanned — the hyphenated
+    form is the multi-word shape where a made-up name hides.
+    """
+    named = set(BACKTICKED_KEBAB.findall(skill.read_text(encoding="utf-8")))
+    registered = _registered_relation_names()
+    unknown = sorted(named - registered - SKILL_SLUGS - NON_RELATION_KEBAB_TOKENS)
+    assert not unknown, (
+        f"{skill.parent.name} names {unknown}, which is not a registered "
+        "relation — use an existing relation, register the name in "
+        "relation-dictionary.yaml, or (if it is other vocabulary) add it to "
+        "NON_RELATION_KEBAB_TOKENS"
+    )
+
+
+FIELD_DICTIONARY = SKILLS_DIR / "references" / "field-dictionary.md"
+
+# The `relations` field's description ends in a parenthetical of example relation
+# verbs. `authored-by` slipped into that list once and was not a registered
+# relation, sending the model to a write the server rejects.
+RELATION_EXAMPLE_LIST = re.compile(r"where type is a relation verb \(e\.g\. ([^)]+)\)")
+
+
+def test_field_dictionary_names_only_registered_relations_in_the_example_list():
+    """
+    The skill scan above reaches SKILL.md files, but `relations` is documented in
+    field-dictionary.md, which no skill glob covers. Its example list is the one
+    place the reference enumerates relation verbs, and an unregistered name there
+    is the same bug as a stale skill. Scope to that list rather than scanning the
+    whole file: the surrounding prose names domain values, subtypes and genre
+    slugs that are not relations and would drown the signal in false positives.
+    """
+    text = FIELD_DICTIONARY.read_text(encoding="utf-8")
+    match = RELATION_EXAMPLE_LIST.search(text)
+    assert match, (
+        "field-dictionary.md no longer spells the relation-verb example list — "
+        "restore it or drop this guard"
+    )
+    tokens = {token.strip() for token in match.group(1).split(",") if token.strip()}
+    unknown = sorted(tokens - _registered_relation_names())
+    assert not unknown, (
+        f"field-dictionary.md names {unknown} as example relation verbs, which "
+        "are not registered — use an existing relation or register the name in "
+        "relation-dictionary.yaml"
+    )
 
 
 @pytest.mark.parametrize(
