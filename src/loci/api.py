@@ -2587,11 +2587,12 @@ def _append_body(base: str, extra: str) -> str:
 
 def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
     """{path: bytes} for every note whose `relations` reference one of `dup_uids`,
-    whose `needs_user_review` item `uid` references one of `dup_uids`, or whose
-    `subject_uid` or `parent_topic` references one of `dup_uids`, with that uid
-    changed to `target_uid` (relations de-duped by uid+type, review items by their
-    canonical key). Skips the notes in `exclude` (the duplicates being deleted and
-    the target, whose relations and review items are rebuilt by the merge itself)."""
+    whose `needs_user_review` item `uid` (or a stored `edit.entity`) references
+    one of `dup_uids`, or whose `subject_uid` or `parent_topic` references one of
+    `dup_uids`, with that uid changed to `target_uid` (relations de-duped by
+    uid+type, review items by their canonical key). Skips the notes in `exclude`
+    (the duplicates being deleted and the target, whose relations and review
+    items are rebuilt by the merge itself)."""
     writes: dict = {}
     root = _vault_root()
     for md_file in sorted(root.rglob("*.md")):
@@ -2638,6 +2639,15 @@ def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
                 it = dict(item)
                 if str(it.get("uid") or "") in dup_uids:
                     it["uid"] = target_uid
+                    changed = True
+                # A stored relation edit can name a deleted duplicate as the
+                # entity to link ("Another <type>" with the duplicate picked):
+                # re-point it too, or the daily run links the deleted uid later.
+                edit = it.get("edit")
+                if isinstance(edit, dict) and str(edit.get("entity") or "") in dup_uids:
+                    edit = dict(edit)
+                    edit["entity"] = target_uid
+                    it["edit"] = edit
                     changed = True
                 key = _review_item_key(it)
                 if key in seen:
@@ -2793,11 +2803,12 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     target itself is dropped too; the duplicate's `task`/`node` review items are
     dropped ("Merge" answers them, so a moved "Delete" item would delete the
     surviving original) while its other review items move onto the target; every
-    other note's inbound links, review items, `subject_uid` and `parent_topic`
-    that point at a deleted duplicate are re-pointed at the target, and the
-    transcript→note queue entries naming a deleted duplicate are re-pointed at
-    the target too. A merge into an archived target that carries an active
-    duplicate makes the survivor active, so the new content is not hidden.
+    other note's inbound links, review items (including a stored `edit.entity`),
+    `subject_uid` and `parent_topic` that point at a deleted duplicate are
+    re-pointed at the target, and the transcript→note queue entries naming a
+    deleted duplicate are re-pointed at the target too. A merge into an archived
+    target that carries an active duplicate makes the survivor active, so the new
+    content is not hidden.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type or subtype differs from the target's, or when any two of the notes name

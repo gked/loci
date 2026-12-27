@@ -1672,6 +1672,36 @@ def test_duplicate_merge_makes_an_archived_target_active(tmp_vault):
     assert fm["archived_at"] is None
 
 
+def test_duplicate_merge_repoints_a_stored_edit_entity(tmp_vault):
+    """A third note's relation item whose stored edit names the deleted
+    duplicate as the entity is re-pointed at the target."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    linker = _save(
+        "The Linker",
+        type="document",
+        needs_user_review=[{
+            "item": "relation",
+            "uid": dup["uid"],
+            "reason": "who is this?",
+            "added": "2026-12-18",
+            "edit": {"entity": dup["uid"]},
+        }],
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(linker["uid"])
+    item = fm["needs_user_review"][0]
+    assert item["uid"] == original["uid"]
+    assert item["edit"] == {"entity": original["uid"]}
+
+
 def test_duplicate_update_existing_is_unknown(tmp_vault):
     """"Update the existing note" is not an answer: "Keep both" and "Merge" are
     the two duplicate answers."""
