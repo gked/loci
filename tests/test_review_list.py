@@ -1554,6 +1554,63 @@ def test_duplicate_merge_refuses_a_missing_target(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "duplicate"
 
 
+def test_duplicate_merge_takes_a_real_article_author(tmp_vault):
+    """A duplicate article's real `author` replaces the target's default
+    ("self"), so the merge does not drop the content's author."""
+    original = _save(
+        "The Article",
+        type="article",
+        extra={"subtype": "article", "source_url": "https://target.example"},
+    )
+    dup = _save(
+        "The Article (copy)",
+        type="article",
+        extra={
+            "subtype": "article",
+            "source_url": "https://dup.example",
+            "author": "Jane Writer",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["author"] == "Jane Writer"
+
+
+def test_duplicate_merge_keeps_differing_real_authors_in_body(tmp_vault):
+    """Two different real authors keep the target's and preserve the duplicate's
+    in the body, never dropped."""
+    original = _save(
+        "The Article",
+        type="article",
+        extra={
+            "subtype": "article",
+            "source_url": "https://target.example",
+            "author": "Alice Author",
+        },
+    )
+    dup = _save(
+        "The Article (copy)",
+        type="article",
+        extra={
+            "subtype": "article",
+            "source_url": "https://dup.example",
+            "author": "Jane Writer",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["author"] == "Alice Author"
+    assert "Merged from a duplicate: author: Jane Writer" in vault_api.get(original["uid"])
+
+
 def test_duplicate_update_existing_is_unknown(tmp_vault):
     """"Update the existing note" is not an answer: "Keep both" and "Merge" are
     the two duplicate answers."""

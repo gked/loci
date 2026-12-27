@@ -2657,10 +2657,13 @@ def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
 
 
 # Frontmatter fields a merge never copies from a duplicate: identity/metadata
-# that names the note itself rather than what it holds.
+# that names the note itself rather than what it holds. `author` is NOT here —
+# it has its own carry-over rule (`_carry_author`): a real author on the
+# duplicate replaces a default on the target, and two differing real authors
+# keep the target's with the duplicate's preserved in the body.
 _MERGE_SKIP_FIELDS = frozenset({
     "uid", "type", "created_at", "updated_at", "archived_at",
-    "state", "path", "title", "author",
+    "state", "path", "title",
 })
 
 # Single-value fields with their own rule (the target wins when present, else a
@@ -2736,6 +2739,28 @@ def _carried_note(key, value) -> str:
     return f"Merged from a duplicate: {key}: {_fmt_carried_value(value)}"
 
 
+def _author_is_default(value) -> bool:
+    """Whether `author` is the default ("self", blank, or None) — a value that
+    names the saver rather than the content, so it never wins over a real one."""
+    if value is None:
+        return True
+    return str(value).strip() in ("", "self")
+
+
+def _carry_author(merged_fm, dup_author, body_notes) -> None:
+    """Carry a duplicate's `author` losslessly. The default ("self", blank, or
+    None) is never a real value: a real author replaces a default on the target,
+    while two differing real authors keep the target's and preserve the
+    duplicate's in the body."""
+    if _author_is_default(dup_author):
+        return
+    current = merged_fm.get("author")
+    if _author_is_default(current):
+        merged_fm["author"] = dup_author
+    elif str(current) != str(dup_author):
+        body_notes.append(_carried_note("author", dup_author))
+
+
 def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     """Fold every duplicate note in `note_uids` into the existing note at
     `target_uid`, as ONE history commit (undo restores every file). A repeated
@@ -2751,16 +2776,18 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     scalar the target lacks is taken from the duplicate; a scalar both notes hold
     but disagree on is kept from the target and preserved as a
     `Merged from a duplicate:` note in the body rather than dropped — including a
-    differing `summary`/`source_url`. The duplicate's title is added to the
-    target's `aliases`. `has_asset` keeps its single-value rule (judged by its
-    real file locations). Relations that would self-loop back to the target or
-    dangle at a deleted duplicate are dropped; the duplicate's `task`/`node`
-    review items are dropped ("Merge" answers them, so a moved "Delete" item
-    would delete the surviving original) while its other review items move onto
-    the target; every other note's inbound links, review items and `subject_uid`
-    that point at a deleted duplicate are re-pointed at the target, and the
-    transcript→note queue entries naming a deleted duplicate are re-pointed at
-    the target too.
+    differing `summary`/`source_url`. `author` carries its own rule: a real author
+    replaces a default (`self`, blank, or None) on the target, and two differing
+    real authors keep the target's with the duplicate's preserved in the body.
+    The duplicate's title is added to the target's `aliases`. `has_asset` keeps
+    its single-value rule (judged by its real file locations). Relations that
+    would self-loop back to the target or dangle at a deleted duplicate are
+    dropped; the duplicate's `task`/`node` review items are dropped ("Merge"
+    answers them, so a moved "Delete" item would delete the surviving original)
+    while its other review items move onto the target; every other note's inbound
+    links, review items and `subject_uid` that point at a deleted duplicate are
+    re-pointed at the target, and the transcript→note queue entries naming a
+    deleted duplicate are re-pointed at the target too.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type or subtype differs from the target's, or when any two of the notes name
@@ -2858,6 +2885,11 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
         if dup_title and dup_title.lower() != target_title.lower():
             aliases.append(dup_title)
 
+        # `author` carries its own rule, not the generic scalar one: a real
+        # author replaces a default on the target, and two differing real
+        # authors keep the target's with the duplicate's preserved in the body.
+        _carry_author(merged_fm, fm.get("author"), body_notes)
+
         # Every other key is carried losslessly. An ordered list (`steps`) keeps
         # the target's unchanged and records a differing duplicate in the body;
         # any other list is unioned by appending only new items (never touching
@@ -2870,6 +2902,7 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
                 or key in _MERGE_SINGLE_FIELDS
                 or key in _MERGE_DICT_LIST_FIELDS
                 or key in ("tags", "domains", "aliases")
+                or key == "author"
             ):
                 continue
             if key in _MERGE_ORDERED_LIST_FIELDS:
