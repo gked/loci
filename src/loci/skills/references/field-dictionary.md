@@ -416,7 +416,7 @@ type: string
 required: no
 description: >
   UID of the broader parent topic if this is a sub-topic.
-  When set, also add a relation of type child-of pointing to the parent topic UID —
+  When set, also add a relation of type belongs-to pointing to the parent topic UID —
   parent_topic is a denormalized copy for human readability; the graph edge is the
   authoritative link for traversal.
 
