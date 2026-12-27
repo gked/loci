@@ -20,7 +20,6 @@ versa) and renders a removed/unknown type unchecked and disabled.
 import asyncio
 import concurrent.futures
 import json
-import time
 
 import pytest
 import yaml
@@ -68,6 +67,10 @@ window.addEventListener("message", async (e) => {
   } else if (d.method === "tools/call") {
     const name = d.params.name, args = d.params.arguments || {};
     window.calls.push({name, arguments: args});
+    if (window.mcp_call_error && name === window.mcp_call_error) {
+      reply(d.id, { isError: true, content: [{ type: 'text', text: name + ' failed' }] });
+      return;
+    }
     reply(d.id, await window.mcp_call(name, args));
   } else if (d.method === "ui/message" || d.method === "ui/update-model-context") {
     window.messages.push({method: d.method, ...d.params}); reply(d.id, {});
@@ -123,17 +126,6 @@ def _ui_messages(page):
 
 def _wait_for_messages(page, n):
     page.wait_for_function("window.messages.filter(m => m.method === 'ui/message').length >= %d" % n)
-
-
-def _wait_for_visible_any(view, *testids, timeout_ms=5000):
-    """Wait until at least one of the given testids is visible in the card frame."""
-    locs = [view.locator("[data-testid=%s]" % t) for t in testids]
-    deadline = time.time() + timeout_ms / 1000.0
-    while time.time() < deadline:
-        if any(loc.is_visible() for loc in locs):
-            return
-        time.sleep(0.05)
-    raise AssertionError("none of %s became visible" % (testids,))
 
 
 def _setup_result():
@@ -271,11 +263,87 @@ def test_setup_vault_input_inspects_and_asks_about_a_non_vault_folder(card, tmp_
     assert card.errors == []
 
 
-def test_setup_card_copy_shows_a_confirmation_or_error(card, tmp_vault):
+def test_setup_card_confirm_sends_the_confirmed_note(card, tmp_vault, tmp_path):
+    nonvault = tmp_path / "nonvault"
+    nonvault.mkdir()
+    (nonvault / "file.txt").write_text("x", encoding="utf-8")
+
+    view = card(setup_html(), _setup_result(), "sp-card")
+    view.locator("[data-testid=sp-vault-change]").click()
+    view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
+    expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
+
+    view.locator("[data-testid=sp-vault-confirm-yes]").click()
+    _wait_for_messages(card.page, 1)
+    messages = _ui_messages(card.page)
+    assert len(messages) == 1
+
+    text = messages[0]["content"]["text"]
+    assert "Vault path:" in text
+    assert "confirmed setting it up as a vault anyway" in text
+    assert card.errors == []
+
+
+def test_setup_card_cancel_reprompts_on_setup_and_sends_nothing(card, tmp_vault, tmp_path):
+    nonvault = tmp_path / "nonvault"
+    nonvault.mkdir()
+    (nonvault / "file.txt").write_text("x", encoding="utf-8")
+
+    view = card(setup_html(), _setup_result(), "sp-card")
+    view.locator("[data-testid=sp-vault-change]").click()
+    view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
+    expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
+
+    view.locator("[data-testid=sp-vault-confirm-no]").click()
+    expect(view.locator("[data-testid=sp-vault-confirm]")).to_have_count(0)
+
+    view.locator("[data-testid=sp-setup]").click()
+    expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
+    assert _ui_messages(card.page) == []
+    assert card.errors == []
+
+
+def test_setup_card_removed_vault_after_confirm_still_sends_no_path(card, tmp_vault, tmp_path):
+    nonvault = tmp_path / "nonvault"
+    nonvault.mkdir()
+    (nonvault / "file.txt").write_text("x", encoding="utf-8")
+
+    view = card(setup_html(), _setup_result(), "sp-card")
+    view.locator("[data-testid=sp-vault-change]").click()
+    view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
+    expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
+
+    view.locator("[data-testid=sp-item-remove][data-id='vault']").click()
+    view.locator("[data-testid=sp-setup]").click()
+    _wait_for_messages(card.page, 1)
+    messages = _ui_messages(card.page)
+    assert len(messages) == 1
+
+    text = messages[0]["content"]["text"]
+    assert "Vault path:" not in text
+    assert "Removed items: vault" in text
+    assert card.errors == []
+
+
+def test_setup_card_copy_shows_done_when_clipboard_is_allowed(card, tmp_vault):
+    card.page.context.grant_permissions(["clipboard-write"])
     view = card(setup_html(), _setup_result(), "sp-card")
 
     view.locator("[data-testid=sp-copy-text]").click()
-    _wait_for_visible_any(view, "sp-copy-done", "sp-copy-error")
+    expect(view.locator("[data-testid=sp-copy-done]")).to_be_visible()
+    expect(view.locator("[data-testid=sp-copy-error]")).not_to_be_visible()
+    assert card.errors == []
+
+
+def test_setup_card_copy_shows_error_when_read_meta_fails(card, tmp_vault):
+    view = card(setup_html(), _setup_result(), "sp-card")
+    # Make the fake host's mcp_call fail for read_meta, so the card cannot fetch
+    # the text and must not claim "Copied".
+    card.page.evaluate("window.mcp_call_error = 'read_meta'")
+
+    view.locator("[data-testid=sp-copy-text]").click()
+    expect(view.locator("[data-testid=sp-copy-error]")).to_be_visible()
+    expect(view.locator("[data-testid=sp-copy-done]")).not_to_be_visible()
     assert card.errors == []
 
 

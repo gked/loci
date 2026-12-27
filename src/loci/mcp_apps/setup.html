@@ -604,16 +604,11 @@ async function sendSetupMessage() {
 
 async function runSetup() {
   const path = (S.vaultPath || "").trim();
-  // A non-vault, non-empty folder must be confirmed before it is sent: inspect
-  // now (even if the debounce has not fired yet) and stop on the confirm prompt.
-  if (path && !S.confirmed) {
+  if (path && !S.removed.has("vault") && !S.confirmed) {
     clearTimeout(inspectTimer);
     await inspectPath(path);
-    if (S.confirmNeeded) {
-      revealConfirm();
-      reportHeight();
-      return;
-    }
+    if (S.inspectError) { reportHeight(); return; }   // medium 2: never send unconfirmed
+    if (S.confirmNeeded) { revealConfirm(); reportHeight(); return; }
   }
   await sendSetupMessage();
 }
