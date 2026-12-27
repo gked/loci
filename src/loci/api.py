@@ -3791,7 +3791,9 @@ def setup_status() -> dict:
     effective save policy (resolved the same way the review gate reads it);
     `review_forced` is the global `review_before_save` force, surfaced top-level
     so the Settings page can reflect it without parsing `automatic-saving`;
-    `version` is the running Loci; `items` is the checklist the card shows.
+    `version` is the running Loci; `types` is the full type vocabulary in
+    registry order (the settings card's ask-first checkboxes); `items` is the
+    checklist the card shows.
 
     Three items Loci cannot determine on its own — the agent instructions live
     in the app's own memory, the daily summary is a scheduled task the agent
@@ -3873,12 +3875,20 @@ def setup_status() -> dict:
         },
     ]
 
+    # The type vocabulary the settings card offers as its ask-first checkboxes,
+    # in registry order (canonical first, then user-defined) — the same list the
+    # Settings page reads through /api/types. The registry falls back to the
+    # packaged references when no vault is configured, so this works with no
+    # vault, exactly like the rest of setup_status.
+    types = [td.name for td in get_registry(root).types()]
+
     return {
         "vault": {"set": vault_set, "path": vault_path},
         "automatic_saving": automatic,
         "ask_first": ask_first,
         "review_forced": review_forced,
         "version": app_version(),
+        "types": types,
         "items": items,
     }
 

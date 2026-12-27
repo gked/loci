@@ -39,6 +39,18 @@ def test_setup_status_reports_vault_policy_version_and_items(tmp_vault):
     ]
 
 
+def test_setup_status_reports_the_type_vocabulary(tmp_vault):
+    """The settings card's ask-first checkboxes come from the same report."""
+    out = api.setup_status()
+    # Canonical types in ontology order, exactly as the registry serves them.
+    assert out["types"][:5] == ["document", "article", "bookmark", "conversation", "project"]
+    assert "task" in out["types"]
+    assert "entity" in out["types"]
+    assert "log" in out["types"]
+    # Every ask-first name is a real type from the same vocabulary.
+    assert set(out["ask_first"]) <= set(out["types"])
+
+
 def test_setup_status_marks_the_three_undeterminable_items_unknown(tmp_vault):
     out = api.setup_status()
     by_id = {item["id"]: item for item in out["items"]}
