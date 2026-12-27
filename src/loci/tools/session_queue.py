@@ -236,6 +236,59 @@ def read_notes() -> dict:
     return out
 
 
+def repoint_notes(replacements: dict) -> Path:
+    """Rewrite the transcript→note map, changing every entry whose uid matches a
+    key of `replacements` to the mapped value; an entry mapped to a falsy value
+    (None or '') is dropped. Every other line is left byte-for-byte intact.
+    Returns the map path; a missing map or an empty replacement set leaves the
+    file untouched.
+
+    The duplicate-merge path uses this to re-point a transcript→note entry that
+    names a note the merge just deleted, so the next daily run updates the
+    surviving note instead of re-creating the deleted one. `record_note` only
+    appends, so this is the one place the map is rewritten — under the queue
+    lock, the same way `clear` rewrites the queue."""
+    mapped = {str(k): (str(v) if v else None) for k, v in (replacements or {}).items()}
+    p = notes_path()
+    if not mapped or not p.is_file():
+        return p
+    with _queue_lock():
+        if not p.is_file():
+            return p
+        lines = p.read_text(encoding="utf-8").splitlines()
+        changed = False
+        kept: list[str] = []
+        for line in lines:
+            if not line.strip():
+                kept.append(line)
+                continue
+            try:
+                data = json.loads(line)
+            except json.JSONDecodeError:
+                kept.append(line)
+                continue
+            if not isinstance(data, dict) or data.get("uid") is None:
+                kept.append(line)
+                continue
+            uid = str(data["uid"])
+            if uid not in mapped:
+                kept.append(line)
+                continue
+            if mapped[uid] is None:
+                changed = True
+                continue
+            data["uid"] = mapped[uid]
+            kept.append(json.dumps(data, ensure_ascii=False))
+            changed = True
+        if not changed:
+            return p
+        content = "\n".join(kept) + ("\n" if kept else "")
+        tmp = p.with_name(p.name + ".tmp")
+        tmp.write_text(content, encoding="utf-8")
+        fs_retry.replace(tmp, p)
+    return p
+
+
 def record_note(path: str, uid: str) -> Path:
     """Append one transcript→note mapping. Returns the map file path. Like
     `record`, it only appends, so it stays cheap and never rewrites the map."""

@@ -215,6 +215,19 @@ def test_read_notes_returns_the_latest_mapping_per_path():
     assert session_queue.read_notes() == {"/tmp/a.jsonl": "uid-a2", "/tmp/b.jsonl": "uid-b1"}
 
 
+def test_repoint_notes_repoints_and_drops_entries():
+    """repoint_notes rewrites the map: a uid in the map is re-pointed, one mapped
+    to None is dropped, and every other line is left untouched."""
+    session_queue.record_note("/tmp/a.jsonl", "uid-a")
+    session_queue.record_note("/tmp/b.jsonl", "uid-b")
+    session_queue.record_note("/tmp/c.jsonl", "uid-c")
+
+    session_queue.repoint_notes({"uid-a": "uid-z", "uid-b": None})
+
+    assert session_queue.read_notes() == {"/tmp/a.jsonl": "uid-z", "/tmp/c.jsonl": "uid-c"}
+    assert session_queue.note_for("/tmp/b.jsonl") is None
+
+
 def test_run_hook_session_end_records_and_bad_usage_returns_2(tmp_path, monkeypatch):
     """The `loci hook session-end <path>` handler, and its usage gate."""
     import sys
