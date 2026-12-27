@@ -299,6 +299,7 @@ export function VaultRail({ active, onNav, nodes, types = [], userTypes = [], ac
         <Row active={active} onNav={onNav} id="all"      label="All loci"  latin="omnia loca"  icon="∎" count={nodes.length}/>
         <Row active={active} onNav={onNav} id="recent"   label="Recent"    latin="recentia"    icon="↺"/>
         <Row active={active} onNav={onNav} id="graph"    label="Topology"  latin="topologia"   icon="◌"/>
+        <Row active={active} onNav={onNav} id="review"   label="Review"    latin="recensio"    icon="◈"/>
 
         {types.length > 0 && (
           <>

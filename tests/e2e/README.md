@@ -167,6 +167,15 @@ style-driven markup, so text selectors break on every design pass.
 | `palette-result` | `CommandPalette.jsx` | `data-uid` |
 | `graph-node` | `GraphView.jsx` | `data-uid`, `data-selected` |
 | `api-error` | `App.jsx` | — |
+| `review-list` | `ReviewList.jsx` | — |
+| `review-entry` | `ReviewList.jsx` | one per open question; `data-kind` (relation/duplicate/task/node) |
+| `review-kind`, `review-question`, `review-reason`, `review-notes` | `ReviewList.jsx` | the question's kind, the kind's question, its reason and the affected notes (with their types) |
+| `review-target` | `ReviewList.jsx` | the target of a relation/duplicate question; `data-uid` |
+| `review-answer` | `ReviewList.jsx` | one per answer label; `data-answer` is the canonical label sent to the API, `data-active` |
+| `review-freeform-input`, `review-freeform-apply`, `review-freeform-cancel` | `ReviewList.jsx` | the free-form text box for "Edit"/"Change type", its apply and cancel buttons |
+| `review-candidates`, `review-candidate`, `review-no-candidates` | `ReviewList.jsx` | the relation "Another <type>" picker; candidate carries `data-uid` |
+| `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit" confirmation |
+| `review-error`, `review-empty`, `review-more` | `ReviewList.jsx` | the list-level fetch error; the empty state; the pagination "more" button |
 
 Elements with a real accessible name (`aria-label="filter tags"`, placeholders)
 use `get_by_role` / `get_by_placeholder` instead — no testid needed.
@@ -232,6 +241,27 @@ host changes.
 | `nv-saved`, `nv-not-notified`, `nv-unconfirmed`, `nv-quiet`, `nv-handoff` | `node_view.html` | the outcome: written; written but the host refused the message; written but the host has not confirmed the message arrived; written and only the quiet context fallback took the message (the assistant will not react until the user writes); handed back to the assistant |
 
 **When you add a testid to the view, add it to this table.**
+
+## `test_review_list_view.py` — the review-list card
+
+Like `test_save_review_view.py`, this drives `src/loci/mcp_apps/review_list.html`
+in Chromium behind a fake host, but hands it a real `review_list` result and
+forwards the card's `tools/call` to the real server. It needs no vite build or
+uvicorn. It proves the relation "Another <type>" answer lists candidate names
+(same-type nodes) rather than only a text box.
+
+| Testid | Where | Extra attributes |
+|---|---|---|
+| `rl-card` | `review_list.html` | `data-status` (`waiting`, `loaded`) |
+| `rl-entry` | `review_list.html` | one per question; `data-kind` (relation/duplicate/task/node) |
+| `rl-question`, `rl-reason`, `rl-kind`, `rl-target`, `rl-notes` | `review_list.html` | the kind's question, its reason, the kind badge, the target and the affected notes (with their types) |
+| `rl-answer` | `review_list.html` | one per answer label; `data-answer` is the canonical label sent to the assistant |
+| `rl-candidate-box`, `rl-candidates` | `review_list.html` | the "Another <type>" picker and its heading |
+| `rl-candidate` | `review_list.html` | one per same-type candidate; `data-uid` |
+| `rl-no-candidates` | `review_list.html` | shown when no same-type node matches |
+| `rl-someone-else` | `review_list.html` | arms the free-form box for a brand-new node |
+| `rl-freeform-input`, `rl-freeform-submit`, `rl-freeform-hint` | `review_list.html` | the free-form text box for "Edit"/"Change type"/"Someone else" |
+| `rl-sent` | `review_list.html` | the sent/failed status line |
 
 ## `test_packaged_ui.py` runs its own server
 

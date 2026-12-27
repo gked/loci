@@ -109,6 +109,43 @@ const ru = {
   "open": "открыть",
   "{n} results": "результатов: {n}",
 
+  // Review
+  "Review": "Проверка",
+  "open questions": "открытых вопросов",
+  "vacuum · nothing to review": "vacuum · проверять нечего",
+  "target": "цель",
+  "notes": "заметки",
+  "type your answer…": "введите ответ…",
+  "apply": "применить",
+  "choose a replacement": "выберите замену",
+  "no candidates": "кандидатов нет",
+  "Someone else": "Кто-то ещё",
+  "more": "ещё",
+  "saved — the daily run applies it": "сохранено — ежедневный прогон применит это",
+  "no note to answer": "нечего отвечать — нет заметки",
+  "What does it belong to?": "К чему это относится?",
+  "Do I already have it?": "Это у меня уже есть?",
+  "Do you want this task or project?": "Хотите эту задачу или проект?",
+  "Do you want to keep this note?": "Хотите оставить эту заметку?",
+
+  // Review — the kind badge and the answer labels. The English label is the key
+  // and what is sent to the server; only the display is translated. "Another
+  // <type>" keeps its "<type>" placeholder so the caller can fill the target's
+  // type after translating.
+  "relation": "связь",
+  "duplicate": "дубликат",
+  "task": "задача",
+  "node": "заметка",
+  "Yes": "Да",
+  "Another <type>": "Другой <type>",
+  "Remove the link": "Убрать связь",
+  "Keep both": "Оставить оба",
+  "Yes, keep": "Да, оставить",
+  "Edit": "Изменить",
+  "Delete": "Удалить",
+  "Yes, it is this type": "Да, это этот тип",
+  "Change type": "Сменить тип",
+
   // Graph
   "{nodes} nodes · {edges} edges": "узлов: {nodes} · связей: {edges}",
   "{n}-hop": "шаг {n}",

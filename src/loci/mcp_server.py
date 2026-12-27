@@ -35,14 +35,22 @@ import json
 import os
 import sys
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Optional
 
 import yaml
 
 from loci import api as vault
 from loci import review_gate
 from loci.console import use_utf8_output
-from loci.mcp_apps import NODE_VIEW_URI, UI_EXTENSION, UI_MIME, node_view_html
+from loci.language import get_language
+from loci.mcp_apps import (
+    NODE_VIEW_URI,
+    REVIEW_LIST_URI,
+    UI_EXTENSION,
+    UI_MIME,
+    node_view_html,
+    review_list_html,
+)
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
 from loci.tools import notice_state
@@ -609,6 +617,214 @@ def propose_save(
     )
 
 
+# The review-list card is the same shape as propose_save: a `ui` link attached to the tool while
+# the card is on, and a plain-text list for every other client. Nothing is written here — the
+# answer the user picks comes back as a message, and the model applies it through the apply path.
+_REVIEW_LIST_SHOWN = (
+    "The user is looking at the list of open review questions in a card. Nothing has been "
+    "applied. Do not apply any answer yourself: the user picks one on the card, and a message "
+    "will arrive with their choice. Say in one line that the questions are ready to review, "
+    "then stop and wait. When the answer message arrives, apply it for every note listed with "
+    "`apply_review_answer`, then continue."
+)
+_REVIEW_LIST_UI_META = {"ui": {"resourceUri": REVIEW_LIST_URI}, "ui/resourceUri": REVIEW_LIST_URI}
+
+
+@mcp.resource(
+    REVIEW_LIST_URI,
+    name="Review list",
+    description="Interactive card listing open review questions with answer buttons.",
+    mime_type=UI_MIME,
+)
+def review_list_view() -> str:
+    return review_list_html()
+
+
+# Kept so apply_review_card_setting can take the view out of resources/list while the card is
+# off and put it back when it is on, exactly like the node view.
+_REVIEW_LIST_RESOURCE = mcp._resource_manager._resources[REVIEW_LIST_URI]
+
+
+# The review question, translated for the plain-text fallback (the English string
+# is the key, mirroring the card's and the web app's tables).
+_REVIEW_QUESTION_RU = {
+    "What does it belong to?": "К чему это относится?",
+    "Do I already have it?": "Это у меня уже есть?",
+    "Do you want this task or project?": "Хотите эту задачу или проект?",
+    "Do you want to keep this note?": "Хотите оставить эту заметку?",
+}
+
+
+def _question_text(question: str, lang: str) -> str:
+    """The review question in the configured language; English is the key."""
+    if lang == "ru-RU":
+        return _REVIEW_QUESTION_RU.get(question, question)
+    return question
+
+
+def _fill_answer_type(entry: dict, answer: str) -> str:
+    """Fill the relation answer's `<type>` placeholder with the target's subtype
+    when it has one, else its type (the same substitution the card makes before
+    showing it)."""
+    if "<type>" not in answer:
+        return answer
+    target = entry.get("target") or {}
+    t = str(target.get("subtype") or target.get("type") or "").strip() or "node"
+    return answer.replace("<type>", t)
+
+
+def _type_label(subtype, ttype) -> str:
+    """The node type for display: "subtype · type" when a subtype is present (a
+    person entity shows "person · entity"), else the type or subtype alone."""
+    subtype = str(subtype or "").strip()
+    ttype = str(ttype or "").strip()
+    if subtype and ttype:
+        return f"{subtype} · {ttype}"
+    return subtype or ttype
+
+
+def _review_list_text(result: dict) -> str:
+    """The plain-text fallback: one line per question with the note and target
+    uids, so the model can apply an answer from the text list alone. Never empty:
+    a vault with nothing pending still says so."""
+    entries = result.get("entries") or []
+    total = result.get("total", 0)
+    if not entries:
+        return "No open review questions."
+    lang = get_language()
+    lines = [f"{total} open review question{'s' if total != 1 else ''}."]
+    for i, entry in enumerate(entries, 1):
+        kind = entry.get("kind", "")
+        question = _question_text(str(entry.get("question") or ""), lang)
+        # The reason is matched verbatim by the server, so print it exactly —
+        # JSON-quoted, whitespace and newlines intact — never stripped.
+        reason = str(entry.get("reason") or "")
+        reason_text = json.dumps(reason, ensure_ascii=False) if reason else "(no reason)"
+        target = entry.get("target")
+        notes = entry.get("notes") or []
+        answers = entry.get("answers") or []
+        target_text = ""
+        if target and target.get("uid"):
+            name = str(target.get("title") or "").strip()
+            label = _type_label(target.get("subtype"), target.get("type"))
+            target_text = (
+                f" (target uid {target['uid']}"
+                + (f" · \"{name}\"" if name else "")
+                + (f" · {label}" if label else "")
+                + ")"
+            )
+        notes_text = ", ".join(
+            f"note {n.get('uid') or '?'} · \"{str(n.get('title') or '').strip()}\""
+            + (f" · {_type_label(n.get('subtype'), n.get('type'))}" if _type_label(n.get('subtype'), n.get('type')) else "")
+            for n in notes
+        ) or "—"
+        answers_text = " | ".join(_fill_answer_type(entry, a) for a in answers)
+        lines.append(f"{i}. {kind} — {question} — reason {reason_text}{target_text} — {notes_text} — answers: {answers_text}")
+    if result.get("next_offset") is not None:
+        lines.append(
+            f"(more follow: call review_list again with offset={result.get('next_offset')} "
+            "to see the next page)"
+        )
+    return "\n".join(lines)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@requires_vault
+def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToolResult:
+    """
+    List the user's open review questions — notes waiting for a decision — on a
+    card, or as plain text where no card can be shown. Writes nothing.
+
+    Each entry is one question the vault is holding: a relation that may point
+    at the wrong node, a duplicate title, a task the user was unsure about, or a
+    node whose type is in doubt. `reason` is the question; `notes` are the notes
+    it affects; `target` is the node a relation/duplicate item points at (else
+    null); `answers` are the answer labels.
+
+    On a client that can render the card, the card lists every question with its
+    answers as buttons and a text box for the free-form answers ("Edit", "Change
+    type", "Another <type>", "Someone else"). The user picks an answer there, and a message
+    arrives with their choice: the kind, reason, target uid (when there is one),
+    the affected notes, the answer, and any free-form text. Apply that answer
+    once with `apply_review_answer` (kind, target_uid, answer, note_uids=[…],
+    reason, extra=…, user_confirmed=true), passing every note in the entry.
+
+    On a client that cannot render the card, the same list comes back as plain
+    text, one line per question with its answers; show it in chat and ask the
+    user, then apply the answer the same way.
+
+    Returns {review: "shown", message, entries, total, offset, limit, next_offset}
+    on the card, or the plain-text list otherwise. Page with offset/limit.
+    """
+    result = vault.review_list(offset=offset, limit=limit)
+    if _client_supports_apps(ctx):
+        out = dict(result)
+        out["review"] = "shown"
+        out["message"] = _REVIEW_LIST_SHOWN
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+            structuredContent=out,
+            _meta={"loci/language": get_language()},
+        )
+    return CallToolResult(content=[TextContent(type="text", text=_review_list_text(result))])
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def apply_review_answer(
+    kind: str,
+    target_uid: Optional[str] = None,
+    answer: str = None,
+    note_uids: list = None,
+    reason: str = None,
+    extra: Optional[str] = None,
+    user_confirmed: bool = False,
+) -> dict:
+    """
+    Apply one review-card answer to every note in an entry, as one undoable
+    commit. The `review_list` card sends the user's choice back to you as a
+    message; apply it by calling this once with the entry's `kind`, `reason` and
+    `target_uid` (when there is one) unchanged, the `answer` label the card
+    returned, and all of the entry's notes as `note_uids`.
+
+    This call IS the user's action — invoke it only on an explicit answer, never
+    to pick an answer for them. One call is one undoable commit across all the
+    notes (history_vault shows it; undo_last_vault_change undoes it).
+
+    Ask the user first, every time: applying the answer changes the notes. Show
+    them the question, then call this with `user_confirmed=true` only after they
+    said yes. Without it nothing is written and an error says why.
+
+    Args:
+        kind: relation | duplicate | task | node (from the entry).
+        target_uid: The uid a relation/duplicate entry points at, else None.
+        answer: One of the answer labels the entry's `answers` returned.
+        note_uids: The uids of the entry's notes — pass them all in one call.
+        reason: The entry's `reason`.
+        extra: relation "Yes" — a replacement target uid (from the candidates an
+               "Another <type>" call returned). relation "Someone else" — the new
+               entity's name. task "Edit" — the edit text. node "Change
+               type" — the requested type. Omitted otherwise.
+        user_confirmed: Must be true. Callers refuse without it.
+
+    An edit answer ("Edit", "Change type", "Someone else", "Another <type>" with
+    a name) is not stored here: the call returns {"edit": ..., "apply": true,
+    "note_uids": [...], "kind": ..., "target_uid": ..., "notes": [...]} telling
+    you to apply the change and then resolve the review items. Each note in
+    `notes` carries an `items` list — call resolve_review_item once for EACH item
+    in that list (a note can carry several same-key items that differ only by
+    date). An unknown answer or a question that no longer matches a note returns
+    {"error": ...}.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first. Show them the review question, then call again "
+                         "with user_confirmed=true once they agree. Nothing was changed."}
+    try:
+        return vault.apply_review_answer(kind, target_uid, answer, note_uids, reason, extra, store_edit=False)
+    except (FileNotFoundError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
+
+
 @mcp.tool()
 def begin_batch(reason: str) -> dict:
     """
@@ -647,11 +863,16 @@ def apply_review_card_setting() -> bool:
     mcp._tool_manager.get_tool("propose_save").meta = (
         {**_PROPOSE_SAVE_UI_META, "ui": dict(_PROPOSE_SAVE_UI_META["ui"])} if _review_card_on else None
     )
+    mcp._tool_manager.get_tool("review_list").meta = (
+        {**_REVIEW_LIST_UI_META, "ui": dict(_REVIEW_LIST_UI_META["ui"])} if _review_card_on else None
+    )
     resources = mcp._resource_manager._resources
     if _review_card_on:
         resources[NODE_VIEW_URI] = _NODE_VIEW_RESOURCE
+        resources[REVIEW_LIST_URI] = _REVIEW_LIST_RESOURCE
     else:
         resources.pop(NODE_VIEW_URI, None)
+        resources.pop(REVIEW_LIST_URI, None)
     return _review_card_on
 
 

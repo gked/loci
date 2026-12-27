@@ -161,6 +161,17 @@ class TestNodeNeighbors:
         assert response.status_code == 404
 
 
+class TestReviewEndpoint:
+    """GET /api/review validates its paging args at the edge, so a bad request is
+    a 400 rather than a ValueError bubbling into a 500."""
+
+    def test_negative_offset_is_a_400(self, client):
+        assert client.get("/api/review?offset=-1").status_code == 400
+
+    def test_zero_limit_is_a_400(self, client):
+        assert client.get("/api/review?limit=0").status_code == 400
+
+
 TOKEN = "test-token"
 
 

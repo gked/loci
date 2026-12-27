@@ -28,14 +28,14 @@ with a clear diff.** Update these constants, then re-run. To recompute:
 """
 
 # Total nodes in the graph, including the implicit ghost.
-TOTAL_GRAPH_NODES = 38
+TOTAL_GRAPH_NODES = 45
 
-# Nodes with a file on disk (base 27 + 10 overlay).
-TOTAL_FILES = 37
+# Nodes with a file on disk (base 27 + 17 overlay).
+TOTAL_FILES = 44
 
 # Rendered by default: active state AND has a path.
 # App.jsx filters archived and pathless nodes out of the index unless toggled.
-DEFAULT_VISIBLE = 36
+DEFAULT_VISIBLE = 43
 
 ARCHIVED_UIDS = ["e2e00001"]
 GHOST_UIDS = ["e2e0dead"]
@@ -67,6 +67,33 @@ PARENT_VIEW_COUNT = 2  # the recipe and the skill
 BOOKMARK_UID = "e2e00010"
 BOOKMARK_SOURCE_URL = "https://example.com/some-path"
 
+# The one node carrying an open review question, added so the review-page e2e
+# spec has exactly one entry to list and answer ("Yes, keep" resolves it).
+REVIEW_UID = "e2e00011"
+REVIEW_REASON = "Confirm this task is still needed"
+REVIEW_ANSWER = "Yes, keep"
+
+# Two task nodes carrying the SAME review reason ("task" items never merge), for
+# the React key-collision spec: both must render as distinct entries. Their
+# `added` dates place them on page 1, adjacent, with the delete fixture on page 2.
+PAIR_REASON = "Is this still on the roadmap?"
+PAIR_A_UID = "e2e00012"
+PAIR_A_TITLE = "E2E Review Pair A"
+PAIR_B_UID = "e2e00013"
+PAIR_B_TITLE = "E2E Review Pair B"
+
+# A task the review spec answers with "Delete", asserting the note leaves the
+# index and the rail count drops.
+DELETE_UID = "e2e00016"
+DELETE_TITLE = "E2E Review Delete"
+DELETE_REASON = "Confirm this can be deleted"
+
+# A project carrying a `node` review item, so the review spec can answer "Delete"
+# on a node item (not just a task) and assert the project leaves the index.
+NODE_DELETE_UID = "e2e00017"
+NODE_DELETE_TITLE = "E2E Review Node Delete"
+NODE_DELETE_REASON = "Confirm this is a project"
+
 # The local asset carried by ASSET_UID. conftest writes ASSET_FILENAME with
 # ASSET_CONTENT into <loci_root>/assets/ so these cannot drift from the file.
 # api.get() emits an absolute path, so specs match on the filename only.
@@ -77,11 +104,11 @@ ASSET_CONTENT = "Sample asset content for the e2e suite.\n"
 # Counts among default-visible nodes, keyed as the UI's type filter uses them.
 TYPE_COUNTS = {
     "document": 16,
-    "task": 7,
+    "task": 13,
     "topic": 5,
     "article": 3,
     "entity": 1,
-    "project": 1,
+    "project": 2,
     "bookmark": 1,
     "recipe": 1,
     "skill": 1,
@@ -91,7 +118,7 @@ TYPE_COUNTS = {
 # strip under the type chips). Every task and document carries a subtype since
 # ontology v2; these are the fixture's spread.
 SUBTYPE_COUNTS = {
-    "task": {"feature": 6, "chore": 1},
+    "task": {"feature": 6, "chore": 7},
     "document": {"note": 14, "spec": 2},
 }
 
@@ -125,7 +152,9 @@ OPENABLE_UIDS = [
     "ccc00001", "ccc00002",
     "ddd00001", "eee00001", "eee00002", "fff00001",
     "e2e00001", "e2e00002", "e2e00003", "e2e00004", "e2e00006",
-    "e2e00007", "e2e00008", "e2e00009", "e2e00010",
+    "e2e00007", "e2e00008", "e2e00009", "e2e00010", "e2e00011",
+    "e2e00012", "e2e00013", "e2e00014", "e2e00015", "e2e00016",
+    "e2e00017",
 ]
 UNRESOLVABLE_UID_COUNT = 14
 
