@@ -47,10 +47,14 @@ from loci.language import get_language
 from loci.mcp_apps import (
     NODE_VIEW_URI,
     REVIEW_LIST_URI,
+    SETTINGS_URI,
+    SETUP_URI,
     UI_EXTENSION,
     UI_MIME,
     node_view_html,
     review_list_html,
+    settings_html,
+    setup_html,
 )
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
@@ -812,8 +816,56 @@ def daily_summary() -> dict:
     return vault.daily_summary()
 
 
+# The setup card mirrors the Setup page: setup_status' checklist plus a re-run
+# button. It is read-only — the actual setup steps happen in chat.
+_SETUP_SHOWN = (
+    "The user is looking at the setup checklist in a card. Nothing has been changed. "
+    "Say in one line that the checklist is ready to review, then stop and wait. "
+    "Do not run any setup step yet: when the user is ready, they will tell you in chat, "
+    "and you follow the Setup steps in the agent-instructions text."
+)
+_SETUP_UI_META = {"ui": {"resourceUri": SETUP_URI}, "ui/resourceUri": SETUP_URI}
+
+# The settings card mirrors the Settings page: the save policy, edited on the
+# card and applied by the model through update_behavior (like the review card).
+_SETTINGS_SHOWN = (
+    "The user is looking at the save policy in a settings card. Nothing has been changed. "
+    "Say in one line that the policy is ready to edit, then stop and wait. When a "
+    "settings-card change message arrives, apply it once with update_behavior "
+    "(automatic_saving and ask_first as given, user_confirmed=true), then tell the user "
+    "what changed."
+)
+_SETTINGS_UI_META = {"ui": {"resourceUri": SETTINGS_URI}, "ui/resourceUri": SETTINGS_URI}
+
+
+@mcp.resource(
+    SETUP_URI,
+    name="Setup",
+    description="Interactive card showing the setup checklist, with a re-run button.",
+    mime_type=UI_MIME,
+)
+def setup_view() -> str:
+    return setup_html()
+
+
+@mcp.resource(
+    SETTINGS_URI,
+    name="Settings",
+    description="Interactive card for the save policy (automatic saving and the ask-first types).",
+    mime_type=UI_MIME,
+)
+def settings_view() -> str:
+    return settings_html()
+
+
+# Kept so apply_review_card_setting can take the views out of resources/list while the card is
+# off and put them back when it is on, exactly like the node and review-list views.
+_SETUP_RESOURCE = mcp._resource_manager._resources[SETUP_URI]
+_SETTINGS_RESOURCE = mcp._resource_manager._resources[SETTINGS_URI]
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
-def setup_status() -> dict:
+def setup_status(ctx: Context = None) -> CallToolResult:
     """
     Report what Loci can determine about setup for the connected app, so the
     setup card (or its text fallback) can render a checklist. Read-only.
@@ -826,18 +878,80 @@ def setup_status() -> dict:
     memory, create the daily scheduled task, show and fix the old-rules lines,
     tell the user to allow `write_vault`, and run Test Loci.
 
-    Returns {vault, automatic_saving, ask_first, review_forced, version, items}.
+    On a client that can render the card, the checklist is shown there (with a
+    re-run button) and `setup` is `"shown"`; do not repeat the checklist in
+    chat. On any other client the same data comes back as text.
+
+    Returns {vault, automatic_saving, ask_first, review_forced, version, types, items}.
     `vault` is
     {set, path}; `automatic_saving` and `ask_first` are the effective save
     policy; `review_forced` is whether the global `review_before_save` force is
-    on; `version` is the running Loci; `items` is one entry per setup item
+    on; `version` is the running Loci; `types` is the full type vocabulary (the
+    settings card's ask-first checkboxes); `items` is one entry per setup item
     (vault location, automatic saving, old rules, agent instructions, daily
     summary, app permission). The three Loci cannot determine — the agent
     instructions in this app's own memory, the daily scheduled task, the app's
     write_vault permission — carry `done: null` and a `detail` saying what the
     user or the agent must do.
     """
-    return vault.setup_status()
+    out = vault.setup_status()
+    if _client_supports_apps(ctx):
+        out["setup"] = "shown"
+        out["message"] = _SETUP_SHOWN
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+            structuredContent=out,
+            _meta={"loci/language": get_language()},
+        )
+    return out
+
+
+def _settings_text(out: dict) -> str:
+    """The plain-text fallback for the settings card: the save policy as readable
+    text, so the model can present it and apply a change from chat."""
+    on = "on" if out["automatic_saving"] else "off"
+    ask = ", ".join(out["ask_first"]) if out["ask_first"] else "none"
+    lines = [f"Automatic saving is {on}.", f"Ask-first types: {ask}."]
+    if out["review_forced"]:
+        lines.append(
+            "The `review_before_save` setting overrides this file and asks before "
+            "saving every type."
+        )
+    lines.append("Types: " + ", ".join(out["types"]) + ".")
+    return "\n".join(lines)
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def settings(ctx: Context = None) -> CallToolResult:
+    """
+    Show the current save policy on a settings card, or as text where no card
+    can be shown. Read-only: nothing is changed here.
+
+    The card shows the `automatic_saving` toggle and the ask-first checkbox list
+    (the type vocabulary). The user edits there and a message arrives with their
+    choice; apply it once with `update_behavior` (automatic_saving, ask_first,
+    user_confirmed=true). On a client without the card, show the text version
+    and ask the user what to change, then call `update_behavior` the same way.
+
+    Returns {settings: "shown", message, automatic_saving, ask_first,
+    review_forced, types} on the card, or the plain-text policy otherwise.
+    """
+    status = vault.setup_status()
+    out = {
+        "automatic_saving": status["automatic_saving"],
+        "ask_first": status["ask_first"],
+        "review_forced": status["review_forced"],
+        "types": status["types"],
+    }
+    if _client_supports_apps(ctx):
+        out["settings"] = "shown"
+        out["message"] = _SETTINGS_SHOWN
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+            structuredContent=out,
+            _meta={"loci/language": get_language()},
+        )
+    return CallToolResult(content=[TextContent(type="text", text=_settings_text(out))])
 
 
 # The throwaway note test_loci writes and removes, so a self-test that leaks is
@@ -1080,16 +1194,17 @@ _review_card_on = False
 
 def apply_review_card_setting() -> bool:
     """
-    Turn the review card on or off for this server from `review_gate.card_allowed()`,
-    and return the result. On, propose_save links the node view and a client that
-    renders MCP Apps gets the card; off, the link is gone and every client gets
-    the chat confirmation, and the view itself is not listed as a resource.
+    Turn the MCP Apps cards on or off for this server from `review_gate.card_allowed()`,
+    and return the result. On, propose_save links the node view, review_list the
+    review-list view, setup_status the setup view and settings the settings view,
+    and a client that renders MCP Apps gets the card; off, the links are gone and
+    every client gets the chat flow, and the views are not listed as resources.
 
     Runs once, at import (which is start-up for loci-mcp), not per call: hosts read the tool list once,
     so a tool's view link cannot change under a running connection. Changing the
     setting takes a restart of the agent (which restarts loci-mcp). `_client_supports_apps`
     reads the setting again on every call, so turning it off in config.yml while the server
-    runs moves clients to the chat review at once; turning it on needs the restart.
+    runs moves clients to the chat flow at once; turning it on needs the restart.
     """
     global _review_card_on
     _review_card_on = review_gate.card_allowed()
@@ -1101,13 +1216,23 @@ def apply_review_card_setting() -> bool:
     mcp._tool_manager.get_tool("review_list").meta = (
         {**_REVIEW_LIST_UI_META, "ui": dict(_REVIEW_LIST_UI_META["ui"])} if _review_card_on else None
     )
+    mcp._tool_manager.get_tool("setup_status").meta = (
+        {**_SETUP_UI_META, "ui": dict(_SETUP_UI_META["ui"])} if _review_card_on else None
+    )
+    mcp._tool_manager.get_tool("settings").meta = (
+        {**_SETTINGS_UI_META, "ui": dict(_SETTINGS_UI_META["ui"])} if _review_card_on else None
+    )
     resources = mcp._resource_manager._resources
     if _review_card_on:
         resources[NODE_VIEW_URI] = _NODE_VIEW_RESOURCE
         resources[REVIEW_LIST_URI] = _REVIEW_LIST_RESOURCE
+        resources[SETUP_URI] = _SETUP_RESOURCE
+        resources[SETTINGS_URI] = _SETTINGS_RESOURCE
     else:
         resources.pop(NODE_VIEW_URI, None)
         resources.pop(REVIEW_LIST_URI, None)
+        resources.pop(SETUP_URI, None)
+        resources.pop(SETTINGS_URI, None)
     return _review_card_on
 
 
