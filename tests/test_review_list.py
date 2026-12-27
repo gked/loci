@@ -1036,6 +1036,82 @@ def test_duplicate_merge_refuses_conflicting_asset_files(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "duplicate"
 
 
+def test_duplicate_merge_refuses_two_duplicates_with_different_files(tmp_vault):
+    """The target has no asset but two duplicates name different files. The merge
+    keeps a single `has_asset`, so it must refuse rather than keep only the first
+    file; nothing is written."""
+    original = _save("The Original", type="document")
+    dup_a = _save(
+        "The Duplicate A",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/a.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-16")],
+        },
+        allow_duplicate=True,
+    )
+    dup_b = _save(
+        "The Duplicate B",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/b.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(ValueError, match="different asset files"):
+        vault_api.apply_review_answer(
+            "duplicate", original["uid"], "Merge", [dup_a["uid"], dup_b["uid"]], DUP_REASON
+        )
+
+    # Nothing written: all three notes survive with their review items, and the
+    # target did not adopt either file.
+    vault_api.get(original["uid"])
+    fm_target, _ = _frontmatter(original["uid"])
+    assert "has_asset" not in fm_target
+    fm_a, _ = _frontmatter(dup_a["uid"])
+    fm_b, _ = _frontmatter(dup_b["uid"])
+    assert fm_a["needs_user_review"][0]["item"] == "duplicate"
+    assert fm_b["needs_user_review"][0]["item"] == "duplicate"
+
+
+def test_duplicate_merge_two_duplicates_same_file_merge(tmp_vault):
+    """Positive control: the target has no asset but both duplicates name the same
+    file, so the merge proceeds and keeps that one file."""
+    original = _save("The Original", type="document")
+    dup_a = _save(
+        "The Duplicate A",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-16")],
+        },
+        allow_duplicate=True,
+    )
+    dup_b = _save(
+        "The Duplicate B",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Merge", [dup_a["uid"], dup_b["uid"]], DUP_REASON
+    )
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}]
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup_a["uid"])
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup_b["uid"])
+
+
 def test_duplicate_merge_legacy_target_true_keeps_duplicate_asset_location(tmp_vault):
     """A legacy `has_asset: true` on the target names no file, so it must not
     win over the duplicate's real asset location."""

@@ -2637,7 +2637,8 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     inbound links to the duplicate onto the target, and delete the duplicate.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
-    type differs from the target's, or when both name different asset files.
+    type differs from the target's, or when any two of the notes name different
+    asset files.
     """
     if not target_uid:
         raise ValueError(
@@ -2658,6 +2659,10 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     # Read every duplicate and check every refusal before writing anything, so a
     # refusal leaves the whole vault (and the duplicates) untouched.
     dups: list = []   # (uid, path, fm, body)
+    asset_sets: set = set()
+    target_locs = _asset_locations(target_fm.get("has_asset"))
+    if target_locs:
+        asset_sets.add(target_locs)
     for uid in note_uids:
         p = paths[uid]
         fm, body = _read_note(p)
@@ -2667,14 +2672,21 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
                 f"cannot merge {uid}: its type {dup_type!r} differs from the "
                 f"target's {target_type!r}. Nothing was changed."
             )
-        target_locs = _asset_locations(target_fm.get("has_asset"))
         dup_locs = _asset_locations(fm.get("has_asset"))
-        if target_locs and dup_locs and target_locs != dup_locs:
-            raise ValueError(
-                f"cannot merge {uid}: it names different asset files than the "
-                "target, so merging would lose a file. Nothing was changed."
-            )
+        if dup_locs:
+            asset_sets.add(dup_locs)
         dups.append((uid, p, fm, body))
+
+    # The merge keeps a single `has_asset` value, so every note that names files
+    # must name the same ones. Comparing each duplicate only against the target
+    # would let two duplicates with different files slip past when the target has
+    # none, so collect the non-empty location set of the target AND every
+    # duplicate and refuse the whole merge when any two differ.
+    if len(asset_sets) > 1:
+        raise ValueError(
+            "cannot merge: the notes name different asset files, so merging "
+            "would lose a file. Nothing was changed."
+        )
 
     # --- build the merged target ---
     merged_fm = dict(target_fm)
