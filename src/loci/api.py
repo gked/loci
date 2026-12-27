@@ -2763,6 +2763,9 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
             "duplicate 'Merge' needs the existing note's uid as target_uid. Nothing was changed."
         )
     target_uid = str(target_uid)
+    # A repeated uid in `note_uids` must not be merged twice (which would append
+    # its body and fields a second time); de-dupe first, order preserved.
+    note_uids = list(dict.fromkeys(str(uid) for uid in note_uids))
     if target_uid in set(note_uids):
         raise ValueError(
             "duplicate 'Merge' target must not be one of the notes being merged. Nothing was changed."

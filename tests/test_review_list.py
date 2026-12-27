@@ -1013,6 +1013,26 @@ def test_duplicate_merge_merges_both_duplicates_of_a_shared_entry(tmp_vault):
     assert lc["subject"].startswith("Merge 2 duplicate note(s) into The Original")
 
 
+def test_duplicate_merge_dedupes_repeated_note_uids(tmp_vault):
+    """The same uid repeated in `note_uids` is merged once, so its body is not
+    appended twice."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Merge", [dup["uid"], dup["uid"]], DUP_REASON
+    )
+
+    assert result["merged"] is True
+    raw = vault_api.get(original["uid"])
+    assert raw.count("Body for The Duplicate.") == 1
+
+
 def test_duplicate_merge_refuses_a_type_mismatch(tmp_vault):
     """Merging across types would corrupt the target's type; refuse and write
     nothing."""
