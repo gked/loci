@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loci setup</title>
+<style>
+  /* Same palette and inner-shell as node_view.html and review_list.html. No web fonts. */
+  :root {
+    --surface: #fff; --sunken: #f0eee8; --rule: #e2dfd7;
+    --fg: #15130f; --muted: #6b6960; --faint: #a3a097;
+    --focus: #1f3a68; --info: #2f6fc4; --success: #1f7a55; --warn: #b8860b; --danger: #c0392b;
+    --serif: "EB Garamond", Georgia, "Times New Roman", serif;
+    --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+    color-scheme: light;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { padding: 2px; font: 13px/1.4 var(--sans); color: var(--fg); }
+  button, input, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+
+  .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; overflow: hidden;
+    box-shadow: 0 1px 2px rgba(20,18,12,.04), 0 2px 6px rgba(20,18,12,.04); }
+  .bar { display: flex; align-items: flex-start; gap: 10px; padding: 8px 16px; border-bottom: 1px solid var(--rule); font: 11px var(--mono); color: var(--muted); }
+  .bar .info { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 26px; }
+  .bar .actions { display: flex; gap: 6px; flex: none; }
+  .bar .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .badge { font: 9px var(--mono); letter-spacing: .08em; text-transform: uppercase; padding: 1px 6px; border: 1px solid var(--rule); border-radius: 2px; background: var(--sunken); }
+  .btn { padding: 5px 11px; border-radius: 4px; border: 1px solid var(--rule); background: transparent; color: var(--muted); font: 12px var(--sans); }
+  .btn:hover:not(:disabled) { color: var(--fg); border-color: var(--faint); }
+  .btn.primary { background: var(--focus); border-color: var(--focus); color: #fff; }
+  .btn.primary:hover:not(:disabled) { background: #17305a; color: #fff; }
+  .btn:disabled { opacity: .45; cursor: default; }
+
+  .doc { padding: 16px 24px 20px; }
+  .empty { color: var(--faint); font-style: italic; }
+
+  .entry { padding: 12px 0; border-top: 1px solid var(--rule); }
+  .entry:first-child { border-top: 0; padding-top: 2px; }
+  .row { display: flex; align-items: baseline; gap: 8px; }
+  .mark { width: 14px; text-align: center; font: 600 14px/1 var(--sans); flex: none; }
+  .mark.yes { color: var(--success); }
+  .mark.no { color: var(--warn); }
+  .mark.instruction { color: var(--faint); }
+  .label { font: 600 15px/1.35 var(--sans); overflow-wrap: anywhere; }
+  .detail { margin: 4px 0 0 22px; font: 13px/1.45 var(--sans); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .entry.instruction .detail { color: var(--fg); }
+  .foot { padding: 8px 16px; border-top: 1px solid var(--rule); font: 11px var(--mono); color: var(--faint); display: flex; gap: 12px; flex-wrap: wrap; }
+  .refresh-fail { color: var(--danger); }
+</style>
+</head>
+<body>
+<div class="card" id="card" data-testid="sp-card" data-status="waiting">
+  <div class="doc"><p class="empty" id="waiting">Waiting for the setup status…</p></div>
+</div>
+
+<script>
+// ---------- host connection: JSON-RPC over postMessage, no SDK, no network ----------
+const host = window.parent;
+let nextId = 1;
+const pending = new Map();
+const send = (m) => host.postMessage({ jsonrpc: "2.0", ...m }, "*");
+let HOST_TIMEOUT_MS = 60000;      // `let` so a browser test can shorten it
+const request = (method, params) => new Promise((resolve, reject) => {
+  const id = nextId++;
+  const timer = setTimeout(() => reject(new Error("The host did not answer.")), HOST_TIMEOUT_MS);
+  pending.set(id, { resolve: (v) => { clearTimeout(timer); pending.delete(id); resolve(v); },
+                    reject: (e) => { clearTimeout(timer); pending.delete(id); reject(e); } });
+  send({ id, method, params });
+});
+
+// A tool result's data is in structuredContent when the tool declares an output shape and in the
+// text block otherwise. Accept either.
+function dataOf(result) {
+  if (result && result.structuredContent) return result.structuredContent;
+  const block = ((result && result.content) || []).find((c) => c.type === "text");
+  try { return block ? JSON.parse(block.text) : null; } catch { return null; }
+}
+const langOf = (result) => (result && result._meta && result._meta["loci/language"]) || null;
+
+window.addEventListener("message", (e) => {
+  const d = e.data;
+  if (e.source !== host || !d || d.jsonrpc !== "2.0") return;
+  if (!d.method) {                                   // a response to one of our requests
+    const p = pending.get(d.id);
+    if (p) { pending.delete(d.id); d.error ? p.reject(new Error(d.error.message || "request failed")) : p.resolve(d.result); }
+    return;
+  }
+  if (d.method === "ui/notifications/tool-result") {
+    const p = dataOf(d.params);
+    if (p && p.items) load(p, langOf(d.params));
+  } else if ((d.method === "ui/resource-teardown" || d.method === "ping") && d.id != null) {
+    send({ id: d.id, result: {} });
+  }
+});
+
+// ---------- language ----------
+const normalizeLang = (v) => {
+  if (typeof v !== "string") return null;
+  const x = v.trim().replace(/_/g, "-").toLowerCase();
+  if (x === "ru" || x === "ru-ru") return "ru";
+  if (x === "en" || x.startsWith("en-")) return "en";
+  return null;
+};
+let lang = (typeof navigator !== "undefined" && normalizeLang(navigator.language) === "ru") ? "ru" : "en";
+
+const STR = {
+  en: {
+    waiting: "Waiting for the setup status…",
+    unreachable: "Could not reach the host: ",
+    title: "Setup",
+    rerun: "Re-run",
+    rerunning: "Checking…",
+    done: "done",
+    toDo: "to do",
+    pointVault: "Point Loci at a vault directory with set_vault_root.",
+    reviewForced: "The `review_before_save` setting overrides this file and asks before saving every type.",
+    autoOn: "Automatic saving is on",
+    autoOff: "Automatic saving is off",
+    askFirst: "ask-first",
+    refreshFail: "Could not re-run setup_status: ",
+  },
+  ru: {
+    waiting: "Ожидание состояния настройки…",
+    unreachable: "Не удалось связаться с хостом: ",
+    title: "Настройка",
+    rerun: "Обновить",
+    rerunning: "Проверка…",
+    done: "готово",
+    toDo: "сделать",
+    pointVault: "Укажите каталог хранилища через set_vault_root.",
+    reviewForced: "Настройка `review_before_save` переопределяет этот файл и спрашивает перед сохранением каждого типа.",
+    autoOn: "Автосохранение включено",
+    autoOff: "Автосохранение выключено",
+    askFirst: "спрашивать сначала",
+    refreshFail: "Не удалось обновить состояние: ",
+  },
+};
+const T = (k) => STR[lang][k] || STR.en[k] || k;
+
+// Labels and instruction details come from setup_status in English (mirroring
+// app/src/lib/i18n.js); the card translates them for display only.
+const LABEL_RU = {
+  "Vault location": "Расположение хранилища",
+  "Automatic saving": "Автосохранение",
+  "Old rules": "Старые правила",
+  "Agent instructions": "Инструкции агента",
+  "Daily summary": "Ежедневная сводка",
+  "App permission": "Разрешение приложения",
+};
+const DETAIL_RU = {
+  "No rules block automatic saving.": "Нет правил, блокирующих автоматическое сохранение.",
+  "Save the agent-instructions text in this app's memory.": "Сохраните текст инструкций агента в памяти этого приложения.",
+  "Create a scheduled task that says \"Read the Loci skill loci-daily and follow it\".":
+    "Создайте запланированную задачу с текстом «Прочитайте навык Loci loci-daily и следуйте ему».",
+  "Allow the write_vault tool in this app's permissions.": "Разрешите инструмент write_vault в настройках прав этого приложения.",
+};
+const labelText = (item) => (lang === "ru" && LABEL_RU[item.label]) ? LABEL_RU[item.label] : item.label;
+const trDetail = (d) => (lang === "ru" && DETAIL_RU[d]) ? DETAIL_RU[d] : d;
+
+// The waiting line is the one string that shows before any data arrives, so set it
+// from the browser language rather than leaving the English literal in the markup.
+const _waiting = document.getElementById("waiting");
+if (_waiting) _waiting.textContent = T("waiting");
+
+// ---------- state ----------
+const P = { items: null, vault: null, automatic_saving: null, ask_first: null, review_forced: null, version: null };
+
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+function load(p, metaLanguage) {
+  if (normalizeLang(metaLanguage)) lang = normalizeLang(metaLanguage);
+  P.items = clone(p.items || []);
+  P.vault = p.vault || null;
+  P.automatic_saving = p.automatic_saving;
+  P.ask_first = clone(p.ask_first || []);
+  P.review_forced = p.review_forced === true;
+  P.version = p.version || null;
+  render();
+}
+
+// ---------- DOM helpers (values go in through textContent) ----------
+function el(tag, props = {}, kids = []) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "class") e.className = v;
+    else if (k === "testid") e.setAttribute("data-testid", v);
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (v !== undefined && v !== null && v !== false) e.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of [].concat(kids)) if (k != null && k !== false) e.append(k);
+  return e;
+}
+
+// The detail for an item, mirroring the Setup page: a dynamic value for the
+// items Loci computed, the instruction for the three it cannot determine.
+function detailText(item) {
+  if (item.id === "vault") {
+    return item.done ? (item.detail || "") : T("pointVault");
+  }
+  if (item.id === "automatic-saving") {
+    if (P.review_forced) return T("reviewForced");
+    const on = T(P.automatic_saving ? "autoOn" : "autoOff");
+    const af = P.ask_first || [];
+    return af.length ? on + " · " + T("askFirst") + ": " + af.join(", ") : on;
+  }
+  return trDetail(item.detail);
+}
+
+// Call an MCP tool through the host (the same channel the review cards use).
+async function callTool(name, args) {
+  const result = await request("tools/call", { name, arguments: args });
+  if (result && result.isError) {
+    const block = ((result.content) || []).find((c) => c.type === "text");
+    throw new Error((block && block.text) || "The tool failed.");
+  }
+  const data = dataOf(result) || {};
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+
+// ---------- render ----------
+const card = document.getElementById("card");
+
+function itemBlock(item) {
+  const done = item.done;
+  const state = done === null ? "instruction" : done ? "done" : "todo";
+  const root = el("div", { class: "entry" + (done === null ? " instruction" : ""), testid: "sp-item", "data-id": item.id, "data-done": state });
+
+  const mark = done === null ? "○" : done ? "✓" : "!";
+  const markClass = done === null ? "instruction" : done ? "yes" : "no";
+  root.append(el("div", { class: "row" }, [
+    el("span", { class: "mark " + markClass, testid: "sp-item-mark" }, mark),
+    el("span", { class: "label", testid: "sp-item-label" }, labelText(item)),
+    el("span", { class: "badge", testid: "sp-item-state" }, done === null || done === false ? T("toDo") : T("done")),
+  ]));
+
+  root.append(el("div", { class: "detail", testid: "sp-item-detail" }, detailText(item)));
+  return root;
+}
+
+function render() {
+  card.setAttribute("data-status", P.items ? "loaded" : "waiting");
+  card.replaceChildren();
+  if (!P.items) return;                       // the waiting message stays
+
+  card.append(el("div", { class: "bar" }, [
+    el("div", { class: "info" }, [
+      el("span", { class: "dot", style: "background:#bab0ac" }),
+      el("span", { testid: "sp-title" }, T("title")),
+    ]),
+    el("div", { class: "actions" }, [
+      el("button", { class: "btn primary", testid: "sp-rerun", onclick: rerun }, T("rerun")),
+    ]),
+  ]));
+
+  const doc = el("div", { class: "doc" });
+  P.items.forEach((item) => doc.append(itemBlock(item)));
+  card.append(doc);
+
+  if (P.version) {
+    card.append(el("div", { class: "foot", testid: "sp-version" }, "v" + P.version));
+  }
+  reportHeight();
+}
+
+// Re-run the checklist in place: call setup_status through the host and render
+// the fresh result. Nothing is written.
+async function rerun() {
+  const btn = card.querySelector("[data-testid=sp-rerun]");
+  if (btn) { btn.disabled = true; btn.textContent = T("rerunning"); }
+  const fail = card.querySelector("[data-testid=sp-refresh-fail]");
+  if (fail) fail.remove();
+  try {
+    load(await callTool("setup_status", {}), lang);
+  } catch (err) {
+    const doc = card.querySelector(".doc");
+    if (doc) doc.append(el("div", { class: "refresh-fail", testid: "sp-refresh-fail" }, T("refreshFail") + err.message));
+  } finally {
+    const again = card.querySelector("[data-testid=sp-rerun]");
+    if (again) { again.disabled = false; again.textContent = T("rerun"); }
+    reportHeight();
+  }
+}
+
+// ---------- sizing ----------
+let lastHeight = 0;
+function reportHeight() {
+  const h = Math.ceil(document.body.getBoundingClientRect().height);
+  if (h && h !== lastHeight) { lastHeight = h; send({ method: "ui/notifications/size-changed", params: { width: Math.ceil(document.body.getBoundingClientRect().width), height: h } }); }
+}
+new ResizeObserver(reportHeight).observe(document.body);
+
+// ---------- start ----------
+request("ui/initialize", {
+  appInfo: { name: "loci-setup", version: "0.1.0" },
+  appCapabilities: {},
+  protocolVersion: "2026-01-26",
+}).then(() => send({ method: "ui/notifications/initialized" }))
+  .catch((err) => { document.getElementById("waiting").textContent = T("unreachable") + err.message; });
+</script>
+</body>
+</html>

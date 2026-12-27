@@ -17,11 +17,15 @@ from pathlib import Path
 
 NODE_VIEW_URI = "ui://loci/node-view.html"
 REVIEW_LIST_URI = "ui://loci/review-list.html"
+SETUP_URI = "ui://loci/setup.html"
+SETTINGS_URI = "ui://loci/settings.html"
 UI_MIME = "text/html;profile=mcp-app"
 UI_EXTENSION = "io.modelcontextprotocol/ui"
 
 _NODE_VIEW = Path(__file__).with_name("node_view.html")
 _REVIEW_LIST = Path(__file__).with_name("review_list.html")
+_SETUP = Path(__file__).with_name("setup.html")
+_SETTINGS = Path(__file__).with_name("settings.html")
 
 
 def node_view_html() -> str:
@@ -32,3 +36,13 @@ def node_view_html() -> str:
 def review_list_html() -> str:
     """The review-list card, read on every call, so an edit shows without restarting the server."""
     return _REVIEW_LIST.read_text(encoding="utf-8")
+
+
+def setup_html() -> str:
+    """The setup card, read on every call, so an edit shows without restarting the server."""
+    return _SETUP.read_text(encoding="utf-8")
+
+
+def settings_html() -> str:
+    """The settings card, read on every call, so an edit shows without restarting the server."""
+    return _SETTINGS.read_text(encoding="utf-8")
