@@ -2800,15 +2800,19 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     its single-value rule (judged by its real file locations). Relations that
     would self-loop back to the target or dangle at a deleted duplicate are
     dropped, and a `parent_topic` carried onto the target that points at the
-    target itself is dropped too; the duplicate's `task`/`node` review items are
-    dropped ("Merge" answers them, so a moved "Delete" item would delete the
-    surviving original) while its other review items move onto the target; every
-    other note's inbound links, review items (including a stored `edit.entity`),
-    `subject_uid` and `parent_topic` that point at a deleted duplicate are
-    re-pointed at the target, and the transcript→note queue entries naming a
-    deleted duplicate are re-pointed at the target too. A merge into an archived
-    target that carries an active duplicate makes the survivor active, so the new
-    content is not hidden.
+    target itself is dropped too, as is the target's OWN `parent_topic` naming a
+    deleted duplicate (re-pointing it would make the survivor its own parent);
+    the duplicate's `task`/`node` review items are dropped ("Merge" answers them,
+    so a moved "Delete" item would delete the surviving original) while its other
+    review items move onto the target; the target's OWN stored `edit.entity`
+    naming a deleted duplicate is re-pointed at the target (one already naming
+    the target is dropped); every other note's inbound links, review items
+    (including a stored `edit.entity`), `subject_uid` and `parent_topic` that
+    point at a deleted duplicate are re-pointed at the target, and the
+    transcript→note queue entries naming a deleted duplicate are re-pointed at
+    the target too. A merge into an
+    archived target that carries an active duplicate makes the survivor active,
+    so the new content is not hidden.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type or subtype differs from the target's, or when any two of the notes name
@@ -2961,12 +2965,44 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
         if str(it.get("uid") or "") != target_uid and str(it.get("uid") or "") not in dup_uids
     ]
     merged_fm["needs_user_review"] = _dedup_by_key(review, _review_item_key)
+
+    # The target's OWN review items can still carry a stored `edit.entity` that
+    # names a deleted duplicate — `_repoint_inbound` skips the target, so that
+    # value is never re-pointed there. Re-point it here: a duplicate uid becomes
+    # the target uid, while an `edit.entity` already naming the target (carried
+    # over from a duplicate) is a self-reference and is dropped.
+    review = _review_items_list(merged_fm)
+    if review:
+        new_review = []
+        for item in review:
+            it = dict(item)
+            edit = it.get("edit")
+            if isinstance(edit, dict) and "entity" in edit:
+                entity = str(edit["entity"] or "")
+                if entity in dup_uids:
+                    edit = dict(edit)
+                    edit["entity"] = target_uid
+                    it["edit"] = edit
+                elif entity == target_uid:
+                    edit = dict(edit)
+                    edit.pop("entity", None)
+                    if edit:
+                        it["edit"] = edit
+                    else:
+                        it.pop("edit", None)
+            new_review.append(it)
+        merged_fm["needs_user_review"] = new_review
     if not merged_fm["needs_user_review"]:
         merged_fm.pop("needs_user_review", None)
 
     # A topic must not be its own parent: carrying a duplicate's `parent_topic`
-    # that pointed back at the target would make the survivor its own parent.
-    if str(merged_fm.get("parent_topic") or "") == target_uid:
+    # that pointed back at the target would make the survivor its own parent. The
+    # target's OWN `parent_topic` naming a deleted duplicate is re-pointed to the
+    # target, which is likewise a self-parent, so both cases drop the field.
+    parent_topic = merged_fm.get("parent_topic")
+    if parent_topic is not None and (
+        str(parent_topic) == target_uid or str(parent_topic) in dup_uids
+    ):
         merged_fm.pop("parent_topic", None)
 
     # A merge into an archived target that carries an active duplicate must not

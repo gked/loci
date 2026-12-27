@@ -1653,6 +1653,89 @@ def test_duplicate_merge_drops_a_parent_topic_pointing_at_itself(tmp_vault):
     assert "parent_topic" not in fm
 
 
+def test_duplicate_merge_drops_the_targets_own_parent_topic_to_a_duplicate(tmp_vault):
+    """The target's OWN `parent_topic` naming a deleted duplicate is re-pointed to
+    the target, which would make the survivor its own parent, so it is dropped."""
+    original = _save("Technology", type="topic", extra={"status": "active"})
+    dup = _save(
+        "Technology (copy)",
+        type="topic",
+        extra={
+            "status": "active",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+    # The target itself points at the duplicate as its parent topic.
+    vault_api.patch(original["uid"], {"parent_topic": dup["uid"]})
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert "parent_topic" not in fm
+
+
+def test_duplicate_merge_repoints_the_targets_own_stored_edit_entity(tmp_vault):
+    """A stored `edit.entity` on the TARGET naming a deleted duplicate is re-pointed
+    at the target, even though `_repoint_inbound` skips the target."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    vault_api.patch(
+        original["uid"],
+        {
+            "needs_user_review": [
+                {
+                    "item": "relation",
+                    "uid": "othernote",
+                    "reason": "who is this?",
+                    "added": "2026-12-18",
+                    "edit": {"entity": dup["uid"]},
+                },
+            ]
+        },
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    item = fm["needs_user_review"][0]
+    assert item["uid"] == "othernote"
+    assert item["edit"] == {"entity": original["uid"]}
+
+
+def test_duplicate_merge_drops_a_duplicates_edit_entity_naming_the_target(tmp_vault):
+    """A duplicate's stored `edit.entity` naming the target (the survivor) would be
+    a self-reference once the item moves onto the target; it is dropped."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[
+            _dup_item(original["uid"], DUP_REASON, "2026-12-17"),
+            {
+                "item": "relation",
+                "uid": "othernote",
+                "reason": "who is this?",
+                "added": "2026-12-18",
+                "edit": {"entity": original["uid"]},
+            },
+        ],
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    item = fm["needs_user_review"][0]
+    assert item["uid"] == "othernote"
+    assert "edit" not in item
+
+
 def test_duplicate_merge_makes_an_archived_target_active(tmp_vault):
     """Merging an active duplicate into an archived target makes the survivor
     active, so the new content is not hidden."""
