@@ -78,7 +78,8 @@ test("setup and settings strings are translated for display only", () => {
   for (const en of [
     "Setup",
     "Automatic saving",
-    "Ask first",
+    "Ask before saving these types",
+    "ask before saving",
     "save",
     "saved",
     "Vault location",

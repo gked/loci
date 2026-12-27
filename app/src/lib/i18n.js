@@ -172,7 +172,8 @@ const ru = {
   "Automatic saving": "Автосохранение",
   "Let every type save straight through; the types below always ask first.":
     "Разрешить сохранение всех типов напрямую; типы ниже всегда спрашивают.",
-  "Ask first": "Спрашивать сначала",
+  "Ask before saving these types": "Спрашивать перед сохранением этих типов",
+  "ask before saving": "спрашивать перед сохранением",
   "Change": "Изменить",
   "save": "сохранить",
   "saved": "сохранено",

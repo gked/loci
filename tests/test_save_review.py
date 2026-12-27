@@ -1428,9 +1428,9 @@ def test_the_setup_view_speaks_english_and_russian():
 
 def test_the_settings_view_speaks_english_and_russian():
     html = settings_html()
-    for needle in ("Settings", "Save", "Automatic saving", "Ask first", "Save policy"):
+    for needle in ("Settings", "Save", "Automatic saving", "Ask before saving these types", "Save policy"):
         assert needle in html, needle
-    for needle in ("Настройки", "Сохранить", "Автосохранение", "Спрашивать сначала", "Политика сохранения"):
+    for needle in ("Настройки", "Сохранить", "Автосохранение", "Спрашивать перед сохранением этих типов", "Политика сохранения"):
         assert needle in html, needle
 
 
