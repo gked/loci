@@ -2588,10 +2588,10 @@ def _append_body(base: str, extra: str) -> str:
 def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
     """{path: bytes} for every note whose `relations` reference one of `dup_uids`,
     whose `needs_user_review` item `uid` references one of `dup_uids`, or whose
-    `subject_uid` references one of `dup_uids`, with that uid changed to
-    `target_uid` (relations de-duped by uid+type, review items by their canonical
-    key). Skips the notes in `exclude` (the duplicates being deleted and the
-    target, whose relations and review items are rebuilt by the merge itself)."""
+    `subject_uid` or `parent_topic` references one of `dup_uids`, with that uid
+    changed to `target_uid` (relations de-duped by uid+type, review items by their
+    canonical key). Skips the notes in `exclude` (the duplicates being deleted and
+    the target, whose relations and review items are rebuilt by the merge itself)."""
     writes: dict = {}
     root = _vault_root()
     for md_file in sorted(root.rglob("*.md")):
@@ -2649,6 +2649,13 @@ def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
         subject_uid = fm.get("subject_uid")
         if subject_uid is not None and str(subject_uid) in dup_uids:
             fm["subject_uid"] = target_uid
+            changed = True
+
+        # `parent_topic` is a uid too: re-point it the same way as `subject_uid`,
+        # so another topic does not keep pointing at a deleted duplicate.
+        parent_topic = fm.get("parent_topic")
+        if parent_topic is not None and str(parent_topic) in dup_uids:
+            fm["parent_topic"] = target_uid
             changed = True
 
         if changed:
@@ -2782,12 +2789,14 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     The duplicate's title is added to the target's `aliases`. `has_asset` keeps
     its single-value rule (judged by its real file locations). Relations that
     would self-loop back to the target or dangle at a deleted duplicate are
-    dropped; the duplicate's `task`/`node` review items are dropped ("Merge"
-    answers them, so a moved "Delete" item would delete the surviving original)
-    while its other review items move onto the target; every other note's inbound
-    links, review items and `subject_uid` that point at a deleted duplicate are
-    re-pointed at the target, and the transcript→note queue entries naming a
-    deleted duplicate are re-pointed at the target too.
+    dropped, and a `parent_topic` carried onto the target that points at the
+    target itself is dropped too; the duplicate's `task`/`node` review items are
+    dropped ("Merge" answers them, so a moved "Delete" item would delete the
+    surviving original) while its other review items move onto the target; every
+    other note's inbound links, review items, `subject_uid` and `parent_topic`
+    that point at a deleted duplicate are re-pointed at the target, and the
+    transcript→note queue entries naming a deleted duplicate are re-pointed at
+    the target too.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type or subtype differs from the target's, or when any two of the notes name
@@ -2942,6 +2951,11 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     merged_fm["needs_user_review"] = _dedup_by_key(review, _review_item_key)
     if not merged_fm["needs_user_review"]:
         merged_fm.pop("needs_user_review", None)
+
+    # A topic must not be its own parent: carrying a duplicate's `parent_topic`
+    # that pointed back at the target would make the survivor its own parent.
+    if str(merged_fm.get("parent_topic") or "") == target_uid:
+        merged_fm.pop("parent_topic", None)
 
     # Single-value fields: keep the target's when present, else a duplicate's.
     # `has_asset` is judged by its real file locations, not truthiness: a legacy

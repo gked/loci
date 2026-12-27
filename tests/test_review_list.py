@@ -1611,6 +1611,48 @@ def test_duplicate_merge_keeps_differing_real_authors_in_body(tmp_vault):
     assert "Merged from a duplicate: author: Jane Writer" in vault_api.get(original["uid"])
 
 
+def test_duplicate_merge_repoints_parent_topic(tmp_vault):
+    """A topic whose `parent_topic` names a deleted duplicate is re-pointed at
+    the target, in the same commit."""
+    original = _save("Technology", type="topic", extra={"status": "active"})
+    dup = _save(
+        "Technology (copy)",
+        type="topic",
+        extra={
+            "status": "active",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+    child = _save("Databases", type="topic", extra={"status": "active", "parent_topic": dup["uid"]})
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(child["uid"])
+    assert fm["parent_topic"] == original["uid"]
+
+
+def test_duplicate_merge_drops_a_parent_topic_pointing_at_itself(tmp_vault):
+    """A duplicate that names the target as its parent would otherwise make the
+    survivor its own parent; that `parent_topic` is dropped."""
+    original = _save("Technology", type="topic", extra={"status": "active"})
+    dup = _save(
+        "Technology (copy)",
+        type="topic",
+        extra={
+            "status": "active",
+            "parent_topic": original["uid"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert "parent_topic" not in fm
+
+
 def test_duplicate_update_existing_is_unknown(tmp_vault):
     """"Update the existing note" is not an answer: "Keep both" and "Merge" are
     the two duplicate answers."""
