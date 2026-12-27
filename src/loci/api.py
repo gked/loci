@@ -1886,7 +1886,7 @@ def resolve_review_item(path: str, item: dict, user_confirmed: bool = False) -> 
 # turns into a new entity and links.
 REVIEW_ANSWERS = {
     "relation": ["Yes", "Another <type>", "Remove the link", "Someone else"],
-    "duplicate": ["Keep both"],
+    "duplicate": ["Keep both", "Merge"],
     "task": ["Yes, keep", "Edit", "Delete"],
     "node": ["Yes, it is this type", "Change type", "Delete"],
 }
@@ -2468,6 +2468,284 @@ def _validate_relink_target(extra: str) -> str:
     return uid
 
 
+def _present(value) -> bool:
+    """A single-value frontmatter field is 'present' when it names something:
+    a non-blank string, a non-empty list/mapping, or True. None, '', [] and
+    False are not present."""
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (list, tuple, dict)):
+        return len(value) > 0
+    return bool(str(value).strip())
+
+
+def _dedup_by_key(items, key):
+    """Concatenate `items` dropping later duplicates by `key`, order preserved."""
+    seen = set()
+    out = []
+    for item in items:
+        k = key(item)
+        if k in seen:
+            continue
+        seen.add(k)
+        out.append(item)
+    return out
+
+
+def _dedup_strings(items):
+    """Union a list of scalar fields (tags/domains/aliases) as strings, dropping
+    blanks and later duplicates, order preserved."""
+    seen = set()
+    out = []
+    for item in items:
+        if item is None:
+            continue
+        s = str(item)
+        if not s.strip():
+            continue
+        if s in seen:
+            continue
+        seen.add(s)
+        out.append(s)
+    return out
+
+
+def _relation_key(rel: dict) -> tuple:
+    return (str(rel.get("uid") or ""), str(rel.get("type") or ""))
+
+
+def _reference_key(ref: dict) -> tuple:
+    url = str(ref.get("url") or "").strip()
+    if url:
+        return ("url", url)
+    return ("fields", tuple(sorted((str(k), str(v)) for k, v in ref.items())))
+
+
+def _review_items_list(fm: dict) -> list:
+    """A note's `needs_user_review` as a list of mappings, [] otherwise."""
+    value = fm.get("needs_user_review")
+    if isinstance(value, dict):
+        return [value]
+    if isinstance(value, list):
+        return [item for item in value if isinstance(item, dict)]
+    return []
+
+
+def _other_review_items(fm: dict, item: dict) -> list:
+    """A note's review items EXCEPT the one being resolved (matched by kind + uid
+    + reason, ignoring `added`) — the questions that survive a merge."""
+    kind = str(item.get("item") or "")
+    uid = str(item.get("uid") or "")
+    reason = str(item.get("reason") or "")
+    return [
+        candidate for candidate in _review_items_list(fm)
+        if not (
+            str(candidate.get("item") or "") == kind
+            and str(candidate.get("uid") or "") == uid
+            and str(candidate.get("reason") or "") == reason
+        )
+    ]
+
+
+def _asset_locations(has_asset) -> frozenset:
+    """The file locations a `has_asset` value names, as hashable keys. A legacy
+    boolean `true`, None, or a list with no locations yields nothing — the note
+    carries no comparable file reference."""
+    if not has_asset or has_asset is True or not isinstance(has_asset, list):
+        return frozenset()
+    locs = set()
+    for variant in has_asset:
+        if not isinstance(variant, dict):
+            continue
+        for loc in variant.get("locations") or []:
+            if isinstance(loc, dict) and loc.get("scheme"):
+                locs.add(tuple(sorted((str(k), str(v)) for k, v in loc.items())))
+    return frozenset(locs)
+
+
+def _append_body(base: str, extra: str) -> str:
+    """Append one note's body to another with the `\\n\\n---\\n\\n` separator;
+    a blank side contributes nothing and adds no separator."""
+    base = (base or "").strip()
+    extra = (extra or "").strip()
+    if not base:
+        return extra
+    if not extra:
+        return base
+    return base + "\n\n---\n\n" + extra
+
+
+def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
+    """{path: bytes} for every note whose `relations` reference one of `dup_uids`,
+    with that uid changed to `target_uid` (de-duped by uid+type). Skips the notes
+    in `exclude` (the duplicates being deleted and the target, whose relations
+    are rebuilt by the merge itself)."""
+    writes: dict = {}
+    root = _vault_root()
+    for md_file in sorted(root.rglob("*.md")):
+        if (
+            md_file.parent.name in NON_NODE_DIRS
+            or node_merge.is_conflicted_copy(md_file)
+            or is_appledouble(md_file)
+        ):
+            continue
+        try:
+            fm, body = load_frontmatter(md_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            continue
+        if not fm or not fm.get("uid"):
+            continue
+        if str(fm["uid"]) in exclude:
+            continue
+        relations = fm.get("relations")
+        if not isinstance(relations, list):
+            continue
+        changed = False
+        new_relations = []
+        seen = set()
+        for rel in relations:
+            if not isinstance(rel, dict):
+                new_relations.append(rel)
+                continue
+            r = dict(rel)
+            if str(r.get("uid") or "") in dup_uids:
+                r["uid"] = target_uid
+                changed = True
+            key = _relation_key(r)
+            if key in seen:
+                continue
+            seen.add(key)
+            new_relations.append(r)
+        if changed:
+            fm["relations"] = new_relations
+            writes[md_file] = _bump_and_serialize(fm, body)
+    return writes
+
+
+def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
+    """Fold every duplicate note in `note_uids` into the existing note at
+    `target_uid`, as ONE history commit (undo restores every file).
+
+    Per duplicate: append its body, union its list fields into the target
+    (relations/tags/references/domains/aliases, de-duped), take the target's
+    source_url/summary/has_asset when present else the duplicate's, move the
+    duplicate's OTHER review items onto the target, re-point every other note's
+    inbound links to the duplicate onto the target, and delete the duplicate.
+
+    Refuses — nothing written — when the target is missing, when a duplicate's
+    type differs from the target's, or when both name different asset files.
+    """
+    if not target_uid:
+        raise ValueError(
+            "duplicate 'Merge' needs the existing note's uid as target_uid. Nothing was changed."
+        )
+    target_uid = str(target_uid)
+    if target_uid in set(note_uids):
+        raise ValueError(
+            "duplicate 'Merge' target must not be one of the notes being merged. Nothing was changed."
+        )
+
+    target_path = _resolve_vault_path(target_uid)
+    if not target_path.exists() or target_path.is_dir():
+        raise FileNotFoundError(f"Vault file not found: {target_path}")
+    target_fm, target_body = _read_note(target_path)
+    target_type = str(target_fm.get("type") or "")
+
+    # Read every duplicate and check every refusal before writing anything, so a
+    # refusal leaves the whole vault (and the duplicates) untouched.
+    dups: list = []   # (uid, path, fm, body)
+    for uid in note_uids:
+        p = paths[uid]
+        fm, body = _read_note(p)
+        dup_type = str(fm.get("type") or "")
+        if dup_type != target_type:
+            raise ValueError(
+                f"cannot merge {uid}: its type {dup_type!r} differs from the "
+                f"target's {target_type!r}. Nothing was changed."
+            )
+        target_locs = _asset_locations(target_fm.get("has_asset"))
+        dup_locs = _asset_locations(fm.get("has_asset"))
+        if target_locs and dup_locs and target_locs != dup_locs:
+            raise ValueError(
+                f"cannot merge {uid}: it names different asset files than the "
+                "target, so merging would lose a file. Nothing was changed."
+            )
+        dups.append((uid, p, fm, body))
+
+    # --- build the merged target ---
+    merged_fm = dict(target_fm)
+    merged_body = target_body or ""
+
+    relations = [dict(r) for r in (target_fm.get("relations") or []) if isinstance(r, dict)]
+    tags = tag_hygiene.as_tag_list(target_fm.get("tags"))
+    domains = list(target_fm.get("domains") or [])
+    references = [dict(r) for r in (target_fm.get("references") or []) if isinstance(r, dict)]
+    aliases = list(target_fm.get("aliases") or [])
+    review = _review_items_list(target_fm)
+
+    for uid, p, fm, body in dups:
+        merged_body = _append_body(merged_body, body)
+        relations.extend(dict(r) for r in (fm.get("relations") or []) if isinstance(r, dict))
+        tags.extend(tag_hygiene.as_tag_list(fm.get("tags")))
+        domains.extend(fm.get("domains") or [])
+        references.extend(dict(r) for r in (fm.get("references") or []) if isinstance(r, dict))
+        aliases.extend(fm.get("aliases") or [])
+        review.extend(_other_review_items(fm, items[uid]))
+
+    merged_fm["relations"] = _dedup_by_key(relations, _relation_key)
+    merged_fm["tags"] = _dedup_strings(tags)
+    merged_fm["domains"] = _dedup_strings(domains)
+    merged_fm["aliases"] = _dedup_strings(aliases)
+    merged_fm["references"] = _dedup_by_key(references, _reference_key)
+    merged_fm["needs_user_review"] = _dedup_by_key(review, _review_item_key)
+    if not merged_fm["needs_user_review"]:
+        merged_fm.pop("needs_user_review", None)
+
+    # Single-value fields: keep the target's when present, else a duplicate's.
+    for field in ("source_url", "summary", "has_asset"):
+        if _present(merged_fm.get(field)):
+            continue
+        for uid, p, fm, body in dups:
+            if _present(fm.get(field)):
+                merged_fm[field] = fm[field]
+                break
+
+    # --- re-point inbound links on every OTHER note, and delete the duplicates ---
+    exclude = set(note_uids) | {target_uid}
+    dup_uids = {uid for uid, _, _, _ in dups}
+    inbound_writes = _repoint_inbound(dup_uids, target_uid, exclude)
+
+    writes: dict = {target_path: _bump_and_serialize(merged_fm, merged_body)}
+    writes.update(inbound_writes)
+    for uid, p, fm, body in dups:
+        writes[p] = None
+
+    out = {
+        "kind": "duplicate",
+        "answer": "Merge",
+        "target_uid": target_uid,
+        "note_uids": list(note_uids),
+        "merged": True,
+        "notes": [
+            {"uid": uid, "path": str(p), "merged_into": target_uid, "removed": items[uid]}
+            for uid, p, fm, body in dups
+        ],
+    }
+
+    for p in writes:
+        _before_write(p)
+    title = str(target_fm.get("title") or "").strip() or target_uid
+    _apply_files(writes, f"Merge {len(note_uids)} duplicate note(s) into {title}", out)
+    for uid, p, fm, body in dups:
+        graph.drop_node(uid)
+    _reindex_quietly(target_path)
+    for p in inbound_writes:
+        _reindex_quietly(p)
+    return out
+
+
 @_serialized
 def apply_review_answer(
     kind: str,
@@ -2522,6 +2800,12 @@ def apply_review_answer(
                                         unresolved — {"stored_edit": True}, or
                                         return the edit to apply
         duplicate "Keep both"           resolve the item(s)
+                  "Merge"               merge every note in `note_uids` into
+                                        `target_uid` (append bodies, union the
+                                        frontmatter, re-point inbound links,
+                                        delete the duplicates) — one commit;
+                                        refuses on a type mismatch or two
+                                        different asset files, nothing written
         task      "Yes, keep"           resolve the item(s)
                   "Delete"              delete the note (the item goes with it);
                                         single-note, task items never merge
@@ -2612,6 +2896,10 @@ def apply_review_answer(
         if len(note_uids) != 1:
             raise ValueError("Delete applies to a single note; task/node items are never merged across notes.")
         return delete(note_uids[0])
+
+    # Merge: fold every duplicate into the target, as one commit.
+    if kind == "duplicate" and normalized == "Merge":
+        return _merge_duplicates(target_uid, note_uids, paths, items, reason)
 
     # Everything left resolves the item(s) — and, for relation answers, re-points
     # or drops the relation edge — on every note, committed together as one change.
