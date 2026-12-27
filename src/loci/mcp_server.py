@@ -294,6 +294,18 @@ def set_vault_root(path: str, create: bool = True) -> dict:
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+def inspect_vault(path: str) -> dict:
+    """Describe a candidate vault directory without writing anything. Returns
+    {exists, had_vault, empty}. Read-only: call it before set_vault_root so the
+    card can say whether the folder is new, already a vault, or a non-vault
+    folder with files (which needs the user's confirmation)."""
+    try:
+        return vault.inspect_vault_path(path)
+    except ValueError as e:
+        return {"error": str(e)}
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def check_duplicate(type: str, title: str, url: str = None) -> dict:
     """

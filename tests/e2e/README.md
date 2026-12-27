@@ -311,7 +311,11 @@ unchecked and disabled.
 | `sp-vault-change` | `setup.html` | re-opens the path input on a set vault item |
 | `sp-vault-input` | `setup.html` | the path input (shown when no vault is set, or after "Change") |
 | `sp-vault-note` | `setup.html` | the "changing the vault location does not move existing notes" note |
-| `sp-copy-text`, `sp-copy-done` | `setup.html` | copies the agent-instructions text; the "copied" confirmation |
+| `sp-vault-kind` | `setup.html` | the folder-kind line under the input; `data-state` (`new`/`vault`/`folder`) |
+| `sp-vault-confirm` | `setup.html` | the confirm prompt shown for a non-vault, non-empty folder |
+| `sp-vault-confirm-yes`, `sp-vault-confirm-no` | `setup.html` | the confirm and cancel buttons in that prompt |
+| `sp-vault-error` | `setup.html` | the `inspect_vault` error message (`data-state` `error`) |
+| `sp-copy-text`, `sp-copy-done`, `sp-copy-error` | `setup.html` | copies the agent-instructions text; the "copied" confirmation; the copy-failure message |
 | `sp-setup`, `sp-test` | `setup.html` | send the approval / "Test Loci" message to the assistant |
 | `sp-sent` | `setup.html` | the sent/context/unconfirmed/failed status line |
 | `sp-version`, `sp-refresh-fail` | `setup.html` | the running version; the re-check failure |
