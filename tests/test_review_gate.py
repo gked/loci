@@ -137,12 +137,22 @@ def test_an_unreadable_config_file_leaves_it_off(monkeypatch, tmp_path):
 
 def test_with_the_setting_off_an_ask_first_type_still_needs_a_token(monkeypatch):
     """Off is no longer a way around review: with the force unset, the per-type rule
-    decides, and the packaged default (automatic_saving false) makes every type ask first."""
+    decides, and a type the packaged behavior.yaml marks ask-first still needs a token."""
     import os
     monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
     os.environ[gate.ENV_VAR] = "0"
+    project = dict(GOOD, type="project")
     with pytest.raises(gate.ReviewRequired, match="propose_save"):
-        gate.check(GOOD, None)
+        gate.check(project, None)
+
+
+def test_with_the_setting_off_an_automatic_type_saves_without_a_token(monkeypatch):
+    """With the force unset and the packaged default automatic, a document type
+    (not ask-first) needs no token at all."""
+    import os
+    monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+    os.environ[gate.ENV_VAR] = "0"
+    gate.check(GOOD, None)          # no raise
 
 
 # ---------------------------------------------------------------------------
@@ -293,7 +303,12 @@ def test_the_card_saves_with_its_token_even_after_the_user_edited(tmp_vault, mon
 def test_a_refused_duplicate_does_not_spend_the_token(tmp_vault, monkeypatch):
     """'Save anyway' is a second call with the same token."""
     _as_card(monkeypatch)
-    first = _call("propose_save", {**GOOD, "title": "Central Hub Topic"})
+    server.vault.save(type="bookmark", title="Existing bookmark", body="x",
+                      extra_fields={"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"})
+    first = _call("propose_save", {
+        "type": "bookmark", "title": "A new bookmark", "body": "y",
+        "extra_fields": {"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"},
+    })
     token = first.meta[gate.META_KEY]
     draft = first.structuredContent["draft"]
     refused = _write(draft, review_token=token)
@@ -391,7 +406,8 @@ def test_an_automatic_type_writes_without_a_token(tmp_vault, monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_the_model_is_told_about_the_token_everywhere_it_might_look():
-    assert "review_token" in server.INSTRUCTIONS and "begin_batch" in server.INSTRUCTIONS
+    # INSTRUCTIONS no longer carry the token: they point at the skill, which does.
+    assert "read_skill" in server.INSTRUCTIONS and "Loci is the user's knowledge vault" in server.INSTRUCTIONS
     assert "review_token" in server._REVIEW_UNSUPPORTED
     tools = _tools()
     assert "review_token" in tools["write_vault"].description

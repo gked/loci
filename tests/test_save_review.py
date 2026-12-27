@@ -108,11 +108,13 @@ def test_an_empty_title_is_an_error(tmp_vault):
     assert api.propose_save(**{**GOOD, "title": "  "})["errors"]
 
 
-def test_a_duplicate_title_is_reported_with_the_existing_node(tmp_vault):
+def test_a_duplicate_title_is_surfaced_as_similar_not_a_refusal(tmp_vault):
     result = api.propose_save(**{**GOOD, "title": "Central Hub Topic"})
-    dup = result["duplicate"]
-    assert dup["uid"] == "hub00001"
-    assert result["errors"] == []          # a duplicate is a choice, not a failure
+    assert result["duplicate"] is None
+    assert [s["uid"] for s in result["similar"]] == ["hub00001"]
+    assert result["similar"][0]["title"] == "Central Hub Topic"
+    assert result["similar"][0]["type"] == "topic"
+    assert result["errors"] == []          # a similar title is a note, not a failure
 
 
 def test_no_duplicate_is_none(tmp_vault):
@@ -812,6 +814,16 @@ def test_a_duplicate_source_url_is_reported_under_a_different_title(tmp_vault):
     r = api.propose_save(type="bookmark", title="A different title", body="y",
                          extra_fields={"source_url": "https://example.com/a", "site_name": "ex", "subtype": "link"})
     assert r["duplicate"] and r["duplicate"]["uid"] == first["uid"]
+    assert r["similar"] == []          # a URL match is a refusal, not a title similarity
+
+
+def test_a_url_match_is_not_listed_as_similar_even_when_the_title_matches(tmp_vault):
+    first = api.save(type="bookmark", title="Same title", body="x",
+                     extra_fields={"source_url": "https://example.com/same", "site_name": "ex", "subtype": "link"})
+    r = api.propose_save(type="bookmark", title="same title", body="y",
+                         extra_fields={"source_url": "https://example.com/same", "site_name": "ex", "subtype": "link"})
+    assert r["duplicate"]["uid"] == first["uid"]
+    assert r["similar"] == []          # the node is the URL refusal, not a title-only similarity
 
 
 def test_an_unknown_type_never_looks_up_a_duplicate(tmp_vault):
@@ -837,14 +849,19 @@ def test_tag_advice_knows_the_subtype_and_the_relations(tmp_vault):
 
 def test_each_review_state_gets_its_own_instruction(tmp_vault, monkeypatch):
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
+    first = api.save(type="bookmark", title="Existing bookmark", body="x",
+                     extra_fields={"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"})
     clean = _call("propose_save", GOOD).structuredContent
-    dup = _call("propose_save", {**GOOD, "title": "Central Hub Topic"}).structuredContent
+    dup = _call("propose_save", {
+        "type": "bookmark", "title": "A different bookmark", "body": "y",
+        "extra_fields": {"source_url": "https://example.com/dup", "site_name": "ex", "subtype": "link"},
+    }).structuredContent
     bad = _call("propose_save", {**GOOD, "extra_fields": {}}).structuredContent
     assert clean["message"] == server._REVIEW_SHOWN
     assert dup["message"] == server._REVIEW_SHOWN_DUPLICATE and "do not ask about the duplicate" in dup["message"].lower()
     assert bad["message"] == server._REVIEW_SHOWN_WITH_ERRORS and "once more" in bad["message"]
     # the gate's own advice ("ask the user whether to update...") would send the model to ask again in chat
-    assert dup["duplicate"]["uid"] == "hub00001" and "message" not in dup["duplicate"]
+    assert dup["duplicate"]["uid"] == first["uid"] and "message" not in dup["duplicate"]
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: False)
     out = _call("propose_save", GOOD).structuredContent
     assert out["message"] == server._REVIEW_UNSUPPORTED and "do not call write_vault" not in out["message"].lower()
@@ -884,7 +901,7 @@ def test_the_russian_save_skill_also_passes_the_review_token_and_keeps_text_out_
 def test_the_save_skill_tells_the_model_to_stop_at_the_card_and_what_to_do_after():
     text = api.read_skill("loci-save")
     step = text[text.index("loci__propose_save"):]
-    for phrase in ('review: "shown"', "stop", "Never call `loci__write_vault` yourself", "read_vault", "feedback", "again", "unsupported", "Fix `errors` once", "out of date and not to click it", "went through after all", "review_token"):
+    for phrase in ('review: "shown"', "stop", "never call `loci__write_vault` yourself", "unsupported", "show the draft from `draft`", "review_token", "ask-first"):
         assert phrase in step, phrase
 
 
@@ -897,16 +914,21 @@ def test_every_shown_message_that_can_be_followed_by_a_new_proposal_warns_about_
 
 def test_a_draft_that_is_a_duplicate_and_invalid_gets_the_errors_message(tmp_vault, monkeypatch):
     monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
-    out = _call("propose_save", {**GOOD, "title": "Central Hub Topic", "extra_fields": {}}).structuredContent
+    first = api.save(type="document", title="Existing", body="x",
+                     extra_fields={"source_url": "https://example.com/dup-invalid", "status": "evergreen", "subtype": "note"})
+    out = _call("propose_save", {
+        "type": "document", "title": "Another", "body": "y",
+        "extra_fields": {"source_url": "https://example.com/dup-invalid"},
+    }).structuredContent
     assert out["message"] == server._REVIEW_SHOWN_WITH_ERRORS
-    assert out["duplicate"]["uid"] == "hub00001" and "message" not in out["duplicate"]
+    assert out["duplicate"]["uid"] == first["uid"] and "message" not in out["duplicate"]
 
 
-def test_the_russian_skill_says_the_same_about_retries_stale_cards_and_late_saves():
+def test_the_russian_skill_says_the_same_about_the_save_flow():
     from pathlib import Path
     import loci
     ru = (Path(loci.__file__).parent / "skills" / "loci-save" / "SKILL.ru-RU.md").read_text(encoding="utf-8")
-    for phrase in ("один раз", "устарела и нажимать её не нужно", "всё же прошло", "loci__propose_save"):
+    for phrase in ("loci__propose_save", "ask-first", "review_token", "остановитесь", "не вызывайте"):
         assert phrase in ru, phrase
 
 
@@ -914,6 +936,11 @@ def test_the_errors_message_tells_the_model_what_the_card_can_and_cannot_fix():
     text = server._REVIEW_SHOWN_WITH_ERRORS
     assert "empty title" in text and "remove a relation" in text and "supply one" in text
     assert "Mention any `warnings`" in server._REVIEW_UNSUPPORTED
+
+
+def test_the_chat_review_message_shows_the_similar_list_as_a_heads_up():
+    assert "`similar`" in server._REVIEW_UNSUPPORTED
+    assert "non-blocking heads-up" in server._REVIEW_UNSUPPORTED
 
 
 def test_the_view_is_linked_by_both_spellings_of_the_resource_key(card_on):
@@ -950,13 +977,14 @@ def test_the_russian_skill_says_the_same(monkeypatch):
     monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
     skill = api.read_skill("loci-save")
     assert 'При `review: "shown"` карточка и есть предпросмотр' in skill
-    assert "Покажите черновик из `draft`" in skill
+    assert "покажите черновик из `draft`" in skill
     assert "пока карточка проверки выключена" in skill
 
 
-def test_a_model_that_never_reads_the_skill_is_still_told_to_start_with_propose_save():
-    """Claude Desktop skipped loci-save, called write_vault, and the review card never appeared."""
-    assert "propose_save" in server.INSTRUCTIONS and "write_vault" in server.INSTRUCTIONS
+def test_a_model_that_never_reads_the_skill_is_still_told_to_read_it():
+    """Claude Desktop skipped loci-save and called write_vault; the handshake now carries the
+    standing instructions, which point at the skill rather than repeating the save procedure."""
+    assert "read_skill" in server.INSTRUCTIONS and "Loci is the user's knowledge vault" in server.INSTRUCTIONS
     assert server.mcp.instructions == server.INSTRUCTIONS
     description = _tools()["write_vault"].description
     assert "propose_save" in description and "confirmed" in description
@@ -969,7 +997,7 @@ def test_the_instructions_reach_the_client_in_the_handshake(tmp_vault):
         async with connect(server.mcp._mcp_server) as client:
             return (await client.initialize()).instructions
 
-    assert "propose_save" in _run_async(run())
+    assert "Loci is my main long-term memory" in _run_async(run())
 
 
 # ---------------------------------------------------------------------------

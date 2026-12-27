@@ -101,6 +101,68 @@ def check_duplicate(vault_root: Path, title: str, url: str = None) -> Optional[P
     return None
 
 
+def url_duplicate(vault_root: Path, url: str) -> Optional[Path]:
+    """
+    Check for a node whose `source_url` equals `url` (trailing slash ignored),
+    the same comparison `check_duplicate` makes for URLs. Returns the matching
+    node, or None.
+
+    The note-save gate uses this alone: an identical `source_url` is a hard
+    refusal, while a title that merely resembles an existing note is not (that
+    is saved with a `duplicate` review item instead). `check_duplicate` keeps
+    its title-or-url comparison for `save_asset` and the `check_duplicate` MCP
+    tool, where a title match is still a refusal.
+    """
+    wanted_url = _normalize_url(url) if url else ""
+    if not wanted_url:
+        return None
+
+    for md_file in vault_root.rglob("*.md"):
+        if md_file.parent.name in NON_NODE_DIRS or is_conflicted_copy(md_file) or is_appledouble(md_file):
+            continue
+        try:
+            fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not fm:
+            continue
+        if _normalize_url(fm.get("source_url") or "") == wanted_url:
+            return md_file
+
+    return None
+
+
+def title_duplicates(vault_root: Path, title: str) -> list[Path]:
+    """
+    Return every node whose title equals `title` (case- and whitespace-
+    insensitive), read from disk for the same reason `check_duplicate` does.
+
+    A title match is a non-blocking similarity, not a refusal: `propose_save`
+    surfaces these as `similar` so the agent can preview them, and `save`
+    attaches a `duplicate` review item for each one rather than refusing (the
+    URL gate is what refuses a note). `check_duplicate` is the title-or-url
+    check that `save_asset` and the `check_duplicate` MCP tool keep using.
+    """
+    wanted = _normalize_title(title)
+    if not wanted:
+        return []
+
+    found: list[Path] = []
+    for md_file in vault_root.rglob("*.md"):
+        if md_file.parent.name in NON_NODE_DIRS or is_conflicted_copy(md_file) or is_appledouble(md_file):
+            continue
+        try:
+            fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        if not fm:
+            continue
+        if _normalize_title(fm.get("title") or "") == wanted:
+            found.append(md_file)
+
+    return found
+
+
 UID_RE = re.compile(r"[0-9a-f]{8}")
 
 

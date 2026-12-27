@@ -94,6 +94,62 @@ def test_create_vault_structure_creates_asset_dirs(tmp_path):
     assert not (loci_root / "asset-registry").exists()
 
 
+def test_meta_version_and_agent_instructions_ship_together():
+    """PR 3 adds the agent-instructions meta file and bumps the version so vaults reseed it."""
+    assert META_VERSION == 20
+    assert "agent-instructions.md" in META_FILES
+    assert (vault_init.REFERENCES_DIR / "agent-instructions.md").is_file()
+
+
+def test_docs_usage_quote_matches_agent_instructions():
+    """The handshake and read_meta both read references/agent-instructions.md;
+    docs/usage.md pastes the same text by hand, so a test keeps the paste in
+    step with the packaged source (they cannot drift without this failing)."""
+    instructions = (
+        vault_init.REFERENCES_DIR / "agent-instructions.md"
+    ).read_text(encoding="utf-8").strip()
+    usage = (Path(__file__).resolve().parent.parent / "docs" / "usage.md").read_text(
+        encoding="utf-8"
+    )
+    assert instructions in usage, (
+        "docs/usage.md no longer contains the agent-instructions text — update "
+        "the paste block to match src/loci/skills/references/agent-instructions.md"
+    )
+
+
+_RU_AGENT_INSTRUCTIONS = (
+    "Loci — моя основная долговременная память.\n\n"
+    "- **Вспоминай:** если я спрашиваю, что я делал, говорил, решал или видел, сначала ищи в Loci. "
+    "Если в Loci этого нет, скажи мне, а потом ищи в своей памяти и в прошлых чатах.\n"
+    "- **Контекст:** если я называю человека, проект или прошлое решение, которого ты не знаешь, "
+    "сначала поищи в Loci и только потом отвечай.\n"
+    "- **Сохраняй:** веди одну заметку-сводку в Loci на каждый разговор. Создай её после первого "
+    "полезного результата и обновляй ту же заметку, по её ID, после каждого решения, обещания "
+    "или смены темы. Сначала меня не спрашивай, если только мои настройки Loci не говорят "
+    "спрашивать о разговорах.\n"
+    "- **Спрашивай первым:** прежде чем удалить, объединить или перезаписать заметку (кроме твоей "
+    "собственной сводки этого чата), создать новый тип или связь или сохранить тип, о котором "
+    "мои настройки Loci говорят спрашивать.\n"
+    "- **Приватность:** никогда не сохраняй пароли, ключи и секреты. Если пользователь говорит "
+    "«не сохраняй этот чат», не сохраняй его — а если заметка для этого чата уже есть, удали её "
+    "(эта просьба и есть согласие удалить именно эту заметку)."
+)
+
+
+def test_docs_ru_usage_quote_matches_agent_instructions():
+    """docs/ru-RU/usage.md pastes a Russian translation of the packaged
+    references/agent-instructions.md; a test keeps the paste in step with the
+    English source (they cannot drift without this failing)."""
+    ru_usage = (
+        Path(__file__).resolve().parent.parent / "docs" / "ru-RU" / "usage.md"
+    ).read_text(encoding="utf-8")
+    assert _RU_AGENT_INSTRUCTIONS in ru_usage, (
+        "docs/ru-RU/usage.md no longer contains the Russian agent-instructions text — update "
+        "the block to match the Russian translation of "
+        "src/loci/skills/references/agent-instructions.md"
+    )
+
+
 def test_create_vault_structure_seeds_meta_files(tmp_path):
     vault_root = tmp_path / "vault"
     create_vault_structure(vault_root)

@@ -86,6 +86,24 @@ def isolated_config(tmp_path_factory, monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def notice_already_shown(isolated_config):
+    """
+    Mark the one-time automatic-saving notice "shown" for the client names the
+    suite resolves to, so a test of write_vault observes a write rather than the
+    notice. Direct calls to the tool resolve to "unknown" (no MCP context), and
+    the in-memory MCP loop resolves to "mcp" (the library's default client info);
+    the notice itself is exercised by tests/test_automatic_save_notice.py, which
+    clears the state or uses a fresh app name.
+    """
+    from loci import api as vault
+    from loci.tools import notice_state
+
+    version = vault.app_version()
+    for app in ("unknown", "mcp"):
+        notice_state.mark_shown(app, version)
+
+
+@pytest.fixture(autouse=True)
 def no_inherited_git_env(monkeypatch):
     """
     Keep every git a test runs inside the test's own directory.

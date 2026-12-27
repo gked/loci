@@ -467,11 +467,19 @@ def test_the_guard_does_not_change_the_published_schema():
     """
     FastMCP builds each tool's schema from the signature. A decorator that hid
     it behind (*args, **kwargs) would publish every tool as taking nothing.
+    A `Context` parameter (propose_save, write_vault) is FastMCP-injected: it
+    is part of the signature but not published, so it is dropped here.
     """
+    from mcp.server.fastmcp import Context
+
     tools = _registered_tools()
     for name in ("find_nodes", "write_vault", "query_recent"):
         published = set(tools[name].parameters.get("properties", {}))
-        assert published == set(inspect.signature(getattr(server, name)).parameters)
+        signature = {
+            n for n, p in inspect.signature(getattr(server, name)).parameters.items()
+            if p.annotation is not Context
+        }
+        assert published == signature
 
 
 # ---------------------------------------------------------------------------

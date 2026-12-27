@@ -171,9 +171,9 @@ def test_the_script_refuses_the_configured_vault(tmp_path, monkeypatch):
 
 
 def test_no_two_entities_share_a_title():
-    """api.save refuses an exact title match, so a duplicate person in the seed
-    makes that name unsaveable in the dev vault. 1500 nodes outgrows every
-    pool, so the recombination fallback is exercised too."""
+    """A duplicate title is still a similarity the agent flags, so a duplicate
+    person in the seed would make that name noisy in the dev vault. 1500 nodes
+    outgrows every pool, so the recombination fallback is exercised too."""
     for n in (500, 1500):
         titles = [fm["title"] for fm in _built(n, 3).values() if fm["type"] == "entity"]
         assert len(titles) == len(set(titles)), sorted(t for t in titles if titles.count(t) > 1)

@@ -1,13 +1,14 @@
 """
 tests/test_behavior_rules.py
 The per-type save rule: behavior.yaml, its loader/resolver, and how review_gate.check
-consults it. PR 2 keeps automatic saving off by default — every type asks first unless the
-policy marks it automatic.
+consults it. PR 3 turns automatic saving on by default — every type saves automatically
+unless the policy marks it ask-first.
 """
 
 from pathlib import Path
 
 import pytest
+import yaml
 
 from loci import review_gate
 from loci.tools import behavior_rules, vault_init
@@ -42,7 +43,7 @@ def test_load_falls_back_to_the_packaged_default_when_the_file_is_missing(tmp_pa
     vault = tmp_path / "vault"
     (vault / "skills").mkdir(parents=True)
     rules = behavior_rules.load(vault)
-    assert rules["automatic_saving"] is False
+    assert rules["automatic_saving"] is True
     assert rules["ask_first"] == ["project"]
 
 
@@ -59,23 +60,23 @@ def test_load_falls_back_on_a_malformed_vault_file(tmp_path):
     vault = tmp_path / "vault"
     (vault / "skills").mkdir(parents=True)
     (vault / "skills" / "behavior.yaml").write_text(": : not yaml : [", encoding="utf-8")
-    assert behavior_rules.load(vault)["automatic_saving"] is False
+    assert behavior_rules.load(vault)["automatic_saving"] is True
 
 
 def test_load_falls_back_on_a_non_mapping_vault_file(tmp_path):
     vault = tmp_path / "vault"
     (vault / "skills").mkdir(parents=True)
     (vault / "skills" / "behavior.yaml").write_text("- just\n- a list\n", encoding="utf-8")
-    assert behavior_rules.load(vault)["automatic_saving"] is False
+    assert behavior_rules.load(vault)["automatic_saving"] is True
 
 
 # ---------------------------------------------------------------------------
 # save_is_automatic()
 # ---------------------------------------------------------------------------
 
-def test_the_global_default_is_not_automatic(monkeypatch, tmp_path):
+def test_the_global_default_is_automatic(monkeypatch, tmp_path):
     _write_policy(monkeypatch, tmp_path, None)      # no file -> packaged default
-    assert behavior_rules.save_is_automatic("document") is False
+    assert behavior_rules.save_is_automatic("document") is True
 
 
 def test_the_global_automatic_saving_decides_when_nothing_more_specific(monkeypatch, tmp_path):
@@ -331,3 +332,12 @@ def test_the_behavior_file_ships_inside_the_package():
     src = vault_init.REFERENCES_DIR / "behavior.yaml"
     assert src.is_file()
     assert src.is_relative_to(package_root)
+
+
+def test_the_packaged_behavior_file_saves_automatically_by_default():
+    """PR 3 flips the packaged default: a fresh vault saves automatically."""
+    data = yaml.safe_load(
+        (vault_init.REFERENCES_DIR / "behavior.yaml").read_text(encoding="utf-8")
+    )
+    assert data["automatic_saving"] is True
+    assert data["ask_first"] == ["project"]

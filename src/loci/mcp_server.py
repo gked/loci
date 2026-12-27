@@ -44,12 +44,15 @@ from loci import review_gate
 from loci.console import use_utf8_output
 from loci.mcp_apps import NODE_VIEW_URI, UI_EXTENSION, UI_MIME, node_view_html
 from loci.tools import nx_graph as graph
+from loci.tools import behavior_rules
+from loci.tools import notice_state
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from loci.tools.vault_init import (
+    REFERENCES_DIR,
     VaultNotReady,
     ensure_ready,
     set_vault_root as _set_vault_root,
@@ -209,24 +212,22 @@ def requires_vault(fn: Callable) -> Callable:
 
 
 # Sent to the client when it connects, so a model that never loads the loci-save skill still
-# learns where a save starts. (Claude Desktop skipped the skill, called write_vault directly and the
-# review card never appeared.) The skill stays the full procedure; this is the one rule that must
-# not depend on it being read.
+# gets the standing instructions: Loci is the long-term memory, recall and context flow through
+# it, and a save happens without asking unless the note's type is ask-first. The skill stays the
+# full procedure; these instructions are the one set of rules that must not depend on it being
+# read. They come from references/agent-instructions.md — the same file read_meta serves under
+# the `agent-instructions` key — so the handshake and the meta file stay one text. docs/usage.md
+# pastes the same text by hand, and a unit test keeps that copy in step.
+def _load_agent_instructions() -> str:
+    """Read the packaged agent instructions once, at import, from the same
+    references/ copy the registries load and read_meta serves."""
+    return (REFERENCES_DIR / "agent-instructions.md").read_text(encoding="utf-8").strip()
+
+
 INSTRUCTIONS = (
-    "Loci is the user's knowledge vault. To save a note, article, bookmark or other node on the "
-    "user's behalf, follow the loci-save skill (read_skill) and start with propose_save, not "
-    "write_vault: it shows the user the draft (as a card with Edit and Save in clients that can "
-    "render one) and the save happens only once they confirm. Whether a type saves automatically "
-    "or must be reviewed first is set in vault/skills/behavior.yaml (ask-first by default); "
-    "write_vault refuses a save that did not come through propose_save, with an error that says "
-    "so, and review_before_save: true forces that review for every note type (files saved "
-    "through save_asset are not gated). In a client that shows "
-    "the card, the card holds the save token and you are not "
-    "given one; in others pass the review_token propose_save returned, with the note unchanged, "
-    "after the user confirms in chat. Many notes the user approved as one plan (inbox, directory "
-    "import) are the exception: a batch window (begin_batch) lets them through without a token. "
-    "Opening one for anything else bypasses the user's review. Before drafting, read the ontology and check "
-    "the vault for existing nodes, as the skill says."
+    "Loci is the user's knowledge vault. For the full save procedure, read the loci-save "
+    "skill (read_skill).\n\n"
+    + _load_agent_instructions()
 )
 mcp = FastMCP("loci", instructions=INSTRUCTIONS)
 
@@ -283,11 +284,25 @@ def check_duplicate(type: str, title: str, url: str = None) -> dict:
     """
     Check whether a similar vault item already exists.
     Returns {"duplicate": false} or {"duplicate": true, "path": "...", "name": "..."}.
-    write_vault runs this check itself and refuses on a hit, so a separate call
-    is only needed to look before building the node — e.g. to decide between a
-    new save and an update before drafting content.
+    This matches on title OR source_url, and is the check save_asset refuses on.
+    A note (write_vault / propose_save) refuses only on an identical source_url:
+    a title-only similarity is not refused — the note is saved with a `duplicate`
+    review item. A separate call is only needed to look before building the node —
+    e.g. to decide between a new save and an update before drafting content.
     """
     return vault.check_duplicate(type, title, url)
+
+
+# The one-time notice the first automatic save returns (write_vault, with no token and an
+# automatic type). The agent relays it — and its "call again" tail — to the user in their
+# language, then retries the save unchanged.
+_AUTOMATIC_SAVING_NOTICE = (
+    "Loci now saves automatically. Notes are saved without a confirmation prompt, "
+    "except the types you set to ask first (project by default) and anything your app's "
+    "own permission settings still stop. To turn automatic saving off, set "
+    "`automatic_saving: false` in vault/skills/behavior.yaml. Your app's tool permissions "
+    "have the last word. Call this same tool again to save the note."
+)
 
 
 @mcp.tool()
@@ -305,6 +320,7 @@ def write_vault(
     extra_fields: dict = None,
     allow_duplicate: bool = False,
     review_token: str = None,
+    ctx: Context = None,
 ) -> dict:
     """
     Write a new item to the Loci vault. Whether a save needs a review first is governed
@@ -315,16 +331,23 @@ def write_vault(
     Setting `review_before_save: true` (or LOCI_REVIEW_BEFORE_SAVE=true) forces that review
     for every note type, automatic ones included (files saved through save_asset are not gated).
 
+    The first automatic save from each app returns a one-time notice (and writes nothing):
+    `{"notice": <text>, "shown": false}`. Show that text to the user, then call write_vault
+    again with the same note to save it. It fires once per computer, per app and per version,
+    and not for a save carrying a review_token, for an ask-first type, or for a batch save.
+
     Returns {uid, path, type, title}, plus
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
 
-    Checks for duplicates itself: if a node with the same title or the same
-    extra_fields.source_url already exists, nothing is written and the result is
+    Checks for duplicates itself: if a node with the same extra_fields.source_url
+    already exists, nothing is written and the result is
     {duplicate: true, uid, path, name, message} describing the existing node.
     Ask the user whether to update that node (patch_vault) or save a new one
-    anyway, and in the latter case call again with allow_duplicate=true.
+    anyway, and in the latter case call again with allow_duplicate=true. A title
+    that only resembles an existing note is NOT refused: the note is saved with
+    a `duplicate` review item in needs_user_review pointing at the existing node.
 
     Args:
         type: document | article | bookmark | conversation | project | task | event | entity | procedure | skill | topic | asset | log
@@ -361,6 +384,20 @@ def write_vault(
              author=author, relations=relations, references=references, extra_fields=extra_fields),
         review_token,
     )
+    if (
+        review_token is None
+        and not review_gate.batch_open()
+        and behavior_rules.save_is_automatic(type, (extra_fields or {}).get("subtype"))
+    ):
+        # The first automatic save from this app at this version explains the change
+        # instead of writing; the agent shows the notice and calls again. Only a bare
+        # automatic note save qualifies: a save carrying a token, an ask-first type
+        # (a `node` review item included), or a batch write must not be answered with it.
+        app = _client_name(ctx) or "unknown"
+        version = vault.app_version()
+        if not notice_state.is_shown(app, version):
+            notice_state.mark_shown(app, version)
+            return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
     try:
         result = vault.save(
             type=type, title=title, body=body, tags=tags, domains=domains,
@@ -479,7 +516,8 @@ _REVIEW_UNSUPPORTED = (
     "write_vault with the fields in `draft`, unchanged, and the `review_token` (allow_duplicate=true "
     "only if they chose to save a duplicate). A `review_token` is issued only when `errors` is empty: "
     "if it is not, fix them once and call propose_save again; if any remain, show them to the "
-    "user and ask what to change. Mention any `warnings` too."
+    "user and ask what to change. Mention any `warnings` too, and show the draft's `similar` list "
+    "(title-only matches) as a non-blocking heads-up."
 )
 
 
@@ -527,11 +565,14 @@ def propose_save(
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
-    duplicate, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
+    duplicate, similar, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
-    collide with; `warnings` includes relation targets that are not in the
-    vault. The check is advisory: write_vault runs its own gates on Save.
+    collide with on an identical source_url; `similar` lists nodes whose title
+    merely resembles this one (a note is not refused for that — it is saved
+    with a `duplicate` review item); `warnings` includes relation targets that
+    are not in the vault. The check is advisory: write_vault runs its own gates
+    on Save.
     Where the card cannot be shown and `errors` is empty the result also carries a `review_token`:
     pass it, with the note unchanged, to write_vault once the user confirms.
     (`review_token` as an argument is for the card re-checking its own draft.)
@@ -627,7 +668,10 @@ def delete_vault(path: str) -> dict:
         path: 8-character hex UID (e.g. "0b74b77c"), absolute path, or path
               relative to vault_root (e.g. "notes/my-note.md")
 
-    Always confirm with the user before calling this. Deletion is irreversible.
+    Always confirm with the user before calling this. Deleting removes the node,
+    but the vault history retains the deleted note's content, so a deletion is not
+    silently permanent — it can be recovered with restore_vault (or
+    undo_last_vault_change).
     """
     try:
         return vault.delete(path)
@@ -1017,7 +1061,7 @@ def read_meta(file: str) -> str:
           relation-dictionary | relation-dictionary-user |
           foreign-definitions | ontology | ontology-user |
           scheme-dictionary | scheme-dictionary-user | ontology-guide |
-          has-asset-guide | update-workflow | config
+          has-asset-guide | update-workflow | agent-instructions | behavior | config
 
     type-decision         — the decision tree for picking a type when the content does not
                             name one. Read with type-dictionary when classifying.
@@ -1045,6 +1089,13 @@ def read_meta(file: str) -> str:
     update-workflow       — the procedure for changing an existing node: patch semantics,
                             temporal-field archiving for entities, archive/unarchive,
                             delete. Read when the user wants to update rather than save.
+    agent-instructions    — the standing agent instructions (recall, context, save,
+                            ask-first). This is the same text the server sends in the
+                            connection handshake.
+    behavior              — the effective save policy (which types are automatic, which
+                            are ask-first, and the current `review_before_save`), resolved
+                            the way the review gate reads it: vault/skills/behavior.yaml
+                            (or the packaged default) plus review_gate.review_required().
     config                — where Loci is pointed and which version it runs. Answerable
                             with no vault configured, so it also tells you *why* the other
                             tools are refusing.
@@ -1483,6 +1534,7 @@ def save_asset(
     published_at: str = None,
     language: str = None,
     allow_duplicate: bool = False,
+    ctx: Context = None,
 ) -> dict:
     """
     Save a new binary/rich-file asset with its vault proxy node.
@@ -1490,8 +1542,10 @@ def save_asset(
     plus tag_warnings when a tag names a project/entity/topic or repeats the
     node's own type or subtype — the same warning write_vault returns.
 
-    Checks for duplicates itself, like write_vault: if a node with the same
-    title already exists it writes nothing and returns
+    Checks for duplicates itself, on a title or source_url match (the
+    title-or-url check) — unlike write_vault, which refuses only on an
+    identical source_url and saves a title-only match with a `duplicate`
+    review item. On a match it writes nothing and returns
     {duplicate: true, uid, path, name, message} describing the existing node.
     Ask the user whether to update that node or save a second copy anyway,
     and in the latter case call again with allow_duplicate=true.
@@ -1502,6 +1556,12 @@ def save_asset(
     decodes to text) is refused outside an approved batch when the `document` rule
     is ask-first or `review_before_save` is on; write it with propose_save and
     write_vault so the user reviews it.
+
+    When the `document` rule is automatic, the first such document-from-text save from
+    each app returns the one-time automatic-saving notice instead of writing:
+    `{"notice": <text>, "shown": false}` — show that text and call again to write it.
+    It fires once per computer, per app and per version, and not for a batch save or
+    for a file written from source_path.
 
     Choosing the right mode:
     - Use source_path whenever the file exists on disk. The server reads it
@@ -1550,6 +1610,7 @@ def save_asset(
             return {"error": "Provide either source_path or content, not both."}
         content_bytes = None
         source_path_arg = None
+        document_from_text = False
         if source_path is not None:
             if not Path(source_path).is_absolute():
                 return {"error": "source_path must be an absolute path."}
@@ -1559,13 +1620,25 @@ def save_asset(
                 normalized = content.replace('-', '+').replace('_', '/')
                 content_bytes = _base64.b64decode(normalized, validate=True)
                 # Base64 is no proof of binary: encoded text is still a note written from text.
-                if (node_type == "document" and _is_text(content_bytes, mime_type, format)
+                document_from_text = node_type == "document" and _is_text(content_bytes, mime_type, format)
+                if (document_from_text
                         and review_gate.type_requires_review("document", subtype or "note") and not review_gate.batch_open()):
                     return dict(_DOCUMENT_FROM_TEXT)
             else:
                 content_bytes = content.encode("utf-8")
+                document_from_text = node_type == "document"
         else:
             return {"error": "Provide either source_path or content."}
+        if (document_from_text
+                and not review_gate.type_requires_review("document", subtype or "note")
+                and not review_gate.batch_open()):
+            # The first automatic note written through save_asset explains the change, as
+            # write_vault does for an automatic note; the agent shows it and calls again.
+            app = _client_name(ctx) or "unknown"
+            version = vault.app_version()
+            if not notice_state.is_shown(app, version):
+                notice_state.mark_shown(app, version)
+                return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
         return vault.save_asset(
             content=content_bytes,
             source_path=source_path_arg,

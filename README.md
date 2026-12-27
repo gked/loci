@@ -50,11 +50,13 @@ remember.
   is: on your disk, in Google Drive, at a URL, in Gmail, and more.
 - **Records each change.** Loci keeps a history of every write, also of edits
   that you make by hand.
-- **Shows you a note before it is saved.** Your agent asks you to confirm in
-  chat. In Claude Desktop, an experimental card (off by default;
-  `review_card: auto` in `config.yml` turns it on, then restart the agent)
-  shows the note as it will be stored. You edit it if you want, and nothing is
-  written until you click Save.
+- **Saves automatically.** Saves are automatic by default: the note is written
+  without a confirmation prompt, except ask-first types (`project` by default)
+  and anything your app's own permission settings still stop. In Claude
+  Desktop, an experimental card (off by default; `review_card: auto` in
+  `config.yml` turns it on, then restart the agent) shows an ask-first note as
+  it will be stored. You edit it if you want, and nothing is written until you
+  click Save.
 
 **Who it is for.** You use an AI agent every day (Claude Code is fully
 supported). You want one place for what you read, write, and decide, in a

@@ -387,8 +387,9 @@ def test_write_vault_returns_uid(tmp_vault):
 
 
 def test_write_vault_refuses_duplicates_by_default(tmp_vault):
-    first = write_vault("document", "Written Twice", "body", extra_fields={"status": "draft", "subtype": "note"})
-    second = write_vault("document", "Written Twice", "body", extra_fields={"status": "draft", "subtype": "note"})
+    url = "https://example.com/same"
+    first = write_vault("bookmark", "First Bookmark", "body", extra_fields={"source_url": url, "site_name": "ex"})
+    second = write_vault("bookmark", "Second Bookmark", "body", extra_fields={"source_url": url, "site_name": "ex"})
     assert second["duplicate"] is True
     assert second["uid"] == first["uid"]
 
