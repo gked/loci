@@ -1653,6 +1653,25 @@ def test_duplicate_merge_drops_a_parent_topic_pointing_at_itself(tmp_vault):
     assert "parent_topic" not in fm
 
 
+def test_duplicate_merge_makes_an_archived_target_active(tmp_vault):
+    """Merging an active duplicate into an archived target makes the survivor
+    active, so the new content is not hidden."""
+    original = _save("The Original", type="document")
+    vault_api.patch(original["uid"], {"state": "archived", "archived_at": "2026-01-01T00:00:00Z"})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["state"] == "active"
+    assert fm["archived_at"] is None
+
+
 def test_duplicate_update_existing_is_unknown(tmp_vault):
     """"Update the existing note" is not an answer: "Keep both" and "Merge" are
     the two duplicate answers."""

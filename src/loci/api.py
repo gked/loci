@@ -2796,7 +2796,8 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     other note's inbound links, review items, `subject_uid` and `parent_topic`
     that point at a deleted duplicate are re-pointed at the target, and the
     transcript→note queue entries naming a deleted duplicate are re-pointed at
-    the target too.
+    the target too. A merge into an archived target that carries an active
+    duplicate makes the survivor active, so the new content is not hidden.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type or subtype differs from the target's, or when any two of the notes name
@@ -2956,6 +2957,15 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     # that pointed back at the target would make the survivor its own parent.
     if str(merged_fm.get("parent_topic") or "") == target_uid:
         merged_fm.pop("parent_topic", None)
+
+    # A merge into an archived target that carries an active duplicate must not
+    # hide the new content: the survivor becomes active (and drops `archived_at`).
+    if (
+        str(merged_fm.get("state") or "") == "archived"
+        and any(str(fm.get("state") or "active") == "active" for _, _, fm, _ in dups)
+    ):
+        merged_fm["state"] = "active"
+        merged_fm["archived_at"] = None
 
     # Single-value fields: keep the target's when present, else a duplicate's.
     # `has_asset` is judged by its real file locations, not truthiness: a legacy
