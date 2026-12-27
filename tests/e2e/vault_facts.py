@@ -28,14 +28,14 @@ with a clear diff.** Update these constants, then re-run. To recompute:
 """
 
 # Total nodes in the graph, including the implicit ghost.
-TOTAL_GRAPH_NODES = 45
+TOTAL_GRAPH_NODES = 47
 
-# Nodes with a file on disk (base 27 + 17 overlay).
-TOTAL_FILES = 44
+# Nodes with a file on disk (base 27 + 19 overlay).
+TOTAL_FILES = 46
 
 # Rendered by default: active state AND has a path.
 # App.jsx filters archived and pathless nodes out of the index unless toggled.
-DEFAULT_VISIBLE = 43
+DEFAULT_VISIBLE = 45
 
 ARCHIVED_UIDS = ["e2e00001"]
 GHOST_UIDS = ["e2e0dead"]
@@ -94,6 +94,13 @@ NODE_DELETE_UID = "e2e00017"
 NODE_DELETE_TITLE = "E2E Review Node Delete"
 NODE_DELETE_REASON = "Confirm this is a project"
 
+# A document and its duplicate (carrying a `duplicate` review item pointing at
+# the target), so the review spec can answer "Merge" and assert the two notes
+# become one: the duplicate is gone and the target's body includes its text.
+MERGE_TARGET_UID = "e2e00018"
+MERGE_DUP_UID = "e2e00019"
+MERGE_DUP_TITLE = "E2E Review Merge Duplicate"
+
 # The local asset carried by ASSET_UID. conftest writes ASSET_FILENAME with
 # ASSET_CONTENT into <loci_root>/assets/ so these cannot drift from the file.
 # api.get() emits an absolute path, so specs match on the filename only.
@@ -103,7 +110,7 @@ ASSET_CONTENT = "Sample asset content for the e2e suite.\n"
 
 # Counts among default-visible nodes, keyed as the UI's type filter uses them.
 TYPE_COUNTS = {
-    "document": 16,
+    "document": 18,
     "task": 13,
     "topic": 5,
     "article": 3,
@@ -119,7 +126,7 @@ TYPE_COUNTS = {
 # ontology v2; these are the fixture's spread.
 SUBTYPE_COUNTS = {
     "task": {"feature": 6, "chore": 7},
-    "document": {"note": 14, "spec": 2},
+    "document": {"note": 16, "spec": 2},
 }
 
 # Tag counts among default-visible nodes (drives the rail).
@@ -154,7 +161,7 @@ OPENABLE_UIDS = [
     "e2e00001", "e2e00002", "e2e00003", "e2e00004", "e2e00006",
     "e2e00007", "e2e00008", "e2e00009", "e2e00010", "e2e00011",
     "e2e00012", "e2e00013", "e2e00014", "e2e00015", "e2e00016",
-    "e2e00017",
+    "e2e00017", "e2e00018", "e2e00019",
 ]
 UNRESOLVABLE_UID_COUNT = 14
 
