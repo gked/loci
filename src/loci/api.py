@@ -2731,25 +2731,33 @@ def _fmt_carried_value(value) -> str:
 
 
 def _carried_note(key, value) -> str:
-    """The lossless body note for a scalar field both notes hold but disagree on."""
+    """The lossless body note for a value the merge keeps from the target but
+    must not drop: a differing scalar, or a differing ordered list (`steps`)."""
     return f"Merged from a duplicate: {key}: {_fmt_carried_value(value)}"
 
 
 def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     """Fold every duplicate note in `note_uids` into the existing note at
-    `target_uid`, as ONE history commit (undo restores every file).
+    `target_uid`, as ONE history commit (undo restores every file). A repeated
+    uid is merged once.
 
     The carry-over is lossless: every frontmatter key of the duplicate that is
-    not identity/metadata (`_MERGE_SKIP_FIELDS`) is carried. Lists are unioned
-    (list-of-dicts by a canonical key, plain lists by value); a scalar the target
-    lacks is taken from the duplicate; a scalar both notes hold but disagree on
-    is kept from the target and preserved as a `Merged from a duplicate:` note in
-    the body rather than dropped. The duplicate's title is added to the target's
-    `aliases`. `summary`/`source_url`/`has_asset` keep their single-value rule
-    (the target wins when present, else a duplicate's; `has_asset` is judged by
-    its real file locations). Relations that would self-loop back to the target
-    or dangle at a deleted duplicate are dropped, the duplicate's OTHER review
-    items move onto the target, every other note's inbound links and review items
+    not identity/metadata (`_MERGE_SKIP_FIELDS`) is carried. A scalar where a
+    list is expected is first normalized to a one-item list; an ordered list
+    (`steps`) keeps the target's unchanged and records a differing duplicate in
+    the body, any other list is unioned by appending only new items (never
+    touching the target's own order or duplicates), and list-of-dicts are merged
+    by a canonical key (`references` also keeps non-mapping entries, by value). A
+    scalar the target lacks is taken from the duplicate; a scalar both notes hold
+    but disagree on is kept from the target and preserved as a
+    `Merged from a duplicate:` note in the body rather than dropped — including a
+    differing `summary`/`source_url`. The duplicate's title is added to the
+    target's `aliases`. `has_asset` keeps its single-value rule (judged by its
+    real file locations). Relations that would self-loop back to the target or
+    dangle at a deleted duplicate are dropped; the duplicate's `task`/`node`
+    review items are dropped ("Merge" answers them, so a moved "Delete" item
+    would delete the surviving original) while its other review items move onto
+    the target; every other note's inbound links, review items and `subject_uid`
     that point at a deleted duplicate are re-pointed at the target, and the
     transcript→note queue entries naming a deleted duplicate are re-pointed at
     the target too.
