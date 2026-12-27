@@ -19,7 +19,17 @@ import pytest
 
 from loci import api, mcp_server as server
 from loci import review_gate
-from loci.mcp_apps import NODE_VIEW_URI, REVIEW_LIST_URI, UI_MIME, node_view_html, review_list_html
+from loci.mcp_apps import (
+    NODE_VIEW_URI,
+    REVIEW_LIST_URI,
+    SETTINGS_URI,
+    SETUP_URI,
+    UI_MIME,
+    node_view_html,
+    review_list_html,
+    settings_html,
+    setup_html,
+)
 
 GOOD = dict(
     type="document",
@@ -1284,3 +1294,146 @@ def test_the_review_list_view_sends_the_exact_reason_and_every_note_uid():
     assert "exact(extra)" in html
     assert "line(extra, 400)" not in html
     assert "some(entry.notes" not in html
+
+
+# ---------------------------------------------------------------------------
+# the setup and settings cards
+# ---------------------------------------------------------------------------
+
+def test_setup_status_is_a_tool_with_the_setup_view_attached(card_on):
+    tool = _tools()["setup_status"]
+    assert tool.meta["ui"]["resourceUri"] == SETUP_URI
+    assert tool.meta["ui/resourceUri"] == SETUP_URI
+
+
+def test_settings_is_a_tool_with_the_settings_view_attached(card_on):
+    tool = _tools()["settings"]
+    assert tool.meta["ui"]["resourceUri"] == SETTINGS_URI
+    assert tool.meta["ui/resourceUri"] == SETTINGS_URI
+
+
+def test_setup_status_and_settings_are_marked_read_only():
+    assert _tools()["setup_status"].annotations.readOnlyHint is True
+    assert _tools()["settings"].annotations.readOnlyHint is True
+
+
+def test_with_the_card_off_setup_status_and_settings_carry_no_view_link(card_off):
+    assert _tools()["setup_status"].meta is None
+    assert _tools()["settings"].meta is None
+
+
+def test_with_the_card_off_the_setup_and_settings_views_are_not_listed(card_off):
+    assert SETUP_URI not in _resources_listed()
+    assert SETTINGS_URI not in _resources_listed()
+
+
+def test_with_the_card_on_the_setup_and_settings_views_are_listed(card_on):
+    assert SETUP_URI in _resources_listed()
+    assert SETTINGS_URI in _resources_listed()
+
+
+def test_setup_status_returns_the_card_when_apps_are_supported(tmp_vault, monkeypatch):
+    monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
+    result = server.setup_status()
+    assert result.structuredContent["setup"] == "shown"
+    assert result.structuredContent["items"]
+    assert result.structuredContent["types"]
+    assert result.meta == {"loci/language": "en"}
+
+
+def test_setup_status_returns_the_dict_without_apps(tmp_vault):
+    """The text fallback stays the plain dict setup_status always returned."""
+    result = server.setup_status()          # card off by default → dict
+    assert isinstance(result, dict)
+    assert "items" in result and "types" in result
+    assert "setup" not in result
+
+
+def test_settings_returns_the_card_when_apps_are_supported(tmp_vault, monkeypatch):
+    monkeypatch.setattr(server, "_client_supports_apps", lambda ctx: True)
+    result = server.settings()
+    assert result.structuredContent["settings"] == "shown"
+    assert result.structuredContent["automatic_saving"] is True
+    assert result.structuredContent["types"]
+    assert result.meta == {"loci/language": "en"}
+
+
+def test_settings_returns_text_without_apps(tmp_vault):
+    result = server.settings()              # card off by default → text
+    assert result.structuredContent is None
+    text = result.content[0].text
+    assert "Automatic saving is on" in text
+    assert "Ask-first types: project" in text
+
+
+def test_the_setup_view_is_served_as_an_mcp_app_resource(card_on):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return await client.read_resource(SETUP_URI)
+    content = _run_async(run()).contents[0]
+    assert content.mimeType == UI_MIME == "text/html;profile=mcp-app"
+    assert content.text == setup_html()
+    assert "<!doctype html>" in content.text.lower()
+
+
+def test_the_settings_view_is_served_as_an_mcp_app_resource(card_on):
+    from mcp.shared.memory import create_connected_server_and_client_session as connect
+
+    async def run():
+        async with connect(server.mcp._mcp_server) as client:
+            return await client.read_resource(SETTINGS_URI)
+    content = _run_async(run()).contents[0]
+    assert content.mimeType == UI_MIME == "text/html;profile=mcp-app"
+    assert content.text == settings_html()
+    assert "<!doctype html>" in content.text.lower()
+
+
+def test_the_setup_and_settings_views_ship_inside_the_package():
+    from pathlib import Path
+    import loci
+    assert Path(loci.__file__).parent in Path(__import__("loci.mcp_apps", fromlist=["x"]).__file__).parents
+    assert len(setup_html()) > 2000
+    assert len(settings_html()) > 2000
+
+
+def test_the_setup_and_settings_views_make_no_network_requests():
+    for html in (setup_html(), settings_html()):
+        for needle in ("http://", "https://", "fetch(", "XMLHttpRequest", "WebSocket", "<script src", "@import"):
+            assert needle not in html, needle
+
+
+def test_the_setup_view_speaks_english_and_russian():
+    html = setup_html()
+    for needle in ("Setup", "Re-run", "Vault location", "Automatic saving", "done", "to do"):
+        assert needle in html, needle
+    for needle in ("Настройка", "Обновить", "Расположение хранилища", "Автосохранение", "готово", "сделать"):
+        assert needle in html, needle
+
+
+def test_the_settings_view_speaks_english_and_russian():
+    html = settings_html()
+    for needle in ("Settings", "Save", "Automatic saving", "Ask first", "Save policy"):
+        assert needle in html, needle
+    for needle in ("Настройки", "Сохранить", "Автосохранение", "Спрашивать сначала", "Политика сохранения"):
+        assert needle in html, needle
+
+
+def test_the_setup_view_has_the_checklist_testids():
+    html = setup_html()
+    for testid in ("sp-card", "sp-title", "sp-item", "sp-item-mark", "sp-item-label",
+                   "sp-item-state", "sp-item-detail", "sp-rerun"):
+        assert testid in html, testid
+
+
+def test_the_settings_view_has_the_toggle_and_checkbox_testids():
+    html = settings_html()
+    for testid in ("st-card", "st-title", "st-policy", "st-automatic-toggle",
+                   "st-ask-first", "st-ask-first-option", "st-save", "st-sent",
+                   "st-review-forced"):
+        assert testid in html, testid
+    # The save path sends the user's choice back as a message, then the model
+    # calls update_behavior — the card never calls it directly.
+    assert "update_behavior" in html
+    assert "user_confirmed=true" in html
