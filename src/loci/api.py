@@ -2629,10 +2629,12 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     `target_uid`, as ONE history commit (undo restores every file).
 
     Per duplicate: append its body, union its list fields into the target
-    (relations/tags/references/domains/aliases, de-duped), take the target's
-    source_url/summary/has_asset when present else the duplicate's, move the
-    duplicate's OTHER review items onto the target, re-point every other note's
-    inbound links to the duplicate onto the target, and delete the duplicate.
+    (relations/tags/references/domains/aliases, de-duped; relations that would
+    self-loop back to the target or dangle at a deleted duplicate are dropped),
+    take the target's source_url/summary/has_asset when present else the
+    duplicate's, move the duplicate's OTHER review items onto the target,
+    re-point every other note's inbound links to the duplicate onto the target,
+    and delete the duplicate.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type differs from the target's, or when both name different asset files.
@@ -2677,6 +2679,7 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     # --- build the merged target ---
     merged_fm = dict(target_fm)
     merged_body = target_body or ""
+    dup_uids = {uid for uid, _, _, _ in dups}
 
     relations = [dict(r) for r in (target_fm.get("relations") or []) if isinstance(r, dict)]
     tags = tag_hygiene.as_tag_list(target_fm.get("tags"))
@@ -2694,6 +2697,12 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
         aliases.extend(fm.get("aliases") or [])
         review.extend(_other_review_items(fm, items[uid]))
 
+    # Drop relations the merge itself makes invalid: a self-loop (a duplicate
+    # pointing back at the target) or a dangling edge to a deleted duplicate.
+    relations = [
+        r for r in relations
+        if str(r.get("uid") or "") != target_uid and str(r.get("uid") or "") not in dup_uids
+    ]
     merged_fm["relations"] = _dedup_by_key(relations, _relation_key)
     merged_fm["tags"] = _dedup_strings(tags)
     merged_fm["domains"] = _dedup_strings(domains)
@@ -2714,7 +2723,6 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
 
     # --- re-point inbound links on every OTHER note, and delete the duplicates ---
     exclude = set(note_uids) | {target_uid}
-    dup_uids = {uid for uid, _, _, _ in dups}
     inbound_writes = _repoint_inbound(dup_uids, target_uid, exclude)
 
     writes: dict = {target_path: _bump_and_serialize(merged_fm, merged_body)}

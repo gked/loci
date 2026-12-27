@@ -893,6 +893,28 @@ def test_duplicate_merge_repoints_inbound_links(tmp_vault):
     assert fm["relations"] == [{"uid": original["uid"], "type": "relates-to"}]
 
 
+def test_duplicate_merge_drops_links_between_target_and_duplicate(tmp_vault):
+    """A duplicate that links to the target, and a target that links to the
+    duplicate: after the merge the surviving target has no self-loop and no edge
+    to the deleted duplicate."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        relations=[{"uid": original["uid"], "type": "relates-to"}],
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    # The target links back at the duplicate.
+    vault_api.patch(original["uid"], {"relations": [{"uid": dup["uid"], "type": "mentions"}]})
+
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["relations"] == []
+
+
 def test_duplicate_merge_is_one_commit_and_undo_restores_everything(tmp_vault):
     original = _save("The Original", type="document")
     dup = _save(
