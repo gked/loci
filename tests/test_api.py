@@ -973,6 +973,16 @@ def test_read_meta_agent_instructions_returns_the_global_instructions(tmp_vault)
     assert "create a new type or relation" in result
 
 
+def test_read_meta_agent_instructions_works_without_a_vault(monkeypatch, tmp_path):
+    """The setup card's "Copy text" runs before the user has chosen a vault, so
+    agent-instructions must answer pre-vault from the packaged copy instead of
+    raising LOCI_NOT_CONFIGURED like the other vault-backed keys."""
+    monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "absent" / "config.yml"))
+    result = api.read_meta("agent-instructions")
+    assert result.startswith("Loci is my main long-term memory.")
+
+
 def test_read_meta_behavior_returns_the_effective_policy(tmp_vault):
     """The ask-first list is served under its own meta key, resolved the way
     behavior_rules.load() resolves it: the vault file first, the packaged

@@ -344,11 +344,9 @@ async function save() {
     return;
   }
 
-  const sentAutomatic = S.automaticEdited;
-  const sentAskFirst = S.askFirstEdited;
-
   // Re-read the fresh policy before merging, so a change that landed while the
-  // card was open survives unless the user edited that field.
+  // card was open survives unless the user edited that field — and so a change
+  // the assistant already applied is recognised as such below.
   let fresh;
   try {
     fresh = await callTool("setup_status", {});
@@ -361,43 +359,56 @@ async function save() {
   }
 
   const known = new Set(Array.isArray(fresh.types) ? fresh.types : S.types);
-  const freshKnown = new Set((Array.isArray(fresh.ask_first) ? fresh.ask_first : []).filter((name) => known.has(name)));
+  const freshKnown = (Array.isArray(fresh.ask_first) ? fresh.ask_first : []).filter((name) => known.has(name)).sort();
   const freshUnknown = (Array.isArray(fresh.ask_first) ? fresh.ask_first : []).filter((name) => !known.has(name)).sort();
+  const desiredKnown = [...S.askFirst].filter((name) => known.has(name)).sort();
 
-  const mergedAutomatic = sentAutomatic ? S.automatic : S.automaticBase;
-  const added = [...S.askFirst].filter((name) => !S.askFirstBase.has(name) && known.has(name));
-  const removed = [...S.askFirstBase].filter((name) => !S.askFirst.has(name));
+  // A pending edit is already applied when the fresh read shows the desired
+  // value. Order-insensitive: the assistant may have written the ask-first list
+  // in any order, so both sides are sorted before the comparison.
+  const askFirstApplied = !S.askFirstEdited || JSON.stringify(freshKnown) === JSON.stringify(desiredKnown);
+  const automaticApplied = !S.automaticEdited || fresh.automatic_saving === S.automatic;
+
+  if (askFirstApplied && automaticApplied) {
+    // The file already holds the desired state: fold it into the base and clear
+    // the flags, so the next edit computes a delta from here.
+    S.automaticBase = S.automatic;
+    S.askFirstBase = new Set(S.askFirst);
+    S.automaticEdited = false;
+    S.askFirstEdited = false;
+    const sent = card.querySelector("[data-testid=st-sent]");
+    if (sent) { sent.textContent = T("noChanges"); sent.classList.remove("fail"); }
+    showDropped([]);
+    if (saveBtn) saveBtn.disabled = false;
+    reportHeight();
+    return;
+  }
+
+  // Still pending: merge the user's deltas over the fresh read and send.
+  const added = [...S.askFirst].filter((n) => !S.askFirstBase.has(n) && known.has(n));
+  const removed = [...S.askFirstBase].filter((n) => !S.askFirst.has(n));
   const mergedAskFirst = new Set(freshKnown);
   for (const name of added) mergedAskFirst.add(name);
   for (const name of removed) mergedAskFirst.delete(name);
+  const mergedAutomatic = S.automaticEdited ? S.automatic : S.automaticBase;
 
-  const text = saveMessage(sentAutomatic, sentAskFirst, mergedAutomatic, mergedAskFirst);
+  const text = saveMessage(S.automaticEdited, S.askFirstEdited, mergedAutomatic, mergedAskFirst);
   const how = await tellAssistant(text);
 
-  if (how === "sent") {
-    // Sent: the merged values become the new base, so the next save computes
-    // deltas from them.
-    S.automaticBase = mergedAutomatic;
-    S.askFirstBase = new Set(mergedAskFirst);
-    S.automatic = mergedAutomatic;
-    S.askFirst = new Set(mergedAskFirst);
-    S.automaticEdited = false;
-    S.askFirstEdited = false;
-    render();
-    const sent = card.querySelector("[data-testid=st-sent]");
-    if (sent) { sent.textContent = T("saved"); sent.classList.remove("fail"); }
-  } else {
-    // "context" and "unconfirmed" are NOT confirmed applied: keep the base and
-    // the edited flags, so a second save re-sends the pending deltas instead of
-    // replacing the first context update with a no-op.
-    const sent = card.querySelector("[data-testid=st-sent]");
-    if (sent) {
-      if (how === "context") { sent.textContent = T("savedContext"); sent.classList.remove("fail"); }
-      else if (how === "unconfirmed") { sent.textContent = T("savedUnconfirmed"); sent.classList.remove("fail"); }
-      else { sent.textContent = T("saveFail") + " " + text; sent.classList.add("fail"); }
-    }
+  // Never advance the base on "sent"/"context"/"unconfirmed": only a fresh read
+  // that shows the desired value (above) marks it applied, so a second save
+  // re-sends the still-pending delta instead of dropping it. Always re-render
+  // — this recreates the Save button enabled — then set the outcome on the
+  // fresh .sent element.
+  render();
+  const sent = card.querySelector("[data-testid=st-sent]");
+  if (sent) {
+    if (how === "sent") { sent.textContent = T("saved"); sent.classList.remove("fail"); }
+    else if (how === "context") { sent.textContent = T("savedContext"); sent.classList.remove("fail"); }
+    else if (how === "unconfirmed") { sent.textContent = T("savedUnconfirmed"); sent.classList.remove("fail"); }
+    else { sent.textContent = T("saveFail") + " " + text; sent.classList.add("fail"); }
   }
-  showDropped(sentAskFirst ? freshUnknown : []);
+  showDropped(S.askFirstEdited ? freshUnknown : []);
   reportHeight();
 }
 
