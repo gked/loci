@@ -1044,8 +1044,12 @@ def apply_review_answer(
     you to apply the change and then resolve the review items. Each note in
     `notes` carries an `items` list — call resolve_review_item once for EACH item
     in that list (a note can carry several same-key items that differ only by
-    date). An unknown answer or a question that no longer matches a note returns
-    {"error": ...}.
+    date). A duplicate "Merge" folds every note in `note_uids` into `target_uid`
+    in one commit (bodies appended, frontmatter carried losslessly, inbound
+    links and review items re-pointed, duplicates deleted); it refuses — nothing
+    written — when a duplicate's type or subtype differs from the target's or
+    two of the notes name different asset files. An unknown
+    answer or a question that no longer matches a note returns {"error": ...}.
     """
     if not user_confirmed:
         return {"error": "Ask the user first. Show them the review question, then call again "

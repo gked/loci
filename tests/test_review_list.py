@@ -150,6 +150,7 @@ def test_review_list_carries_the_question_and_note_type_per_kind(tmp_vault):
     assert by_kind["relation"]["target"]["type"] == "entity"
     assert by_kind["relation"]["target"]["subtype"] == "person"
     assert by_kind["duplicate"]["target"]["type"] == "document"
+    assert by_kind["duplicate"]["answers"] == ["Keep both", "Merge"]
     assert by_kind["task"]["notes"][0]["type"] == "task"
     assert by_kind["task"]["notes"][0]["subtype"] == "chore"
     assert by_kind["node"]["notes"][0]["type"] == "document"
@@ -771,45 +772,1079 @@ def test_duplicate_keep_both_resolves(tmp_vault):
     assert "needs_user_review" not in fm
 
 
-def test_duplicate_merge_is_now_an_unknown_answer(tmp_vault):
-    """"Merge" is deferred: it is no longer an answer, so answering "Merge" is
-    refused as unknown and nothing is written — the duplicate note and its
-    review item stay put."""
-    original = _save("The Original", type="document")
-    note = _save(
+DUP_REASON = "a note with this title already exists"
+
+
+def test_duplicate_merge_combines_bodies_and_fields(tmp_vault):
+    """A "Merge" answer folds the duplicate into the target: bodies are appended
+    with the separator, list fields union (de-duped), single-value fields keep the
+    target's when present, and the duplicate's OTHER review items move over."""
+    matt = _entity("Matt Miller")
+    jane = _entity("Jane Doe")
+    original = _save(
         "The Original",
-        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        type="document",
+        relations=[{"uid": matt["uid"], "type": "relates-to"}],
+        extra={
+            "summary": "target summary",
+            "source_url": "https://target.example",
+            "tags": ["alpha", "shared"],
+            "domains": ["technology-engineering"],
+            "aliases": ["orig"],
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/target.pdf"}]}],
+            "needs_user_review": [{"item": "task", "reason": "target question", "added": "2026-12-01"}],
+        },
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        relations=[
+            {"uid": matt["uid"], "type": "relates-to"},   # shared: de-duped
+            {"uid": jane["uid"], "type": "mentions"},     # new: unioned in
+        ],
+        extra={
+            "summary": "dup summary",
+            "source_url": "https://dup.example",
+            "tags": ["beta", "shared"],
+            "domains": ["science-research"],
+            "aliases": ["dup"],
+            "needs_user_review": [
+                _dup_item(original["uid"], DUP_REASON, "2026-12-17"),
+                _rel_item(jane["uid"], "who is Jane?", "2026-12-02"),
+            ],
+        },
         allow_duplicate=True,
     )
-    before = len(vault_api.history(original["uid"]))
 
-    with pytest.raises(ValueError, match="Unknown answer"):
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON
+    )
+
+    assert result["merged"] is True
+    assert result["notes"][0]["merged_into"] == original["uid"]
+
+    # The duplicate is gone; its body and fields live on the target.
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup["uid"])
+
+    raw = vault_api.get(original["uid"])
+    assert raw.count("Body for The Original.") == 1
+    assert raw.count("Body for The Duplicate.") == 1
+    assert "\n\n---\n\n" in raw
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["relations"] == [
+        {"uid": matt["uid"], "type": "relates-to"},
+        {"uid": jane["uid"], "type": "mentions"},
+    ]
+    assert fm["tags"] == ["alpha", "shared", "beta"]
+    assert fm["domains"] == ["technology-engineering", "science-research"]
+    assert fm["aliases"] == ["orig", "dup", "The Duplicate"]   # the dup's title lands too
+    assert fm["summary"] == "target summary"          # target's non-empty wins
+    assert fm["source_url"] == "https://target.example"
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/target.pdf"}]}]
+    # The duplicate's OTHER review item (a relation item) moved onto the target,
+    # next to its own; task/node items would be dropped, not moved.
+    items = fm["needs_user_review"]
+    assert {(i["item"], i["reason"]) for i in items} == {
+        ("task", "target question"),
+        ("relation", "who is Jane?"),
+    }
+
+
+def test_duplicate_merge_takes_dup_single_values_when_target_lacks_them(tmp_vault):
+    """When the target's summary/source_url/has_asset are absent, the merge takes
+    the duplicate's."""
+    original = _save("The Original", type="document", extra={"summary": None})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "summary": "dup summary",
+            "source_url": "https://dup.example",
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/dup.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["summary"] == "dup summary"
+    assert fm["source_url"] == "https://dup.example"
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/dup.pdf"}]}]
+
+
+def test_duplicate_merge_repoints_inbound_links(tmp_vault):
+    """A third note that linked to the duplicate is re-pointed at the target, in
+    the same commit."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    linker = _save("The Linker", type="document", relations=[{"uid": dup["uid"], "type": "relates-to"}])
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(linker["uid"])
+    assert fm["relations"] == [{"uid": original["uid"], "type": "relates-to"}]
+
+
+def test_duplicate_merge_repoints_subject_uid(tmp_vault):
+    """A `log` note whose `subject_uid` points at the deleted duplicate is
+    re-pointed at the target, in the same commit."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    log_note = _save(
+        "Reading The Duplicate",
+        type="log",
+        extra={"subject_uid": dup["uid"], "log_status": "in-progress"},
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(log_note["uid"])
+    assert fm["subject_uid"] == original["uid"]
+
+
+def test_duplicate_merge_drops_links_between_target_and_duplicate(tmp_vault):
+    """A duplicate that links to the target, and a target that links to the
+    duplicate: after the merge the surviving target has no self-loop and no edge
+    to the deleted duplicate."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        relations=[{"uid": original["uid"], "type": "relates-to"}],
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    # The target links back at the duplicate.
+    vault_api.patch(original["uid"], {"relations": [{"uid": dup["uid"], "type": "mentions"}]})
+
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["relations"] == []
+
+
+def test_duplicate_merge_is_one_commit_and_undo_restores_everything(tmp_vault):
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    linker = _save("The Linker", type="document", relations=[{"uid": dup["uid"], "type": "relates-to"}])
+
+    before = {uid: len(vault_api.history(uid)) for uid in (original["uid"], dup["uid"], linker["uid"])}
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    assert "commit" in result
+    # One commit covers the target rewrite, the re-pointed linker and the delete.
+    lc = vault_api.last_change()
+    assert lc["undoable"] is True
+    assert lc["subject"].startswith("Merge 1 duplicate note(s) into The Original")
+    from pathlib import Path
+
+    assert {Path(f).name for f in lc["files"]} == {"the-original.md", "the-duplicate.md", "the-linker.md"}
+    assert len(vault_api.history(original["uid"])) == before[original["uid"]] + 1
+    assert len(vault_api.history(dup["uid"])) == before[dup["uid"]] + 1
+    assert len(vault_api.history(linker["uid"])) == before[linker["uid"]] + 1
+
+    vault_api.undo_last_change(lc["commit"])
+
+    # Everything is back: the duplicate file, its review item, the target's body,
+    # and the linker's edge to the duplicate.
+    fm_dup, _ = _frontmatter(dup["uid"])
+    assert fm_dup["needs_user_review"][0]["item"] == "duplicate"
+    raw = vault_api.get(original["uid"])
+    assert raw.count("Body for The Duplicate.") == 0
+    fm_link, _ = _frontmatter(linker["uid"])
+    assert fm_link["relations"] == [{"uid": dup["uid"], "type": "relates-to"}]
+
+
+def test_duplicate_merge_merges_both_duplicates_of_a_shared_entry(tmp_vault):
+    """A deduplicated question with two duplicates: one "Merge" answer merges
+    both into the target, as one commit."""
+    original = _save("The Original", type="document")
+    dup_a = _save(
+        "The Duplicate A",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-16")],
+        allow_duplicate=True,
+    )
+    dup_b = _save(
+        "The Duplicate B",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Merge", [dup_a["uid"], dup_b["uid"]], DUP_REASON
+    )
+
+    assert result["merged"] is True
+    assert set(result["note_uids"]) == {dup_a["uid"], dup_b["uid"]}
+    raw = vault_api.get(original["uid"])
+    assert raw.count("Body for The Duplicate A.") == 1
+    assert raw.count("Body for The Duplicate B.") == 1
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup_a["uid"])
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup_b["uid"])
+
+    # One commit, undoable.
+    lc = vault_api.last_change()
+    assert lc["undoable"] is True
+    assert lc["subject"].startswith("Merge 2 duplicate note(s) into The Original")
+
+
+def test_duplicate_merge_dedupes_repeated_note_uids(tmp_vault):
+    """The same uid repeated in `note_uids` is merged once, so its body is not
+    appended twice."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Merge", [dup["uid"], dup["uid"]], DUP_REASON
+    )
+
+    assert result["merged"] is True
+    raw = vault_api.get(original["uid"])
+    assert raw.count("Body for The Duplicate.") == 1
+
+
+def test_duplicate_merge_refuses_a_type_mismatch(tmp_vault):
+    """Merging across types would corrupt the target's type; refuse and write
+    nothing."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="task",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(ValueError, match="differs"):
+        vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    # Nothing changed: both notes survive, the review item is intact.
+    vault_api.get(original["uid"])
+    fm, _ = _frontmatter(dup["uid"])
+    assert fm["needs_user_review"][0]["item"] == "duplicate"
+
+
+def test_duplicate_merge_refuses_conflicting_asset_files(tmp_vault):
+    """Two different asset files would lose one on merge; refuse and write
+    nothing."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/a.pdf"}]}]},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/b.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(ValueError, match="different asset files"):
+        vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    vault_api.get(original["uid"])
+    fm, _ = _frontmatter(dup["uid"])
+    assert fm["needs_user_review"][0]["item"] == "duplicate"
+
+
+def test_duplicate_merge_refuses_two_duplicates_with_different_files(tmp_vault):
+    """The target has no asset but two duplicates name different files. The merge
+    keeps a single `has_asset`, so it must refuse rather than keep only the first
+    file; nothing is written."""
+    original = _save("The Original", type="document")
+    dup_a = _save(
+        "The Duplicate A",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/a.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-16")],
+        },
+        allow_duplicate=True,
+    )
+    dup_b = _save(
+        "The Duplicate B",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/b.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(ValueError, match="different asset files"):
         vault_api.apply_review_answer(
-            "duplicate", original["uid"], "Merge", [note["uid"]], "a note with this title already exists"
+            "duplicate", original["uid"], "Merge", [dup_a["uid"], dup_b["uid"]], DUP_REASON
         )
 
-    # Nothing changed: both notes survive and the duplicate's review item is intact.
+    # Nothing written: all three notes survive with their review items, and the
+    # target did not adopt either file.
     vault_api.get(original["uid"])
-    raw = vault_api.get(note["uid"])
-    assert raw.count("Body for The Original.") == 1
-    fm, _ = _frontmatter(note["uid"])
+    fm_target, _ = _frontmatter(original["uid"])
+    assert "has_asset" not in fm_target
+    fm_a, _ = _frontmatter(dup_a["uid"])
+    fm_b, _ = _frontmatter(dup_b["uid"])
+    assert fm_a["needs_user_review"][0]["item"] == "duplicate"
+    assert fm_b["needs_user_review"][0]["item"] == "duplicate"
+
+
+def test_duplicate_merge_two_duplicates_same_file_merge(tmp_vault):
+    """Positive control: the target has no asset but both duplicates name the same
+    file, so the merge proceeds and keeps that one file."""
+    original = _save("The Original", type="document")
+    dup_a = _save(
+        "The Duplicate A",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-16")],
+        },
+        allow_duplicate=True,
+    )
+    dup_b = _save(
+        "The Duplicate B",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer(
+        "duplicate", original["uid"], "Merge", [dup_a["uid"], dup_b["uid"]], DUP_REASON
+    )
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}]
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup_a["uid"])
+    with pytest.raises(FileNotFoundError):
+        vault_api.get(dup_b["uid"])
+
+
+def test_duplicate_merge_carries_type_specific_scalar_and_list_fields(tmp_vault):
+    """An entity duplicate's organization/website/roles survive onto a target
+    that lacks them — the general carry-over, not a fixed field list."""
+    original = _save("Jane Doe", type="entity", extra={"subtype": "person"})
+    dup = _save(
+        "Jane Doe",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "organization": "Acme Corp",
+            "website": "https://acme.example",
+            "roles": ["CEO", "Founder"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["organization"] == "Acme Corp"
+    assert fm["website"] == "https://acme.example"
+    assert fm["roles"] == ["CEO", "Founder"]
+
+
+def test_duplicate_merge_conversation_participants_survive(tmp_vault):
+    """A conversation duplicate's `participants` list is unioned into the target's."""
+    original = _save("Pricing Chat", type="conversation", extra={"participants": ["alice"], "platform": "claude"})
+    dup = _save(
+        "Pricing Chat (notes)",
+        type="conversation",
+        extra={
+            "participants": ["alice", "bob"],
+            "platform": "claude",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["participants"] == ["alice", "bob"]
+    assert fm["platform"] == "claude"
+
+
+def test_duplicate_merge_normalizes_scalar_list_fields(tmp_vault):
+    """A scalar where a list is expected (a bare `domains: work`) is one item,
+    not split into characters — on both the target and the duplicate."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"domains": "technology-engineering", "aliases": "orig"},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "domains": "science-research",
+            "aliases": "dup",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["domains"] == ["technology-engineering", "science-research"]
+    assert fm["aliases"] == ["orig", "dup", "The Duplicate"]
+
+
+def test_duplicate_merge_keeps_a_scalar_target_list_field(tmp_vault):
+    """A non-list target value is not replaced with []: a scalar target
+    `participants` becomes a one-item list that the duplicate is unioned into."""
+    original = _save("Pricing Chat", type="conversation", extra={"participants": "alice", "platform": "claude"})
+    dup = _save(
+        "Pricing Chat (notes)",
+        type="conversation",
+        extra={
+            "participants": ["bob"],
+            "platform": "claude",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["participants"] == ["alice", "bob"]
+
+
+def test_duplicate_merge_keeps_plain_string_references(tmp_vault):
+    """A `references` list of plain strings (not mappings) is kept and unioned by
+    value, not dropped by the mapping-only canonical key."""
+    original = _save("The Original", type="document", extra={"references": ["https://a.example"]})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "references": ["https://a.example", "https://b.example"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["references"] == ["https://a.example", "https://b.example"]
+
+
+def test_duplicate_merge_preserves_scalar_conflict_in_body(tmp_vault):
+    """A scalar both notes hold but disagree on keeps the target's value and is
+    preserved as a lossless note in the body, never silently dropped."""
+    original = _save("Send the plan", type="task", extra={"priority": "high"})
+    dup = _save(
+        "Send the plan (copy)",
+        type="task",
+        extra={
+            "priority": "low",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["priority"] == "high"                          # the target's wins
+    assert "Merged from a duplicate: priority: low" in vault_api.get(original["uid"])
+
+
+def test_duplicate_merge_keeps_target_steps_and_notes_differing_steps(tmp_vault):
+    """An ordered list (`steps`) is never unioned or de-duplicated: the target's
+    list stays unchanged, and a differing duplicate is recorded in the body."""
+    original = _save(
+        "Bake bread",
+        type="procedure",
+        extra={"steps": ["mix", "knead"], "expected_outcome": "a loaf"},
+    )
+    dup = _save(
+        "Bake bread (copy)",
+        type="procedure",
+        extra={
+            "steps": ["mix", "bake"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["steps"] == ["mix", "knead"]                   # unchanged, order kept
+    assert "Merged from a duplicate: steps: ['mix', 'bake']" in vault_api.get(original["uid"])
+
+
+def test_duplicate_merge_union_keeps_target_duplicates_and_order(tmp_vault):
+    """A non-ordered list union appends only items not already present, keeping
+    the target's own order and its own duplicates untouched."""
+    original = _save("Jane Doe", type="entity", extra={"subtype": "person", "roles": ["CEO", "CEO"]})
+    dup = _save(
+        "Jane Doe (copy)",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "roles": ["CEO", "Founder"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["roles"] == ["CEO", "CEO", "Founder"]          # the target's "CEO" repeat stays
+
+
+def test_duplicate_merge_preserves_summary_source_url_conflict_in_body(tmp_vault):
+    """`summary`/`source_url` are single-valued: when both sides are non-empty and
+    DIFFER, the target's value stays and the duplicate's is recorded in the body,
+    never dropped."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"summary": "target summary", "source_url": "https://target.example"},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "summary": "dup summary",
+            "source_url": "https://dup.example",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["summary"] == "target summary"
+    assert fm["source_url"] == "https://target.example"
+    raw = vault_api.get(original["uid"])
+    assert "Merged from a duplicate: summary: dup summary" in raw
+    assert "Merged from a duplicate: source_url: https://dup.example" in raw
+
+
+def test_duplicate_merge_adds_duplicate_title_to_aliases(tmp_vault):
+    """The duplicate's title becomes an alias, so a name that used to find the
+    duplicate still finds the surviving note."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert "The Duplicate" in fm["aliases"]
+
+
+def test_duplicate_merge_repoints_review_items_and_drops_dangling(tmp_vault):
+    """A third note's relation item pointing at the duplicate is re-pointed at the
+    target; the target's own items pointing at the duplicate or itself are dropped."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    linker = _save(
+        "The Linker",
+        type="document",
+        needs_user_review=[_rel_item(dup["uid"], "who is this?", "2026-12-18")],
+    )
+    # The target carries a relation item to the duplicate (dangling after the
+    # merge), one to itself (self), and one to elsewhere (kept).
+    vault_api.patch(
+        original["uid"],
+        {
+            "needs_user_review": [
+                _rel_item(dup["uid"], "links to a dup", "2026-12-19"),
+                _rel_item(original["uid"], "links to itself", "2026-12-20"),
+                _rel_item("othernote", "kept", "2026-12-21"),
+            ]
+        },
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    # The linker's item now points at the target.
+    fm_linker, _ = _frontmatter(linker["uid"])
+    assert fm_linker["needs_user_review"][0]["uid"] == original["uid"]
+
+    # The target keeps only the unrelated item.
+    fm, _ = _frontmatter(original["uid"])
+    assert {i["uid"] for i in fm["needs_user_review"]} == {"othernote"}
+
+
+def test_duplicate_merge_drops_duplicate_task_and_node_items(tmp_vault):
+    """The duplicate's `task`/`node` review items are dropped, not moved onto the
+    target: "Merge" answers them, and moving them would make "Delete" delete the
+    surviving original. Its `relation` item still moves over."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "needs_user_review": [
+                _dup_item(original["uid"], DUP_REASON, "2026-12-17"),
+                _task_item("do the thing", "2026-12-02"),
+                _node_item("is this the right type?", "2026-12-03"),
+                _rel_item("othernote", "who is this?", "2026-12-04"),
+            ],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    items = fm.get("needs_user_review", [])
+    kinds = {i["item"] for i in items}
+    assert "task" not in kinds
+    assert "node" not in kinds
+    assert {i["item"] for i in items} == {"relation"}
+
+
+def test_duplicate_merge_repoints_session_queue_note(tmp_vault):
+    """A transcript→note queue entry naming the deleted duplicate is re-pointed at
+    the target, so the daily run updates the surviving note instead of
+    re-creating the merged one."""
+    from loci.tools import session_queue
+
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    session_queue.record_note("/tmp/chat.jsonl", dup["uid"])
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert session_queue.note_for("/tmp/chat.jsonl") == original["uid"]
+
+
+def test_duplicate_merge_refuses_a_subtype_mismatch(tmp_vault):
+    """Merging across subtypes would corrupt the target's subtype; refuse and write
+    nothing (an entity/person into an entity/organization)."""
+    original = _save("Jane Doe", type="entity", extra={"subtype": "person"})
+    dup = _save(
+        "Jane Doe",
+        type="entity",
+        extra={
+            "subtype": "organization",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(ValueError, match="subtype"):
+        vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    vault_api.get(original["uid"])
+    fm, _ = _frontmatter(dup["uid"])
     assert fm["needs_user_review"][0]["item"] == "duplicate"
-    assert len(vault_api.history(original["uid"])) == before
+
+
+def test_duplicate_merge_legacy_target_true_keeps_duplicate_asset_location(tmp_vault):
+    """A legacy `has_asset: true` on the target names no file, so it must not
+    win over the duplicate's real asset location."""
+    original = _save("The Original", type="document", extra={"has_asset": True})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/dup.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/dup.pdf"}]}]
+
+
+def test_duplicate_merge_equal_asset_locations_merge(tmp_vault):
+    """Both sides name the same asset file: the merge proceeds and keeps one."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}]},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}]
+
+
+def test_duplicate_merge_refuses_a_missing_target(tmp_vault):
+    """A target uid that names no note refuses; nothing is written."""
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item("deadbeef", DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    with pytest.raises(FileNotFoundError):
+        vault_api.apply_review_answer("duplicate", "deadbeef", "Merge", [dup["uid"]], DUP_REASON)
+
+    vault_api.get(dup["uid"])
+    fm, _ = _frontmatter(dup["uid"])
+    assert fm["needs_user_review"][0]["item"] == "duplicate"
+
+
+def test_duplicate_merge_takes_a_real_article_author(tmp_vault):
+    """A duplicate article's real `author` replaces the target's default
+    ("self"), so the merge does not drop the content's author."""
+    original = _save(
+        "The Article",
+        type="article",
+        extra={"subtype": "article", "source_url": "https://target.example"},
+    )
+    dup = _save(
+        "The Article (copy)",
+        type="article",
+        extra={
+            "subtype": "article",
+            "source_url": "https://dup.example",
+            "author": "Jane Writer",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["author"] == "Jane Writer"
+
+
+def test_duplicate_merge_keeps_differing_real_authors_in_body(tmp_vault):
+    """Two different real authors keep the target's and preserve the duplicate's
+    in the body, never dropped."""
+    original = _save(
+        "The Article",
+        type="article",
+        extra={
+            "subtype": "article",
+            "source_url": "https://target.example",
+            "author": "Alice Author",
+        },
+    )
+    dup = _save(
+        "The Article (copy)",
+        type="article",
+        extra={
+            "subtype": "article",
+            "source_url": "https://dup.example",
+            "author": "Jane Writer",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["author"] == "Alice Author"
+    assert "Merged from a duplicate: author: Jane Writer" in vault_api.get(original["uid"])
+
+
+def test_duplicate_merge_repoints_parent_topic(tmp_vault):
+    """A topic whose `parent_topic` names a deleted duplicate is re-pointed at
+    the target, in the same commit."""
+    original = _save("Technology", type="topic", extra={"status": "active"})
+    dup = _save(
+        "Technology (copy)",
+        type="topic",
+        extra={
+            "status": "active",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+    child = _save("Databases", type="topic", extra={"status": "active", "parent_topic": dup["uid"]})
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(child["uid"])
+    assert fm["parent_topic"] == original["uid"]
+
+
+def test_duplicate_merge_drops_a_parent_topic_pointing_at_itself(tmp_vault):
+    """A duplicate that names the target as its parent would otherwise make the
+    survivor its own parent; that `parent_topic` is dropped."""
+    original = _save("Technology", type="topic", extra={"status": "active"})
+    dup = _save(
+        "Technology (copy)",
+        type="topic",
+        extra={
+            "status": "active",
+            "parent_topic": original["uid"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert "parent_topic" not in fm
+
+
+def test_duplicate_merge_drops_the_targets_own_parent_topic_to_a_duplicate(tmp_vault):
+    """The target's OWN `parent_topic` naming a deleted duplicate is re-pointed to
+    the target, which would make the survivor its own parent, so it is dropped."""
+    original = _save("Technology", type="topic", extra={"status": "active"})
+    dup = _save(
+        "Technology (copy)",
+        type="topic",
+        extra={
+            "status": "active",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+    # The target itself points at the duplicate as its parent topic.
+    vault_api.patch(original["uid"], {"parent_topic": dup["uid"]})
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert "parent_topic" not in fm
+
+
+def test_duplicate_merge_repoints_the_targets_own_stored_edit_entity(tmp_vault):
+    """A stored `edit.entity` on the TARGET naming a deleted duplicate is re-pointed
+    at the target, even though `_repoint_inbound` skips the target."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    vault_api.patch(
+        original["uid"],
+        {
+            "needs_user_review": [
+                {
+                    "item": "relation",
+                    "uid": "othernote",
+                    "reason": "who is this?",
+                    "added": "2026-12-18",
+                    "edit": {"entity": dup["uid"]},
+                },
+            ]
+        },
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    item = fm["needs_user_review"][0]
+    assert item["uid"] == "othernote"
+    assert item["edit"] == {"entity": original["uid"]}
+
+
+def test_duplicate_merge_drops_a_duplicates_edit_entity_naming_the_target(tmp_vault):
+    """A duplicate's stored `edit.entity` naming the target (the survivor) would be
+    a self-reference once the item moves onto the target; it is dropped."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[
+            _dup_item(original["uid"], DUP_REASON, "2026-12-17"),
+            {
+                "item": "relation",
+                "uid": "othernote",
+                "reason": "who is this?",
+                "added": "2026-12-18",
+                "edit": {"entity": original["uid"]},
+            },
+        ],
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    item = fm["needs_user_review"][0]
+    assert item["uid"] == "othernote"
+    assert "edit" not in item
+
+
+def test_duplicate_merge_repoints_author_organization_and_affiliation_uids(tmp_vault):
+    """A note whose `author`, `organization`, and `affiliations[].organization`
+    hold an 8-hex uid naming the deleted duplicate is re-pointed at the target,
+    while plain names in those fields are left alone."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    holder = _save(
+        "Alice",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "author": dup["uid"],
+            "organization": dup["uid"],
+            "affiliations": [
+                {"organization": dup["uid"], "roles": ["Researcher"], "from": 2020, "to": None},
+                {"organization": "Acme Corp", "roles": ["Editor"], "from": 2021, "to": None},
+            ],
+        },
+    )
+    plain = _save(
+        "Bob",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "author": "Jane Writer",
+            "organization": "Plain Org",
+        },
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(holder["uid"])
+    assert fm["author"] == original["uid"]
+    assert fm["organization"] == original["uid"]
+    assert fm["affiliations"][0]["organization"] == original["uid"]
+    assert fm["affiliations"][1]["organization"] == "Acme Corp"
+
+    fm_plain, _ = _frontmatter(plain["uid"])
+    assert fm_plain["author"] == "Jane Writer"
+    assert fm_plain["organization"] == "Plain Org"
+
+
+def test_duplicate_merge_makes_an_archived_target_active(tmp_vault):
+    """Merging an active duplicate into an archived target makes the survivor
+    active, so the new content is not hidden."""
+    original = _save("The Original", type="document")
+    vault_api.patch(original["uid"], {"state": "archived", "archived_at": "2026-01-01T00:00:00Z"})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["state"] == "active"
+    assert fm["archived_at"] is None
+
+
+def test_duplicate_merge_repoints_a_stored_edit_entity(tmp_vault):
+    """A third note's relation item whose stored edit names the deleted
+    duplicate as the entity is re-pointed at the target."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    linker = _save(
+        "The Linker",
+        type="document",
+        needs_user_review=[{
+            "item": "relation",
+            "uid": dup["uid"],
+            "reason": "who is this?",
+            "added": "2026-12-18",
+            "edit": {"entity": dup["uid"]},
+        }],
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(linker["uid"])
+    item = fm["needs_user_review"][0]
+    assert item["uid"] == original["uid"]
+    assert item["edit"] == {"entity": original["uid"]}
 
 
 def test_duplicate_update_existing_is_unknown(tmp_vault):
-    """"Update the existing note" is not an answer: only "Keep both" is offered."""
+    """"Update the existing note" is not an answer: "Keep both" and "Merge" are
+    the two duplicate answers."""
     original = _save("The Original", type="document")
     note = _save(
         "The Original",
-        needs_user_review=[_dup_item(original["uid"], "a note with this title already exists", "2026-12-17")],
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
         allow_duplicate=True,
     )
 
     with pytest.raises(ValueError):
         vault_api.apply_review_answer(
-            "duplicate", original["uid"], "Update the existing note", [note["uid"]],
-            "a note with this title already exists",
+            "duplicate", original["uid"], "Update the existing note", [note["uid"]], DUP_REASON
         )
 
 

@@ -43,6 +43,15 @@ def restore_node_deleted_note(e2e_vault):
     shutil.copy(_OVERLAY / "e2e-review-node-delete.md", e2e_vault / "e2e-review-node-delete.md")
 
 
+@pytest.fixture
+def restore_merge_notes(e2e_vault):
+    """The "Merge" spec deletes the duplicate and rewrites the target; restore
+    both files afterwards so later specs (and a re-run) see the full vault."""
+    yield
+    shutil.copy(_OVERLAY / "e2e-review-merge-target.md", e2e_vault / "e2e-review-merge-target.md")
+    shutil.copy(_OVERLAY / "e2e-review-merge-dup.md", e2e_vault / "e2e-review-merge-dup.md")
+
+
 def _open_review(page):
     page.locator("[data-testid='rail-row'][data-rail-id='review']").click()
     page.wait_for_selector("[data-testid='review-list']")
@@ -151,3 +160,32 @@ def test_node_delete_answer_removes_the_project_from_the_index(app_page, restore
 
     expect(app_page.locator(f"[data-testid='review-notes'][title='{vf.NODE_DELETE_UID}']")).to_have_count(0)
     expect(count).to_have_attribute("data-count", str(before - 1))
+
+
+def test_merge_answer_folds_the_duplicate_into_the_target(app_page, restore_merge_notes):
+    """A duplicate question, answered "Merge": the duplicate is gone and the
+    target's body now includes the duplicate's text — the two notes are one."""
+    _open_review(app_page)
+
+    count = app_page.locator("[data-testid='rail-count']")
+    expect(count).to_have_attribute("data-count", str(vf.DEFAULT_VISIBLE))
+    before = int(count.get_attribute("data-count"))
+
+    # The duplicate entry sits on page 2 (its `added` date is the latest).
+    entry = _note_entry(app_page, vf.MERGE_DUP_UID)
+    expect(entry).to_have_attribute("data-kind", "duplicate")
+    expect(entry.locator("[data-testid='review-target']")).to_have_attribute("data-uid", vf.MERGE_TARGET_UID)
+    expect(entry.locator("[data-testid='review-notes']")).to_contain_text(vf.MERGE_DUP_TITLE)
+
+    entry.locator("[data-testid='review-answer'][data-answer='Merge']").click()
+
+    # The duplicate's review entry is gone, and the note left the index.
+    expect(app_page.locator(f"[data-testid='review-notes'][title='{vf.MERGE_DUP_UID}']")).to_have_count(0)
+    expect(count).to_have_attribute("data-count", str(before - 1))
+
+    # The target now carries the duplicate's body.
+    app_page.locator("[data-testid='rail-row'][data-rail-id='all']").click()
+    target_row = app_page.locator(f"[data-testid='node-row'][data-uid='{vf.MERGE_TARGET_UID}']")
+    expect(target_row).to_be_visible()
+    target_row.click()
+    expect(app_page.locator("[data-testid='node-body']")).to_contain_text("Body for E2E Review Merge Duplicate")
