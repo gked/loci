@@ -1036,6 +1036,51 @@ def test_duplicate_merge_refuses_conflicting_asset_files(tmp_vault):
     assert fm["needs_user_review"][0]["item"] == "duplicate"
 
 
+def test_duplicate_merge_legacy_target_true_keeps_duplicate_asset_location(tmp_vault):
+    """A legacy `has_asset: true` on the target names no file, so it must not
+    win over the duplicate's real asset location."""
+    original = _save("The Original", type="document", extra={"has_asset": True})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/dup.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/dup.pdf"}]}]
+
+
+def test_duplicate_merge_equal_asset_locations_merge(tmp_vault):
+    """Both sides name the same asset file: the merge proceeds and keeps one."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}]},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "has_asset": [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    result = vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    assert result["merged"] is True
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/same.pdf"}]}]
+
+
 def test_duplicate_merge_refuses_a_missing_target(tmp_vault):
     """A target uid that names no note refuses; nothing is written."""
     dup = _save(

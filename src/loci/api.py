@@ -2632,9 +2632,9 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     (relations/tags/references/domains/aliases, de-duped; relations that would
     self-loop back to the target or dangle at a deleted duplicate are dropped),
     take the target's source_url/summary/has_asset when present else the
-    duplicate's, move the duplicate's OTHER review items onto the target,
-    re-point every other note's inbound links to the duplicate onto the target,
-    and delete the duplicate.
+    duplicate's (`has_asset` is judged by its real file locations), move the
+    duplicate's OTHER review items onto the target, re-point every other note's
+    inbound links to the duplicate onto the target, and delete the duplicate.
 
     Refuses — nothing written — when the target is missing, when a duplicate's
     type differs from the target's, or when both name different asset files.
@@ -2713,11 +2713,18 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
         merged_fm.pop("needs_user_review", None)
 
     # Single-value fields: keep the target's when present, else a duplicate's.
+    # `has_asset` is judged by its real file locations, not truthiness: a legacy
+    # `has_asset: true` names nothing and must not win over a duplicate's location.
+    def _field_present(field, value):
+        if field == "has_asset":
+            return bool(_asset_locations(value))
+        return _present(value)
+
     for field in ("source_url", "summary", "has_asset"):
-        if _present(merged_fm.get(field)):
+        if _field_present(field, merged_fm.get(field)):
             continue
         for uid, p, fm, body in dups:
-            if _present(fm.get(field)):
+            if _field_present(field, fm.get(field)):
                 merged_fm[field] = fm[field]
                 break
 
