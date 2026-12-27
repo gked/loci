@@ -1246,6 +1246,52 @@ def test_duplicate_merge_preserves_scalar_conflict_in_body(tmp_vault):
     assert "Merged from a duplicate: priority: low" in vault_api.get(original["uid"])
 
 
+def test_duplicate_merge_keeps_target_steps_and_notes_differing_steps(tmp_vault):
+    """An ordered list (`steps`) is never unioned or de-duplicated: the target's
+    list stays unchanged, and a differing duplicate is recorded in the body."""
+    original = _save(
+        "Bake bread",
+        type="procedure",
+        extra={"steps": ["mix", "knead"], "expected_outcome": "a loaf"},
+    )
+    dup = _save(
+        "Bake bread (copy)",
+        type="procedure",
+        extra={
+            "steps": ["mix", "bake"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["steps"] == ["mix", "knead"]                   # unchanged, order kept
+    assert "Merged from a duplicate: steps: ['mix', 'bake']" in vault_api.get(original["uid"])
+
+
+def test_duplicate_merge_union_keeps_target_duplicates_and_order(tmp_vault):
+    """A non-ordered list union appends only items not already present, keeping
+    the target's own order and its own duplicates untouched."""
+    original = _save("Jane Doe", type="entity", extra={"subtype": "person", "roles": ["CEO", "CEO"]})
+    dup = _save(
+        "Jane Doe (copy)",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "roles": ["CEO", "Founder"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["roles"] == ["CEO", "CEO", "Founder"]          # the target's "CEO" repeat stays
+
+
 def test_duplicate_merge_adds_duplicate_title_to_aliases(tmp_vault):
     """The duplicate's title becomes an alias, so a name that used to find the
     duplicate still finds the surviving note."""

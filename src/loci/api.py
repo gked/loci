@@ -2664,6 +2664,10 @@ _MERGE_SINGLE_FIELDS = ("summary", "source_url", "has_asset")
 # value; `_reference_key` handles both shapes.
 _MERGE_DICT_LIST_FIELDS = ("relations", "references", "needs_user_review")
 
+# Ordered list fields whose order and repeats matter (`steps`): the target's list
+# is kept verbatim and a differing duplicate is recorded in the body, never unioned.
+_MERGE_ORDERED_LIST_FIELDS = frozenset({"steps"})
+
 
 def _as_list(value) -> list:
     """A frontmatter field as a list whatever shape it holds: a list/tuple is
@@ -2677,21 +2681,27 @@ def _as_list(value) -> list:
     return [value]
 
 
-def _dedup_general_list(items):
-    """Union a list of arbitrary values: dicts de-dupe by a canonical sorted-items
-    key, every other value by its own repr. Order is preserved; None and blank
-    strings are dropped."""
-    seen = set()
-    out = []
-    for item in items:
+def _value_key(item) -> tuple:
+    """A hashable equality key for one list item: a mapping by its canonical
+    sorted-items key, anything else by its repr (value equality)."""
+    if isinstance(item, dict):
+        return ("dict", tuple(sorted((str(k), str(v)) for k, v in item.items())))
+    return ("value", repr(item))
+
+
+def _union_list(base, extra) -> list:
+    """Append only the items of `extra` not already in `base`. `base` is kept
+    verbatim — its own order and its own duplicates are never touched — and
+    `extra` items are appended in order. Items compare by `_value_key`; None and
+    blank strings in `extra` are dropped (but never removed from `base`)."""
+    seen = {_value_key(item) for item in base if item is not None}
+    out = list(base)
+    for item in extra:
         if item is None:
             continue
-        if isinstance(item, dict):
-            key = ("dict", tuple(sorted((str(k), str(v)) for k, v in item.items())))
-        else:
-            if isinstance(item, str) and not item.strip():
-                continue
-            key = ("value", repr(item))
+        if isinstance(item, str) and not item.strip():
+            continue
+        key = _value_key(item)
         if key in seen:
             continue
         seen.add(key)
@@ -2839,9 +2849,16 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
                 or key in ("tags", "domains", "aliases")
             ):
                 continue
-            if isinstance(value, list):
+            if key in _MERGE_ORDERED_LIST_FIELDS:
                 base = _as_list(merged_fm.get(key))
-                merged_fm[key] = _dedup_general_list(base + _as_list(value))
+                extra = _as_list(value)
+                if not base:
+                    merged_fm[key] = extra
+                elif extra != base:
+                    body_notes.append(_carried_note(key, extra))
+            elif isinstance(value, list):
+                base = _as_list(merged_fm.get(key))
+                merged_fm[key] = _union_list(base, _as_list(value))
             elif _present(value):
                 if not _present(merged_fm.get(key)):
                     merged_fm[key] = value
