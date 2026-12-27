@@ -293,11 +293,12 @@ uvicorn. It proves the relation "Another <type>" answer lists candidate names
 Like `test_review_list_view.py`, this drives `src/loci/mcp_apps/setup.html` and
 `src/loci/mcp_apps/settings.html` in Chromium behind a fake host, handing each a
 real `setup_status` / settings result and forwarding the card's `tools/call` to
-the real server. It needs no vite build or uvicorn. It proves the setup card is
-interactive (remove an item, then "Set up" sends one message naming the remaining
-items and omitting the removed one; "Test Loci" sends its own message) and the
-settings card sends only the fields the user changed, and renders a removed type
-unchecked and disabled.
+the real server. It needs no vite build or uvicorn. It proves the setup card's
+"Set up" sets the vault and turns automatic saving on by calling
+`set_vault_root` / `update_behavior` directly (not by messaging the model), and
+the settings card's Save writes the policy through `update_behavior` directly,
+with a merged ask-first list and `user_confirmed: true`. There is no "Test Loci"
+button.
 
 ### `setup.html`
 
@@ -316,8 +317,9 @@ unchecked and disabled.
 | `sp-vault-confirm-yes`, `sp-vault-confirm-no` | `setup.html` | the confirm and cancel buttons in that prompt |
 | `sp-vault-error` | `setup.html` | the `inspect_vault` error message (`data-state` `error`) |
 | `sp-copy-text`, `sp-copy-done`, `sp-copy-error` | `setup.html` | copies the agent-instructions text; the "copied" confirmation; the copy-failure message |
-| `sp-setup`, `sp-test` | `setup.html` | send the approval / "Test Loci" message to the assistant |
-| `sp-sent` | `setup.html` | the sent/context/unconfirmed/failed status line |
+| `sp-setup` | `setup.html` | runs the vault and automatic-saving steps directly through `tools/call` |
+| `sp-result` | `setup.html` | the result line: what was done, plus the remaining agent-only items |
+| `sp-result-error`, `sp-result-remaining` | `setup.html` | the tool error inside the result line; the "remaining steps happen in the chat" line |
 | `sp-version`, `sp-refresh-fail` | `setup.html` | the running version; the re-check failure |
 
 ### `settings.html`
@@ -332,7 +334,7 @@ unchecked and disabled.
 | `st-ask-first-option` | `settings.html` | one checkbox per type name; `data-type`, checked mirrors `ask_first`; a removed (unknown) type is unchecked and `disabled` |
 | `st-removed` | `settings.html` | the "removed type" marker on an unknown ask-first name |
 | `st-no-types` | `settings.html` | shown when no type vocabulary is available |
-| `st-save`, `st-sent`, `st-dropped` | `settings.html` | the Save button; the four-way outcome line; the notice naming dropped unknown types |
+| `st-save`, `st-sent`, `st-dropped` | `settings.html` | the Save button (writes through `update_behavior`); the "policy saved"/error line; the notice naming dropped unknown types |
 
 **When you add a testid to these cards, add it to this table.**
 

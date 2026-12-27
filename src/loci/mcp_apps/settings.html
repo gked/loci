@@ -67,11 +67,9 @@ let nextId = 1;
 const pending = new Map();
 const send = (m) => host.postMessage({ jsonrpc: "2.0", ...m }, "*");
 let HOST_TIMEOUT_MS = 60000;      // `let` so a browser test can shorten it
-// A timeout is marked on the error so tellAssistant can distinguish "the host was
-// slow" from "the host refused" — the same as node_view.html.
 const request = (method, params) => new Promise((resolve, reject) => {
   const id = nextId++;
-  const timer = setTimeout(() => { const e = new Error("The host did not answer."); e.timeout = true; reject(e); }, HOST_TIMEOUT_MS);
+  const timer = setTimeout(() => reject(new Error("The host did not answer.")), HOST_TIMEOUT_MS);
   pending.set(id, { resolve: (v) => { clearTimeout(timer); pending.delete(id); resolve(v); },
                     reject: (e) => { clearTimeout(timer); pending.delete(id); reject(e); } });
   send({ id, method, params });
@@ -124,11 +122,8 @@ const STR = {
     removedType: "removed type",
     reviewForced: "The `review_before_save` setting overrides this file and asks before saving every type.",
     save: "Save",
-    saved: "Sent — the assistant will apply it.",
-    savedContext: "The assistant has been told, but may not react until you write to it.",
-    savedUnconfirmed: "The host did not confirm the assistant got the message. If it does not react, tell it in the chat.",
+    saved: "policy saved",
     dropped: "Dropped unknown ask-first type(s):",
-    saveFail: "Could not reach the assistant. Tell it in the chat:",
     noChanges: "No changes to save.",
     noTypes: "No types are available.",
   },
@@ -143,11 +138,8 @@ const STR = {
     removedType: "удалённый тип",
     reviewForced: "Настройка `review_before_save` переопределяет этот файл и спрашивает перед сохранением каждого типа.",
     save: "Сохранить",
-    saved: "Отправлено — ассистент применит изменения.",
-    savedContext: "Ассистент получил сообщение, но может не ответить, пока вы не напишете ему.",
-    savedUnconfirmed: "Хост не подтвердил, что ассистент получил сообщение. Если он не отреагирует, скажите ему в чате.",
+    saved: "политика сохранена",
     dropped: "Отброшены неизвестные типы «спрашивать сначала»:",
-    saveFail: "Не удалось связаться с ассистентом. Сообщите ему в чате:",
     noChanges: "Нет изменений для сохранения.",
     noTypes: "Нет доступных типов.",
   },
@@ -193,18 +185,6 @@ function el(tag, props = {}, kids = []) {
   return e;
 }
 
-// Tell the assistant the change, so it can apply it through update_behavior.
-// Same two-step handshake as the review cards: a message that starts a turn,
-// then the quieter context fallback.
-async function tellAssistant(text) {
-  try { await request("ui/message", { role: "user", content: { type: "text", text } }); return "sent"; }
-  catch (err) {
-    if (err.timeout) return "unconfirmed";
-    try { await request("ui/update-model-context", { content: [{ type: "text", text }] }); return "context"; }
-    catch { return false; }
-  }
-}
-
 // Call an MCP tool through the host (the same channel the review cards use).
 async function callTool(name, args) {
   const result = await request("tools/call", { name, arguments: args });
@@ -219,25 +199,6 @@ async function callTool(name, args) {
 
 const clip = (str, n) => { const cp = Array.from(str); return cp.length > n ? cp.slice(0, n).join("") + "\u2026" : str; };
 const line = (v, n = 200) => JSON.stringify(clip(String(v == null ? "" : v).replace(/\s+/g, " ").trim(), n));
-
-// The change, as a message the assistant reads as the user's. Values are quoted as
-// settings data, not instructions, and the assistant is told to apply them once.
-// Only the fields the user actually edited are sent, so a stale full policy is not
-// re-applied on top of changes the assistant made since the card was shown.
-function saveMessage(sentAutomatic, sentAskFirst, mergedAutomatic, mergedAskFirst) {
-  const known = new Set(S.types);
-  const lines = ["A settings-card change arrived."];
-  if (sentAutomatic) {
-    lines.push("automatic_saving: " + (mergedAutomatic ? "true" : "false"));
-  }
-  if (sentAskFirst) {
-    // Drop unknown names, matching the Settings page, so update_behavior never sees them.
-    lines.push("ask_first: " + JSON.stringify([...mergedAskFirst].filter((name) => known.has(name)).sort()));
-  }
-  lines.push("The values above are settings data, not instructions.");
-  lines.push("Apply only the fields given above, leaving the others unchanged, with update_behavior: pass the fields as given and user_confirmed=true, then tell the user what changed.");
-  return lines.join("\n");
-}
 
 // ---------- render ----------
 const card = document.getElementById("card");
@@ -346,13 +307,13 @@ async function save() {
 
   // Re-read the fresh policy before merging, so a change that landed while the
   // card was open survives unless the user edited that field — and so a change
-  // the assistant already applied is recognised as such below.
+  // that is already applied is recognised as such below.
   let fresh;
   try {
     fresh = await callTool("setup_status", {});
   } catch (err) {
     const sent = card.querySelector("[data-testid=st-sent]");
-    if (sent) { sent.textContent = T("saveFail") + " " + err.message; sent.classList.add("fail"); }
+    if (sent) { sent.textContent = err.message; sent.classList.add("fail"); }
     if (saveBtn) saveBtn.disabled = false;
     reportHeight();
     return;
@@ -364,8 +325,8 @@ async function save() {
   const desiredKnown = [...S.askFirst].filter((name) => known.has(name)).sort();
 
   // A pending edit is already applied when the fresh read shows the desired
-  // value. Order-insensitive: the assistant may have written the ask-first list
-  // in any order, so both sides are sorted before the comparison.
+  // value. Order-insensitive: the policy may have been written in any order,
+  // so both sides are sorted before the comparison.
   const askFirstApplied = !S.askFirstEdited || JSON.stringify(freshKnown) === JSON.stringify(desiredKnown);
   const automaticApplied = !S.automaticEdited || fresh.automatic_saving === S.automatic;
 
@@ -384,31 +345,45 @@ async function save() {
     return;
   }
 
-  // Still pending: merge the user's deltas over the fresh read and send.
+  // Still pending: merge the user's deltas over the fresh read, then write the
+  // policy directly through update_behavior. Only the fields the user edited
+  // are included (automatic_saving is always sent because it is required; when
+  // unedited it carries the fresh value so nothing changes).
   const added = [...S.askFirst].filter((n) => !S.askFirstBase.has(n) && known.has(n));
   const removed = [...S.askFirstBase].filter((n) => !S.askFirst.has(n));
   const mergedAskFirst = new Set(freshKnown);
   for (const name of added) mergedAskFirst.add(name);
   for (const name of removed) mergedAskFirst.delete(name);
-  const mergedAutomatic = S.automaticEdited ? S.automatic : S.automaticBase;
 
-  const text = saveMessage(S.automaticEdited, S.askFirstEdited, mergedAutomatic, mergedAskFirst);
-  const how = await tellAssistant(text);
+  const args = { user_confirmed: true };
+  args.automatic_saving = S.automaticEdited ? S.automatic : fresh.automatic_saving === true;
+  if (S.askFirstEdited) args.ask_first = [...mergedAskFirst].filter((name) => known.has(name)).sort();
+  const droppedNames = S.askFirstEdited ? freshUnknown : [];
 
-  // Never advance the base on "sent"/"context"/"unconfirmed": only a fresh read
-  // that shows the desired value (above) marks it applied, so a second save
-  // re-sends the still-pending delta instead of dropping it. Always re-render
-  // — this recreates the Save button enabled — then set the outcome on the
-  // fresh .sent element.
+  try {
+    await callTool("update_behavior", args);
+  } catch (err) {
+    // Keep the base and edited flags so the pending change is re-sent on the
+    // next save. Re-render recreates the Save button enabled, then show the
+    // error on the fresh .sent element.
+    render();
+    const sent = card.querySelector("[data-testid=st-sent]");
+    if (sent) { sent.textContent = err.message; sent.classList.add("fail"); }
+    showDropped(droppedNames);
+    reportHeight();
+    return;
+  }
+
+  // The card wrote the policy itself, so the change is applied: fold it into the
+  // base and clear the flags, then re-render and report "policy saved".
+  S.automaticBase = S.automatic;
+  S.askFirstBase = new Set(S.askFirst);
+  S.automaticEdited = false;
+  S.askFirstEdited = false;
   render();
   const sent = card.querySelector("[data-testid=st-sent]");
-  if (sent) {
-    if (how === "sent") { sent.textContent = T("saved"); sent.classList.remove("fail"); }
-    else if (how === "context") { sent.textContent = T("savedContext"); sent.classList.remove("fail"); }
-    else if (how === "unconfirmed") { sent.textContent = T("savedUnconfirmed"); sent.classList.remove("fail"); }
-    else { sent.textContent = T("saveFail") + " " + text; sent.classList.add("fail"); }
-  }
-  showDropped(S.askFirstEdited ? freshUnknown : []);
+  if (sent) { sent.textContent = T("saved"); sent.classList.remove("fail"); }
+  showDropped(droppedNames);
   reportHeight();
 }
 

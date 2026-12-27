@@ -10,11 +10,11 @@ forwards every `tools/call` to the real FastMCP server over an in-memory session
 against a temp copy of the fixture vault. Nothing about the server or the vault
 is mocked.
 
-It proves the Gate-2 fixes: the setup card is interactive (remove an item, then
-"Set up" sends one message naming the remaining ids and omitting the removed one;
-"Test Loci" sends its own message), and the settings card sends only the fields
-the user changed (an ask-first edit sends no `automatic_saving:` line and vice
-versa) and renders a removed/unknown type unchecked and disabled.
+It proves the direct-tool flow: the setup card's "Set up" button sets the vault
+and turns automatic saving on by calling `set_vault_root` / `update_behavior`
+itself (not by messaging the model), and the settings card's Save writes the
+policy through `update_behavior` directly, with only the fields the user edited
+and a merged ask-first list. There is no "Test Loci" button anymore.
 """
 
 import asyncio
@@ -72,8 +72,6 @@ window.addEventListener("message", async (e) => {
       return;
     }
     reply(d.id, await window.mcp_call(name, args));
-  } else if (d.method === "ui/message" && window.refuse_message) {
-    f.contentWindow.postMessage({jsonrpc: "2.0", id: d.id, error: {code: -32000, message: "refused"}}, "*");
   } else if (d.method === "ui/message" || d.method === "ui/update-model-context") {
     window.messages.push({method: d.method, ...d.params}); reply(d.id, {});
   } else if (d.method === "ui/notifications/size-changed") {
@@ -126,12 +124,29 @@ def _ui_messages(page):
     return page.evaluate("window.messages.filter(m => m.method === 'ui/message')")
 
 
-def _wait_for_messages(page, n):
-    page.wait_for_function("window.messages.filter(m => m.method === 'ui/message').length >= %d" % n)
+def _calls(page, name):
+    return page.evaluate("window.calls.filter(c => c.name === %s)" % json.dumps(name))
+
+
+def _wait_for_call(page, name, n=1):
+    page.wait_for_function(
+        "window.calls.filter(c => c.name === %s).length >= %d" % (json.dumps(name), n))
 
 
 def _setup_result():
     return {"structuredContent": api.setup_status(), "_meta": {"loci/language": "en"}}
+
+
+def _setup_result_with_vault_unset():
+    """The setup result with the vault item marked not-done, so the card shows the
+    path input and its "Set up" performs the vault step."""
+    result = _setup_result()
+    result["structuredContent"]["vault"] = {"set": False, "path": None}
+    for item in result["structuredContent"]["items"]:
+        if item["id"] == "vault":
+            item["done"] = False
+            item["detail"] = "Point Loci at a vault directory with set_vault_root."
+    return result
 
 
 def _settings_result():
@@ -154,6 +169,10 @@ def _write_policy(tmp_vault, automatic=True, ask_first=("project",)):
     )
 
 
+# ---------------------------------------------------------------------------
+# the setup card
+# ---------------------------------------------------------------------------
+
 def test_setup_card_renders_six_items_and_remove_hides_one(card, tmp_vault):
     view = card(setup_html(), _setup_result(), "sp-card")
 
@@ -166,76 +185,52 @@ def test_setup_card_renders_six_items_and_remove_hides_one(card, tmp_vault):
     assert card.errors == []
 
 
-def test_setup_card_sends_one_message_naming_remaining_items(card, tmp_vault):
+def test_setup_card_has_no_test_button(card, tmp_vault):
     view = card(setup_html(), _setup_result(), "sp-card")
-    view.locator("[data-testid=sp-item-remove][data-id='daily-summary']").click()
+
+    expect(view.locator("[data-testid=sp-test]")).to_have_count(0)
+    expect(view.locator("[data-testid=sp-result]")).to_be_visible()
+    assert card.errors == []
+
+
+def test_setup_card_set_up_sets_the_vault_directly(card, tmp_vault, tmp_path):
+    newvault = tmp_path / "fresh-vault"
+    view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
+
+    view.locator("[data-testid=sp-vault-input]").fill(str(newvault))
+    view.locator("[data-testid=sp-setup]").click()
+    _wait_for_call(card.page, "set_vault_root")
+
+    assert _ui_messages(card.page) == []
+    assert _calls(card.page, "set_vault_root")[0]["arguments"]["path"] == str(newvault)
+    assert card.errors == []
+
+
+def test_setup_card_set_up_turns_automatic_saving_on_directly(card, tmp_vault):
+    _write_policy(tmp_vault, automatic=False, ask_first=("project",))
+    view = card(setup_html(), _setup_result(), "sp-card")
 
     view.locator("[data-testid=sp-setup]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
+    _wait_for_call(card.page, "update_behavior")
 
-    text = messages[0]["content"]["text"]
-    assert "Approved items: vault, automatic-saving, old-rules, agent-instructions, app-permission" in text
-    assert "Removed items: daily-summary" in text
-    assert "read_meta(file=\"agent-instructions\")" in text
+    assert _ui_messages(card.page) == []
+    assert _calls(card.page, "update_behavior")[0]["arguments"] == {
+        "automatic_saving": True,
+        "user_confirmed": True,
+    }
+    expect(view.locator("[data-testid=sp-result]")).to_contain_text("Automatic saving is on.")
     assert card.errors == []
 
 
-def test_setup_card_test_loci_sends_its_own_message(card, tmp_vault):
-    view = card(setup_html(), _setup_result(), "sp-card")
+def test_setup_card_removed_vault_is_not_set(card, tmp_vault):
+    view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
 
-    view.locator("[data-testid=sp-test]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
+    view.locator("[data-testid=sp-item-remove][data-id='vault']").click()
+    view.locator("[data-testid=sp-setup]").click()
+    _wait_for_call(card.page, "setup_status")      # the re-read after "Set up"
 
-    text = messages[0]["content"]["text"]
-    assert "Test Loci" in text
-    assert "test_loci" in text
-    assert card.errors == []
-
-
-def test_settings_renders_a_removed_type_unchecked_and_disabled(card, tmp_vault):
-    _write_policy(tmp_vault, automatic=True, ask_first=("project", "ghost-removed-type"))
-    view = card(settings_html(), _settings_result(), "st-card")
-
-    opt = view.locator("[data-testid=st-ask-first-option][data-type='ghost-removed-type']")
-    expect(opt).to_have_count(1)
-    expect(opt).not_to_be_checked()
-    expect(opt).to_be_disabled()
-    assert card.errors == []
-
-
-def test_settings_sends_only_ask_first_when_only_that_changed(card, tmp_vault):
-    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
-    view = card(settings_html(), _settings_result(), "st-card")
-
-    view.locator("[data-testid=st-ask-first-option][data-type='document']").check()
-    view.locator("[data-testid=st-save]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
-
-    text = messages[0]["content"]["text"]
-    assert "ask_first:" in text
-    assert "automatic_saving:" not in text
-    assert card.errors == []
-
-
-def test_settings_sends_only_automatic_when_only_that_changed(card, tmp_vault):
-    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
-    view = card(settings_html(), _settings_result(), "st-card")
-
-    view.locator("[data-testid=st-automatic-toggle]").uncheck()
-    view.locator("[data-testid=st-save]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
-
-    text = messages[0]["content"]["text"]
-    assert "automatic_saving: false" in text
-    assert "ask_first:" not in text
+    assert _calls(card.page, "set_vault_root") == []
+    assert _ui_messages(card.page) == []
     assert card.errors == []
 
 
@@ -265,34 +260,29 @@ def test_setup_vault_input_inspects_and_asks_about_a_non_vault_folder(card, tmp_
     assert card.errors == []
 
 
-def test_setup_card_confirm_sends_the_confirmed_note(card, tmp_vault, tmp_path):
+def test_setup_card_confirm_sets_the_confirmed_folder(card, tmp_vault, tmp_path):
     nonvault = tmp_path / "nonvault"
     nonvault.mkdir()
     (nonvault / "file.txt").write_text("x", encoding="utf-8")
 
-    view = card(setup_html(), _setup_result(), "sp-card")
-    view.locator("[data-testid=sp-vault-change]").click()
+    view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
     view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
     expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
 
     view.locator("[data-testid=sp-vault-confirm-yes]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
+    _wait_for_call(card.page, "set_vault_root")
 
-    text = messages[0]["content"]["text"]
-    assert "Vault path:" in text
-    assert "confirmed setting it up as a vault anyway" in text
+    assert _ui_messages(card.page) == []
+    assert _calls(card.page, "set_vault_root")[0]["arguments"]["path"] == str(nonvault)
     assert card.errors == []
 
 
-def test_setup_card_cancel_reprompts_on_setup_and_sends_nothing(card, tmp_vault, tmp_path):
+def test_setup_card_cancel_reprompts_on_setup_and_sets_nothing(card, tmp_vault, tmp_path):
     nonvault = tmp_path / "nonvault"
     nonvault.mkdir()
     (nonvault / "file.txt").write_text("x", encoding="utf-8")
 
-    view = card(setup_html(), _setup_result(), "sp-card")
-    view.locator("[data-testid=sp-vault-change]").click()
+    view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
     view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
     expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
 
@@ -301,29 +291,8 @@ def test_setup_card_cancel_reprompts_on_setup_and_sends_nothing(card, tmp_vault,
 
     view.locator("[data-testid=sp-setup]").click()
     expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
+    assert _calls(card.page, "set_vault_root") == []
     assert _ui_messages(card.page) == []
-    assert card.errors == []
-
-
-def test_setup_card_removed_vault_after_confirm_still_sends_no_path(card, tmp_vault, tmp_path):
-    nonvault = tmp_path / "nonvault"
-    nonvault.mkdir()
-    (nonvault / "file.txt").write_text("x", encoding="utf-8")
-
-    view = card(setup_html(), _setup_result(), "sp-card")
-    view.locator("[data-testid=sp-vault-change]").click()
-    view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
-    expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
-
-    view.locator("[data-testid=sp-item-remove][data-id='vault']").click()
-    view.locator("[data-testid=sp-setup]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
-
-    text = messages[0]["content"]["text"]
-    assert "Vault path:" not in text
-    assert "Removed items: vault" in text
     assert card.errors == []
 
 
@@ -353,80 +322,94 @@ def test_setup_card_rerun_calls_setup_status_again(card, tmp_vault):
     view = card(setup_html(), _setup_result(), "sp-card")
 
     view.locator("[data-testid=sp-rerun]").click()
-    card.page.wait_for_function("window.calls.filter(c => c.name === 'setup_status').length >= 1")
+    _wait_for_call(card.page, "setup_status", 1)
     expect(view.locator("[data-testid=sp-rerun]")).to_be_enabled()
 
     view.locator("[data-testid=sp-rerun]").click()
-    card.page.wait_for_function("window.calls.filter(c => c.name === 'setup_status').length >= 2")
+    _wait_for_call(card.page, "setup_status", 2)
     assert card.errors == []
 
 
-def test_setup_card_removed_vault_sends_no_vault_path_line(card, tmp_vault):
-    view = card(setup_html(), _setup_result(), "sp-card")
+# ---------------------------------------------------------------------------
+# the settings card
+# ---------------------------------------------------------------------------
 
-    view.locator("[data-testid=sp-item-remove][data-id='vault']").click()
-    view.locator("[data-testid=sp-setup]").click()
-    _wait_for_messages(card.page, 1)
-    messages = _ui_messages(card.page)
-    assert len(messages) == 1
+def test_settings_renders_a_removed_type_unchecked_and_disabled(card, tmp_vault):
+    _write_policy(tmp_vault, automatic=True, ask_first=("project", "ghost-removed-type"))
+    view = card(settings_html(), _settings_result(), "st-card")
 
-    text = messages[0]["content"]["text"]
-    assert "Vault path:" not in text
+    opt = view.locator("[data-testid=st-ask-first-option][data-type='ghost-removed-type']")
+    expect(opt).to_have_count(1)
+    expect(opt).not_to_be_checked()
+    expect(opt).to_be_disabled()
     assert card.errors == []
 
 
-def test_settings_save_with_no_changes_sends_no_message(card, tmp_vault):
+def test_settings_save_calls_update_behavior_with_merged_ask_first(card, tmp_vault):
+    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
+    view = card(settings_html(), _settings_result(), "st-card")
+
+    view.locator("[data-testid=st-ask-first-option][data-type='document']").check()
+    view.locator("[data-testid=st-save]").click()
+    _wait_for_call(card.page, "update_behavior")
+
+    assert _ui_messages(card.page) == []
+    args = _calls(card.page, "update_behavior")[0]["arguments"]
+    assert args["user_confirmed"] is True
+    assert args["automatic_saving"] is True            # unedited: the fresh value
+    assert sorted(args["ask_first"]) == ["document", "project"]
+    expect(view.locator("[data-testid=st-sent]")).to_have_text("policy saved")
+    assert card.errors == []
+
+
+def test_settings_save_calls_update_behavior_with_automatic_only(card, tmp_vault):
+    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
+    view = card(settings_html(), _settings_result(), "st-card")
+
+    view.locator("[data-testid=st-automatic-toggle]").uncheck()
+    view.locator("[data-testid=st-save]").click()
+    _wait_for_call(card.page, "update_behavior")
+
+    assert _ui_messages(card.page) == []
+    assert _calls(card.page, "update_behavior")[0]["arguments"] == {
+        "automatic_saving": False,
+        "user_confirmed": True,
+    }
+    assert card.errors == []
+
+
+def test_settings_save_with_no_changes_shows_no_changes(card, tmp_vault):
     _write_policy(tmp_vault, automatic=True, ask_first=("project",))
     view = card(settings_html(), _settings_result(), "st-card")
 
     view.locator("[data-testid=st-save]").click()
     expect(view.locator("[data-testid=st-sent]")).to_have_text("No changes to save.")
     assert _ui_messages(card.page) == []
+    assert _calls(card.page, "update_behavior") == []
     assert card.errors == []
 
 
-def test_settings_save_reenables_after_a_refused_message(card, tmp_vault):
-    """Medium 1: a refused ui/message must not leave the Save button disabled.
-    The card used to re-render (and thus re-enable) only on the "sent" outcome,
-    so the "context"/"unconfirmed"/"false" paths stuck the button disabled."""
+def test_settings_save_reenables_and_retries_after_update_behavior_fails(card, tmp_vault):
+    """A failed update_behavior must not leave the Save button disabled or drop the
+    pending delta: the base and edited flags stay, so the next save re-sends it."""
     _write_policy(tmp_vault, automatic=True, ask_first=("project",))
     view = card(settings_html(), _settings_result(), "st-card")
 
-    card.page.evaluate("window.refuse_message = true")
+    card.page.evaluate("window.mcp_call_error = 'update_behavior'")
     view.locator("[data-testid=st-ask-first-option][data-type='document']").check()
     view.locator("[data-testid=st-save]").click()
 
     expect(view.locator("[data-testid=st-save]")).not_to_be_disabled()
+    expect(view.locator("[data-testid=st-sent]")).to_have_text("update_behavior failed")
 
-    # With the host reachable again, a second save still sends the pending delta.
-    card.page.evaluate("window.refuse_message = false")
+    # With the tool reachable again, a second save still sends the pending delta.
+    card.page.evaluate("window.mcp_call_error = null")
     view.locator("[data-testid=st-ask-first-option][data-type='task']").check()
     view.locator("[data-testid=st-save]").click()
-    _wait_for_messages(card.page, 1)
-    assert len(_ui_messages(card.page)) == 1
-    assert "ask_first:" in _ui_messages(card.page)[0]["content"]["text"]
-    assert card.errors == []
+    _wait_for_call(card.page, "update_behavior", 2)
 
-
-def test_settings_save_resends_pending_ask_first_delta(card, tmp_vault):
-    """Medium 2: a second save before the assistant applies the first must not
-    drop the first change. The base only advances when a fresh setup_status read
-    shows the desired value, so the delta stays pending and is re-sent."""
-    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
-    view = card(settings_html(), _settings_result(), "st-card")
-
-    view.locator("[data-testid=st-ask-first-option][data-type='entity']").check()
-    view.locator("[data-testid=st-save]").click()
-    _wait_for_messages(card.page, 1)
-
-    view.locator("[data-testid=st-ask-first-option][data-type='task']").check()
-    view.locator("[data-testid=st-save]").click()
-    _wait_for_messages(card.page, 2)
-
-    messages = _ui_messages(card.page)
-    assert len(messages) == 2
-
-    text = messages[1]["content"]["text"]
-    for name in ("entity", "project", "task"):
-        assert name in text, name
+    assert _ui_messages(card.page) == []
+    args = _calls(card.page, "update_behavior")[-1]["arguments"]
+    for name in ("document", "project", "task"):
+        assert name in args["ask_first"], name
     assert card.errors == []

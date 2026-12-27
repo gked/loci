@@ -1441,31 +1441,37 @@ def test_the_setup_view_has_the_checklist_testids():
                    "sp-item-remove", "sp-vault-change", "sp-vault-input", "sp-vault-note",
                    "sp-vault-kind", "sp-vault-confirm", "sp-vault-confirm-yes",
                    "sp-vault-confirm-no", "sp-vault-error", "sp-copy-text", "sp-copy-done",
-                   "sp-copy-error", "sp-setup", "sp-test", "sp-sent"):
+                   "sp-copy-error", "sp-setup", "sp-result", "sp-result-error",
+                   "sp-result-remaining"):
         assert testid in html, testid
+    assert "sp-test" not in html
+    assert "sp-sent" not in html
 
 
-def test_the_setup_approval_message_tells_the_assistant_to_follow_the_setup_steps():
-    """The setup card's "Set up" message points the assistant at the agent-instructions
-    Setup steps for the approved items and skips the removed ones."""
+def test_the_setup_card_calls_the_tools_directly():
+    """The setup card's "Set up" performs the vault and automatic-saving steps itself
+    through set_vault_root and update_behavior instead of messaging the model."""
     html = setup_html()
-    assert "agent-instructions" in html
-    assert 'read_meta(file="agent-instructions")' in html
+    assert '"set_vault_root"' in html
+    assert '"update_behavior"' in html
+    assert "user_confirmed: true" in html
+    assert "ui/message" not in html
+    assert "ui/update-model-context" not in html
+    assert "Remaining steps happen in the chat:" in html
 
 
 def test_the_setup_view_calls_inspect_vault_and_gates_on_confirmation():
     """The card debounce-inspects the typed path through the read-only inspect_vault
-    tool and refuses to send a non-vault, non-empty folder until it is confirmed."""
+    tool and refuses to set a non-vault, non-empty folder until it is confirmed."""
     html = setup_html()
     assert '"inspect_vault"' in html
     assert "confirmNeeded" in html
 
 
-def test_the_setup_message_omits_the_vault_line_when_vault_is_removed():
-    """A removed vault item must not leak the path into the approval message."""
+def test_the_setup_card_skips_the_vault_step_when_vault_is_removed():
+    """A removed vault item must not be set: the vault step is gated on the removed flag."""
     html = setup_html()
-    assert 'S.removed.has("vault")' in html
-    assert '!S.removed.has("vault")' in html          # runSetup gates on the removed flag
+    assert '!S.removed.has("vault")' in html
 
 
 def test_the_settings_view_has_the_toggle_and_checkbox_testids():
@@ -1474,20 +1480,21 @@ def test_the_settings_view_has_the_toggle_and_checkbox_testids():
                    "st-ask-first", "st-ask-first-option", "st-save", "st-sent",
                    "st-review-forced", "st-dropped"):
         assert testid in html, testid
-    # The save path sends the user's choice back as a message, then the model
-    # calls update_behavior — the card never calls it directly.
+    # The save path calls update_behavior directly through the host — the card no
+    # longer messages the model to apply the change.
     assert "update_behavior" in html
-    assert "user_confirmed=true" in html
+    assert "user_confirmed: true" in html
+    assert "ui/message" not in html
+    assert "ui/update-model-context" not in html
 
 
 def test_the_settings_view_sends_only_the_fields_the_user_edited():
-    """The card must not re-send a stale full policy: automatic_saving and ask_first
-    are each included only when the user changed that control, and the message tells
-    the assistant to apply only the fields given."""
+    """The card must not re-send a stale full policy: automatic_saving is taken from
+    the fresh read when the user did not edit it, and ask_first is included only when
+    the user changed that control."""
     html = settings_html()
     assert "automaticEdited" in html
     assert "askFirstEdited" in html
-    assert "Apply only the fields given" in html
 
 
 def test_the_settings_view_merges_deltas_over_a_fresh_read():
@@ -1500,12 +1507,14 @@ def test_the_settings_view_merges_deltas_over_a_fresh_read():
     assert "setup_status" in html
 
 
-def test_the_settings_view_resets_the_base_only_when_the_message_was_sent():
-    """A `context`/`unconfirmed` outcome is not confirmed applied: the card keeps the
-    base and the edited flags so a second save re-sends the pending deltas, and only a
-    `sent` outcome adopts the merged values as the new base."""
+def test_the_settings_view_advances_the_base_when_update_behavior_succeeds():
+    """The card writes the policy itself, so a successful update_behavior folds the
+    values into the base and clears the edited flags; a failed call keeps the base and
+    flags so the next save re-sends the pending delta."""
     html = settings_html()
-    assert 'how === "sent"' in html
+    assert 'callTool("update_behavior"' in html
+    assert "S.automaticBase = S.automatic" in html
+    assert "S.automaticEdited = false" in html
 
 
 def test_the_settings_view_drops_unknown_ask_first_types_on_save():
