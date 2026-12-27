@@ -830,30 +830,32 @@ def daily_summary() -> dict:
 
 # The setup card mirrors the Setup page: setup_status' checklist, but interactive —
 # each item can be removed, the vault path can be entered or changed, and the card's
-# "Set up" and "Test Loci" buttons hand the choice back as a message (like the review
-# cards) rather than calling setup tools itself.
+# "Set up" button performs the steps Loci can do itself (set the vault, turn
+# automatic saving on) by calling the tools directly, then re-reads the checklist.
+# The remaining items (agent instructions, daily summary, old rules) are finished
+# by the agent only after the user asks it to in the chat.
 _SETUP_SHOWN = (
     "The user is looking at the setup checklist in a card. Nothing has been changed. "
     "Say in one line that the checklist is ready to review, then stop and wait. "
     "The card is interactive: the user can remove items, enter or change the vault path, "
-    "and press \"Set up\" or \"Test Loci\". When a setup-card approval message arrives, "
-    "follow the Setup steps in `read_meta(file=\"agent-instructions\")` for the approved "
-    "items only, skipping the removed items, then run Test Loci. When a setup-card "
-    "\"Test Loci\" message arrives, run `test_loci` and report the result. Do not run any "
-    "setup step before one of those messages arrives."
+    "and press \"Set up\". The card's \"Set up\" button performs the vault and "
+    "automatic-saving steps itself by calling set_vault_root and update_behavior, so do "
+    "not run those. After the card applies what it can, it lists the remaining items — "
+    "agent instructions, daily summary and old rules — in a result line; finish only "
+    "those, and only after the user tells you to in the chat. Do not run any setup step "
+    "before that."
 )
 _SETUP_UI_META = {"ui": {"resourceUri": SETUP_URI}, "ui/resourceUri": SETUP_URI}
 
 # The settings card mirrors the Settings page: the save policy, edited on the
-# card and applied by the model through update_behavior (like the review card).
-# A settings-card change message lists only the fields the user changed, so apply
-# only those and leave the rest unchanged.
+# card and applied by the card itself through update_behavior. Nothing is sent
+# back as a message for the model to apply.
 _SETTINGS_SHOWN = (
     "The user is looking at the save policy in a settings card. Nothing has been changed. "
-    "Say in one line that the policy is ready to edit, then stop and wait. When a "
-    "settings-card change message arrives, apply it once with update_behavior — it lists "
-    "only the fields the user changed, so pass only those and leave the others unchanged "
-    "(user_confirmed=true) — then tell the user what changed."
+    "Say in one line that the policy is ready to edit, then stop and wait. The card "
+    "applies the user's change itself through update_behavior, so do not call it. "
+    "When the user has changed something, the card reports \"policy saved\"; say nothing "
+    "more unless they ask."
 )
 _SETTINGS_UI_META = {"ui": {"resourceUri": SETTINGS_URI}, "ui/resourceUri": SETTINGS_URI}
 
@@ -861,7 +863,7 @@ _SETTINGS_UI_META = {"ui": {"resourceUri": SETTINGS_URI}, "ui/resourceUri": SETT
 @mcp.resource(
     SETUP_URI,
     name="Setup",
-    description="Interactive card showing the setup checklist: remove items, change the vault, and run Set up or Test Loci.",
+    description="Interactive card showing the setup checklist: remove items, change the vault, and Set up applies the vault and automatic-saving steps directly.",
     mime_type=UI_MIME,
 )
 def setup_view() -> str:
@@ -871,7 +873,7 @@ def setup_view() -> str:
 @mcp.resource(
     SETTINGS_URI,
     name="Settings",
-    description="Interactive card for the save policy (automatic saving and the ask-first types).",
+    description="Interactive card for the save policy (automatic saving and the ask-first types); Save applies the change directly.",
     mime_type=UI_MIME,
 )
 def settings_view() -> str:
@@ -901,11 +903,13 @@ def setup_status(ctx: Context = None) -> CallToolResult:
     On a client that can render the card, the checklist is shown there as an
     interactive card (`setup` is `"shown"`; do not repeat the checklist in
     chat). The user can remove items (an × per row), enter or change the vault
-    path, and press "Set up" or "Test Loci"; the card sends the choice back as
-    a message the same way the review cards do. On a setup-card approval
-    message, follow the Setup steps above for the approved items only, skipping
-    the removed items; on a "Test Loci" message, run `test_loci` and report the
-    result. On any other client the same data comes back as text.
+    path, and press "Set up". The card's "Set up" button performs the vault and
+    automatic-saving steps itself by calling `set_vault_root` and
+    `update_behavior` directly, then re-reads this checklist and lists the
+    remaining items (agent instructions, daily summary, old rules) in a result
+    line. Stop and wait; finish only those remaining items, and only after the
+    user tells you to in the chat. On any other client the same data comes back
+    as text.
 
     Returns {vault, automatic_saving, ask_first, review_forced, version, types, items}.
     `vault` is
@@ -953,10 +957,11 @@ def settings(ctx: Context = None) -> CallToolResult:
     can be shown. Read-only: nothing is changed here.
 
     The card shows the `automatic_saving` toggle and the ask-first checkbox list
-    (the type vocabulary). The user edits there and a message arrives with their
-    choice; apply it once with `update_behavior` (automatic_saving, ask_first,
-    user_confirmed=true). On a client without the card, show the text version
-    and ask the user what to change, then call `update_behavior` the same way.
+    (the type vocabulary). The user edits there and the card applies the change
+    itself through `update_behavior` (automatic_saving, ask_first,
+    user_confirmed=true) — do not call it. On a client without the card, show
+    the text version and ask the user what to change, then call
+    `update_behavior` the same way.
 
     Returns {settings: "shown", message, automatic_saving, ask_first,
     review_forced, types} on the card, or the plain-text policy otherwise.
