@@ -816,24 +816,32 @@ def daily_summary() -> dict:
     return vault.daily_summary()
 
 
-# The setup card mirrors the Setup page: setup_status' checklist plus a re-run
-# button. It is read-only — the actual setup steps happen in chat.
+# The setup card mirrors the Setup page: setup_status' checklist, but interactive —
+# each item can be removed, the vault path can be entered or changed, and the card's
+# "Set up" and "Test Loci" buttons hand the choice back as a message (like the review
+# cards) rather than calling setup tools itself.
 _SETUP_SHOWN = (
     "The user is looking at the setup checklist in a card. Nothing has been changed. "
     "Say in one line that the checklist is ready to review, then stop and wait. "
-    "Do not run any setup step yet: when the user is ready, they will tell you in chat, "
-    "and you follow the Setup steps in the agent-instructions text."
+    "The card is interactive: the user can remove items, enter or change the vault path, "
+    "and press \"Set up\" or \"Test Loci\". When a setup-card approval message arrives, "
+    "follow the Setup steps in `read_meta(file=\"agent-instructions\")` for the approved "
+    "items only, skipping the removed items, then run Test Loci. When a setup-card "
+    "\"Test Loci\" message arrives, run `test_loci` and report the result. Do not run any "
+    "setup step before one of those messages arrives."
 )
 _SETUP_UI_META = {"ui": {"resourceUri": SETUP_URI}, "ui/resourceUri": SETUP_URI}
 
 # The settings card mirrors the Settings page: the save policy, edited on the
 # card and applied by the model through update_behavior (like the review card).
+# A settings-card change message lists only the fields the user changed, so apply
+# only those and leave the rest unchanged.
 _SETTINGS_SHOWN = (
     "The user is looking at the save policy in a settings card. Nothing has been changed. "
     "Say in one line that the policy is ready to edit, then stop and wait. When a "
-    "settings-card change message arrives, apply it once with update_behavior "
-    "(automatic_saving and ask_first as given, user_confirmed=true), then tell the user "
-    "what changed."
+    "settings-card change message arrives, apply it once with update_behavior — it lists "
+    "only the fields the user changed, so pass only those and leave the others unchanged "
+    "(user_confirmed=true) — then tell the user what changed."
 )
 _SETTINGS_UI_META = {"ui": {"resourceUri": SETTINGS_URI}, "ui/resourceUri": SETTINGS_URI}
 
@@ -841,7 +849,7 @@ _SETTINGS_UI_META = {"ui": {"resourceUri": SETTINGS_URI}, "ui/resourceUri": SETT
 @mcp.resource(
     SETUP_URI,
     name="Setup",
-    description="Interactive card showing the setup checklist, with a re-run button.",
+    description="Interactive card showing the setup checklist: remove items, change the vault, and run Set up or Test Loci.",
     mime_type=UI_MIME,
 )
 def setup_view() -> str:
@@ -878,9 +886,14 @@ def setup_status(ctx: Context = None) -> CallToolResult:
     memory, create the daily scheduled task, show and fix the old-rules lines,
     tell the user to allow `write_vault`, and run Test Loci.
 
-    On a client that can render the card, the checklist is shown there (with a
-    re-run button) and `setup` is `"shown"`; do not repeat the checklist in
-    chat. On any other client the same data comes back as text.
+    On a client that can render the card, the checklist is shown there as an
+    interactive card (`setup` is `"shown"`; do not repeat the checklist in
+    chat). The user can remove items (an × per row), enter or change the vault
+    path, and press "Set up" or "Test Loci"; the card sends the choice back as
+    a message the same way the review cards do. On a setup-card approval
+    message, follow the Setup steps above for the approved items only, skipping
+    the removed items; on a "Test Loci" message, run `test_loci` and report the
+    result. On any other client the same data comes back as text.
 
     Returns {vault, automatic_saving, ask_first, review_forced, version, types, items}.
     `vault` is
