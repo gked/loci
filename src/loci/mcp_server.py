@@ -1706,12 +1706,15 @@ def read_meta(file: str) -> str:
                             with no vault configured, so it also tells you *why* the other
                             tools are refusing.
     """
-    # Every key but "config" reads the vault, and the registries fall back to
-    # the packaged reference copies when it is missing — so without this guard
-    # an unconfigured server answers those keys from its own defaults and looks
-    # configured. "config" is the exception on purpose: it is how the model
-    # sees the empty vault_root behind a LOCI_NOT_CONFIGURED refusal.
-    if file != "config":
+    # Every key but "config" and "agent-instructions" reads the vault, and the
+    # registries fall back to the packaged reference copies when it is missing —
+    # so without this guard an unconfigured server answers those keys from its
+    # own defaults and looks configured. "config" is the exception on purpose:
+    # it is how the model sees the empty vault_root behind a LOCI_NOT_CONFIGURED
+    # refusal. "agent-instructions" is the same text the handshake already sends
+    # with no vault (loaded at import), so it is answerable pre-vault too — the
+    # setup card's "Copy text" needs it before the user has chosen a vault.
+    if file not in ("config", "agent-instructions"):
         _check_ready()
     try:
         return vault.read_meta(file)

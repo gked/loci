@@ -3951,6 +3951,16 @@ def read_meta(file: str) -> str:
         cfg = load_config() or {}
         return f"app_version: {app_version()}\nvault_root: {cfg.get('vault_root', '')}\n"
 
+    if file == "agent-instructions" and resolve_configured_root()[0] is None:
+        # The setup card's "Copy text" runs before the user has chosen a vault,
+        # so this file must answer pre-vault exactly like config: the packaged
+        # copy. (With a vault, the file_map path below still reads
+        # vault/meta/agent-instructions.md, falling back to this same file.)
+        fallback = REFERENCES_DIR / "agent-instructions.md"
+        if fallback.exists():
+            return fallback.read_text(encoding="utf-8")
+        raise FileNotFoundError(f"Meta file not found: {fallback}")
+
     vault_root = _vault_root()
     if file == "behavior":
         # The user's save policy is not a meta/ file: it lives in

@@ -442,7 +442,7 @@ VAULT_FREE_TOOLS = {
     "read_skill",           # the packaged procedure; the overlay is optional (see below)
     "set_vault_root",       # the way out; guarding it would lock the door
     "inspect_vault",        # reads only the candidate path, never the vault
-    "read_meta",            # guards itself — every key but "config"
+    "read_meta",            # guards itself — every key but "config" and "agent-instructions"
     "begin_batch",          # opens a time window in memory; touches nothing on disk
     "clear_session_queue",  # the local session queue beside config.yml, not the vault
     "record_daily_run",     # the last-success timestamp beside config.yml, not the vault
@@ -553,6 +553,16 @@ def test_read_meta_config_answers_unconfigured(unconfigured):
     """
     out = server.read_meta("config")
     assert "vault_root:" in out
+
+
+def test_read_meta_agent_instructions_answers_unconfigured(unconfigured):
+    """
+    The setup card's "Copy text" runs before the user has chosen a vault, so
+    agent-instructions must answer pre-vault like config: the packaged copy,
+    which is the same text the handshake already sends with no vault.
+    """
+    out = server.read_meta("agent-instructions")
+    assert out.startswith("Loci is my main long-term memory.")
 
 
 def test_read_meta_refuses_other_keys_unconfigured(unconfigured):

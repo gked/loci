@@ -72,6 +72,8 @@ window.addEventListener("message", async (e) => {
       return;
     }
     reply(d.id, await window.mcp_call(name, args));
+  } else if (d.method === "ui/message" && window.refuse_message) {
+    f.contentWindow.postMessage({jsonrpc: "2.0", id: d.id, error: {code: -32000, message: "refused"}}, "*");
   } else if (d.method === "ui/message" || d.method === "ui/update-model-context") {
     window.messages.push({method: d.method, ...d.params}); reply(d.id, {});
   } else if (d.method === "ui/notifications/size-changed") {
@@ -380,4 +382,51 @@ def test_settings_save_with_no_changes_sends_no_message(card, tmp_vault):
     view.locator("[data-testid=st-save]").click()
     expect(view.locator("[data-testid=st-sent]")).to_have_text("No changes to save.")
     assert _ui_messages(card.page) == []
+    assert card.errors == []
+
+
+def test_settings_save_reenables_after_a_refused_message(card, tmp_vault):
+    """Medium 1: a refused ui/message must not leave the Save button disabled.
+    The card used to re-render (and thus re-enable) only on the "sent" outcome,
+    so the "context"/"unconfirmed"/"false" paths stuck the button disabled."""
+    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
+    view = card(settings_html(), _settings_result(), "st-card")
+
+    card.page.evaluate("window.refuse_message = true")
+    view.locator("[data-testid=st-ask-first-option][data-type='document']").check()
+    view.locator("[data-testid=st-save]").click()
+
+    expect(view.locator("[data-testid=st-save]")).not_to_be_disabled()
+
+    # With the host reachable again, a second save still sends the pending delta.
+    card.page.evaluate("window.refuse_message = false")
+    view.locator("[data-testid=st-ask-first-option][data-type='task']").check()
+    view.locator("[data-testid=st-save]").click()
+    _wait_for_messages(card.page, 1)
+    assert len(_ui_messages(card.page)) == 1
+    assert "ask_first:" in _ui_messages(card.page)[0]["content"]["text"]
+    assert card.errors == []
+
+
+def test_settings_save_resends_pending_ask_first_delta(card, tmp_vault):
+    """Medium 2: a second save before the assistant applies the first must not
+    drop the first change. The base only advances when a fresh setup_status read
+    shows the desired value, so the delta stays pending and is re-sent."""
+    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
+    view = card(settings_html(), _settings_result(), "st-card")
+
+    view.locator("[data-testid=st-ask-first-option][data-type='entity']").check()
+    view.locator("[data-testid=st-save]").click()
+    _wait_for_messages(card.page, 1)
+
+    view.locator("[data-testid=st-ask-first-option][data-type='task']").check()
+    view.locator("[data-testid=st-save]").click()
+    _wait_for_messages(card.page, 2)
+
+    messages = _ui_messages(card.page)
+    assert len(messages) == 2
+
+    text = messages[1]["content"]["text"]
+    for name in ("entity", "project", "task"):
+        assert name in text, name
     assert card.errors == []
