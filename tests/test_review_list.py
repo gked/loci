@@ -1158,6 +1158,73 @@ def test_duplicate_merge_conversation_participants_survive(tmp_vault):
     assert fm["platform"] == "claude"
 
 
+def test_duplicate_merge_normalizes_scalar_list_fields(tmp_vault):
+    """A scalar where a list is expected (a bare `domains: work`) is one item,
+    not split into characters — on both the target and the duplicate."""
+    original = _save(
+        "The Original",
+        type="document",
+        extra={"domains": "technology-engineering", "aliases": "orig"},
+    )
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "domains": "science-research",
+            "aliases": "dup",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["domains"] == ["technology-engineering", "science-research"]
+    assert fm["aliases"] == ["orig", "dup", "The Duplicate"]
+
+
+def test_duplicate_merge_keeps_a_scalar_target_list_field(tmp_vault):
+    """A non-list target value is not replaced with []: a scalar target
+    `participants` becomes a one-item list that the duplicate is unioned into."""
+    original = _save("Pricing Chat", type="conversation", extra={"participants": "alice", "platform": "claude"})
+    dup = _save(
+        "Pricing Chat (notes)",
+        type="conversation",
+        extra={
+            "participants": ["bob"],
+            "platform": "claude",
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["participants"] == ["alice", "bob"]
+
+
+def test_duplicate_merge_keeps_plain_string_references(tmp_vault):
+    """A `references` list of plain strings (not mappings) is kept and unioned by
+    value, not dropped by the mapping-only canonical key."""
+    original = _save("The Original", type="document", extra={"references": ["https://a.example"]})
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "references": ["https://a.example", "https://b.example"],
+            "needs_user_review": [_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    assert fm["references"] == ["https://a.example", "https://b.example"]
+
+
 def test_duplicate_merge_preserves_scalar_conflict_in_body(tmp_vault):
     """A scalar both notes hold but disagree on keeps the target's value and is
     preserved as a lossless note in the body, never silently dropped."""

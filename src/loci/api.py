@@ -2516,7 +2516,11 @@ def _relation_key(rel: dict) -> tuple:
     return (str(rel.get("uid") or ""), str(rel.get("type") or ""))
 
 
-def _reference_key(ref: dict) -> tuple:
+def _reference_key(ref) -> tuple:
+    """Hashable key for one `references` entry: a mapping by its url, else its
+    canonical sorted fields; a non-mapping (a plain string URL) by its value."""
+    if not isinstance(ref, dict):
+        return ("value", repr(ref))
     url = str(ref.get("url") or "").strip()
     if url:
         return ("url", url)
@@ -2656,7 +2660,21 @@ _MERGE_SINGLE_FIELDS = ("summary", "source_url", "has_asset")
 
 # List-of-dict fields merged by a canonical key (relations/references/
 # needs_user_review), not by value, so two otherwise-equal dicts don't both stay.
+# `references` also carries non-mapping entries (a plain string URL), unioned by
+# value; `_reference_key` handles both shapes.
 _MERGE_DICT_LIST_FIELDS = ("relations", "references", "needs_user_review")
+
+
+def _as_list(value) -> list:
+    """A frontmatter field as a list whatever shape it holds: a list/tuple is
+    copied, a scalar (a bare `domains: work` string) becomes one item, and None
+    becomes []. Without this, `list("work")` splits into characters and a scalar
+    target value is dropped by a list union."""
+    if value is None:
+        return []
+    if isinstance(value, (list, tuple)):
+        return list(value)
+    return [value]
 
 
 def _dedup_general_list(items):
@@ -2784,25 +2802,25 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
 
     # List-of-dict fields, merged by canonical key (relations/references/
     # needs_user_review); relations and review items also need post-loop drops.
-    relations = [dict(r) for r in (target_fm.get("relations") or []) if isinstance(r, dict)]
-    references = [dict(r) for r in (target_fm.get("references") or []) if isinstance(r, dict)]
+    relations = [dict(r) for r in _as_list(target_fm.get("relations")) if isinstance(r, dict)]
+    references = _as_list(target_fm.get("references"))
     review = _review_items_list(target_fm)
 
     # Plain lists, merged by value.
     tags = tag_hygiene.as_tag_list(target_fm.get("tags"))
-    domains = list(target_fm.get("domains") or [])
-    aliases = list(target_fm.get("aliases") or [])
+    domains = _as_list(target_fm.get("domains"))
+    aliases = _as_list(target_fm.get("aliases"))
 
     body_notes: list[str] = []
 
     for uid, p, fm, body in dups:
         merged_body = _append_body(merged_body, body)
-        relations.extend(dict(r) for r in (fm.get("relations") or []) if isinstance(r, dict))
-        references.extend(dict(r) for r in (fm.get("references") or []) if isinstance(r, dict))
+        relations.extend(dict(r) for r in _as_list(fm.get("relations")) if isinstance(r, dict))
+        references.extend(_as_list(fm.get("references")))
         review.extend(_other_review_items(fm, items[uid]))
         tags.extend(tag_hygiene.as_tag_list(fm.get("tags")))
-        domains.extend(fm.get("domains") or [])
-        aliases.extend(fm.get("aliases") or [])
+        domains.extend(_as_list(fm.get("domains")))
+        aliases.extend(_as_list(fm.get("aliases")))
 
         # The duplicate's title becomes an alias of the target (lossless: a name
         # that used to find the duplicate still finds the surviving note).
@@ -2822,8 +2840,8 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
             ):
                 continue
             if isinstance(value, list):
-                base = list(merged_fm[key]) if isinstance(merged_fm.get(key), list) else []
-                merged_fm[key] = _dedup_general_list(base + list(value))
+                base = _as_list(merged_fm.get(key))
+                merged_fm[key] = _dedup_general_list(base + _as_list(value))
             elif _present(value):
                 if not _present(merged_fm.get(key)):
                     merged_fm[key] = value
