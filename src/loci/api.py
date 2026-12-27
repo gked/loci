@@ -2586,12 +2586,12 @@ def _append_body(base: str, extra: str) -> str:
 
 
 def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
-    """{path: bytes} for every note whose `relations` reference one of `dup_uids`
-    or whose `needs_user_review` item `uid` references one of `dup_uids`, with
-    that uid changed to `target_uid` (relations de-duped by uid+type, review
-    items by their canonical key). Skips the notes in `exclude` (the duplicates
-    being deleted and the target, whose relations and review items are rebuilt
-    by the merge itself)."""
+    """{path: bytes} for every note whose `relations` reference one of `dup_uids`,
+    whose `needs_user_review` item `uid` references one of `dup_uids`, or whose
+    `subject_uid` references one of `dup_uids`, with that uid changed to
+    `target_uid` (relations de-duped by uid+type, review items by their canonical
+    key). Skips the notes in `exclude` (the duplicates being deleted and the
+    target, whose relations and review items are rebuilt by the merge itself)."""
     writes: dict = {}
     root = _vault_root()
     for md_file in sorted(root.rglob("*.md")):
@@ -2645,6 +2645,11 @@ def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
                 seen.add(key)
                 new_review.append(it)
             fm["needs_user_review"] = new_review
+
+        subject_uid = fm.get("subject_uid")
+        if subject_uid is not None and str(subject_uid) in dup_uids:
+            fm["subject_uid"] = target_uid
+            changed = True
 
         if changed:
             writes[md_file] = _bump_and_serialize(fm, body)

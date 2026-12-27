@@ -894,6 +894,28 @@ def test_duplicate_merge_repoints_inbound_links(tmp_vault):
     assert fm["relations"] == [{"uid": original["uid"], "type": "relates-to"}]
 
 
+def test_duplicate_merge_repoints_subject_uid(tmp_vault):
+    """A `log` note whose `subject_uid` points at the deleted duplicate is
+    re-pointed at the target, in the same commit."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    log_note = _save(
+        "Reading The Duplicate",
+        type="log",
+        extra={"subject_uid": dup["uid"], "log_status": "in-progress"},
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(log_note["uid"])
+    assert fm["subject_uid"] == original["uid"]
+
+
 def test_duplicate_merge_drops_links_between_target_and_duplicate(tmp_vault):
     """A duplicate that links to the target, and a target that links to the
     duplicate: after the merge the surviving target has no self-loop and no edge
