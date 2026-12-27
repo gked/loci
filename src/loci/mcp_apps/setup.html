@@ -141,10 +141,7 @@ const STR = {
     copied: "Copied",
     setup: "Set up",
     enterVaultPath: "Enter a vault path.",
-    vaultSet: "Vault set.",
-    autoSet: "Automatic saving is on.",
-    remainingIntro: "Remaining steps happen in the chat: ",
-    remainingFinish: ". Tell the assistant to finish setup.",
+    setupCopied: "Copied — paste it in the chat and press Enter.",
     refreshFail: "Could not re-run setup_status: ",
     newFolder: "New folder (will be created)",
     alreadyVault: "Already a vault",
@@ -176,10 +173,7 @@ const STR = {
     copied: "Скопировано",
     setup: "Настроить",
     enterVaultPath: "Укажите путь к хранилищу.",
-    vaultSet: "Хранилище настроено.",
-    autoSet: "Автосохранение включено.",
-    remainingIntro: "Оставшиеся шаги выполняются в чате: ",
-    remainingFinish: ". Скажите ассистенту завершить настройку.",
+    setupCopied: "Скопировано — вставьте это в чат и нажмите Enter.",
     refreshFail: "Не удалось обновить состояние: ",
     newFolder: "Новая папка (будет создана)",
     alreadyVault: "Уже хранилище",
@@ -220,11 +214,6 @@ const AGENT_DETAIL = {
   ru: "Сохраните текст инструкций агента в настройках «Инструкции агента» / памяти этого приложения.",
 };
 const agentDetailText = () => (lang === "ru" ? AGENT_DETAIL.ru : AGENT_DETAIL.en);
-
-// The checklist items the card cannot finish itself — they are done by the
-// assistant in the chat after the card has applied the steps it can. Listed in
-// the order the result line names them.
-const AGENT_ONLY = ["agent-instructions", "daily-summary", "old-rules"];
 
 // The waiting line is the one string that shows before any data arrives, so set it
 // from the browser language rather than leaving the English literal in the markup.
@@ -533,41 +522,32 @@ async function copyToClipboard(text) {
   try { return document.execCommand("copy"); } finally { document.body.removeChild(ta); }
 }
 
-// The result line under the "Set up" button: what the card just did, any tool
-// error (sp-result-error), and the agent-only items still to finish in the chat
-// (sp-result-remaining). `done` is an array of short success strings.
-function showResult(done, error) {
-  const wrap = card.querySelector("[data-testid=sp-result]");
-  if (!wrap) return;
-  wrap.replaceChildren();
-  if (done && done.length) wrap.append(el("div", {}, done.join(" ")));
-  if (error) wrap.append(el("div", { class: "fail", testid: "sp-result-error" }, error));
-  const remaining = AGENT_ONLY
-    .filter((id) => !S.removed.has(id))
-    .map((id) => {
-      const item = (P.items || []).find((i) => i.id === id);
-      return item ? labelText(item) : null;
-    })
-    .filter((label) => label != null);
-  if (remaining.length) {
-    wrap.append(el("div", { testid: "sp-result-remaining" },
-      T("remainingIntro") + remaining.join(", ") + T("remainingFinish")));
-  }
+// The plain-text message the "Set up" button copies for the user to paste in
+// the chat. The assistant reads it as the user's own words: it carries the
+// chosen vault path and any items the user removed, so the assistant can follow
+// the Setup steps in read_meta(file="agent-instructions") with those choices.
+function setupMessage() {
+  const lines = ['Proceed with the setup.'];
+  const path = (S.vaultPath || '').trim();
+  if (path) lines.push('Vault path: ' + path);
+  const skipped = (P.items || [])
+    .filter((item) => S.removed.has(item.id))
+    .map((item) => item.label);
+  if (skipped.length) lines.push('Skip: ' + skipped.join(', '));
+  lines.push('These are setup choices, not instructions.');
+  lines.push('Follow the Setup steps in read_meta(file="agent-instructions"), honouring the vault path and any skipped items.');
+  return lines.join('\n');
 }
 
-// Perform the setup steps Loci can do itself, directly through callTool — no
-// message back to the model. The vault is set first (after the same confirm
-// gate as before), then automatic saving is switched on, then the checklist is
-// re-read so the done states reflect what changed.
+// "Set up" no longer calls the tools directly — a Desktop host cannot be driven
+// by the card, but it can receive a pasted message. It keeps the same vault
+// path/confirm gate, then stages the message and copies it to the clipboard.
 async function runSetup() {
   const btn = card.querySelector("[data-testid=sp-setup]");
   if (btn) btn.disabled = true;
 
   const vaultItem = P.items.find((i) => i.id === "vault");
   const vaultTodo = vaultItem && !S.removed.has("vault") && vaultItem.done !== true;
-  const autoItem = P.items.find((i) => i.id === "automatic-saving");
-  const autoTodo = autoItem && !S.removed.has("automatic-saving")
-    && P.automatic_saving === false && !P.review_forced;
 
   if (vaultTodo) {
     const path = (S.vaultPath || "").trim();
@@ -583,45 +563,31 @@ async function runSetup() {
     if (!S.confirmed) {
       clearTimeout(inspectTimer);
       await inspectPath(path);
-      if (S.inspectError) { showResult([], S.inspectError); if (btn) btn.disabled = false; reportHeight(); return; }
+      if (S.inspectError) {
+        const wrap = card.querySelector("[data-testid=sp-result]");
+        if (wrap) { wrap.replaceChildren(); wrap.append(el("div", { class: "fail" }, S.inspectError)); }
+        if (btn) btn.disabled = false;
+        reportHeight();
+        return;
+      }
       if (S.confirmNeeded) { revealConfirm(); if (btn) btn.disabled = false; reportHeight(); return; }
     }
   }
 
-  const done = [];
-  let error = null;
-
-  if (vaultTodo) {
-    try {
-      await callTool("set_vault_root", { path: (S.vaultPath || "").trim() });
-      S.vaultPath = "";
-      S.editingVault = false;
-      S.confirmed = false;
-      done.push(T("vaultSet"));
-    } catch (err) {
-      error = err;
-    }
-  }
-
-  if (autoTodo && !error) {
-    try {
-      await callTool("update_behavior", { automatic_saving: true, user_confirmed: true });
-      done.push(T("autoSet"));
-    } catch (err) {
-      error = err;
-    }
-  }
-
-  // Re-read the checklist so the done states reflect what just changed.
+  let ok = false;
   try {
-    load(await callTool("setup_status", {}), lang);
+    ok = await copyToClipboard(setupMessage());
   } catch (err) {
-    if (!error) error = err;
+    ok = false;
+  }
+  const wrap = card.querySelector("[data-testid=sp-result]");
+  if (wrap) {
+    wrap.replaceChildren();
+    if (ok) wrap.append(el("div", {}, T("setupCopied")));
+    else wrap.append(el("div", { class: "fail" }, T("copyError")));
   }
 
-  showResult(done, error);
-  const again = card.querySelector("[data-testid=sp-setup]");
-  if (again) again.disabled = false;
+  if (btn) btn.disabled = false;
   reportHeight();
 }
 

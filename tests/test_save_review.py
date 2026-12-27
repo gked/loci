@@ -1441,23 +1441,24 @@ def test_the_setup_view_has_the_checklist_testids():
                    "sp-item-remove", "sp-vault-change", "sp-vault-input", "sp-vault-note",
                    "sp-vault-kind", "sp-vault-confirm", "sp-vault-confirm-yes",
                    "sp-vault-confirm-no", "sp-vault-error", "sp-copy-text", "sp-copy-done",
-                   "sp-copy-error", "sp-setup", "sp-result", "sp-result-error",
-                   "sp-result-remaining"):
+                   "sp-copy-error", "sp-setup", "sp-result"):
         assert testid in html, testid
     assert "sp-test" not in html
     assert "sp-sent" not in html
 
 
-def test_the_setup_card_calls_the_tools_directly():
-    """The setup card's "Set up" performs the vault and automatic-saving steps itself
-    through set_vault_root and update_behavior instead of messaging the model."""
+def test_the_setup_card_stages_a_message_instead_of_calling_tools():
+    """The setup card's "Set up" no longer calls set_vault_root/update_behavior
+    itself; it copies a ready-to-send message for the user to paste in the chat."""
     html = setup_html()
-    assert '"set_vault_root"' in html
-    assert '"update_behavior"' in html
-    assert "user_confirmed: true" in html
+    assert "Proceed with the setup." in html
+    assert 'read_meta(file="agent-instructions")' in html
+    assert 'callTool("set_vault_root"' not in html
+    assert 'callTool("update_behavior"' not in html
+    assert "user_confirmed: true" not in html
     assert "ui/message" not in html
     assert "ui/update-model-context" not in html
-    assert "Remaining steps happen in the chat:" in html
+    assert "Remaining steps happen in the chat:" not in html
 
 
 def test_the_setup_view_calls_inspect_vault_and_gates_on_confirmation():

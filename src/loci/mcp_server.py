@@ -830,20 +830,15 @@ def daily_summary() -> dict:
 
 # The setup card mirrors the Setup page: setup_status' checklist, but interactive —
 # each item can be removed, the vault path can be entered or changed, and the card's
-# "Set up" button performs the steps Loci can do itself (set the vault, turn
-# automatic saving on) by calling the tools directly, then re-reads the checklist.
-# The remaining items (agent instructions, daily summary, old rules) are finished
-# by the agent only after the user asks it to in the chat.
+# "Set up" button copies a ready-to-send message for the user to paste in the chat.
+# The message carries the chosen vault path and any items to skip; the assistant
+# then follows the Setup steps in read_meta(file="agent-instructions").
 _SETUP_SHOWN = (
-    "The user is looking at the setup checklist in a card. Nothing has been changed. "
-    "Say in one line that the checklist is ready to review, then stop and wait. "
-    "The card is interactive: the user can remove items, enter or change the vault path, "
-    "and press \"Set up\". The card's \"Set up\" button performs the vault and "
-    "automatic-saving steps itself by calling set_vault_root and update_behavior, so do "
-    "not run those. After the card applies what it can, it lists the remaining items — "
-    "agent instructions, daily summary and old rules — in a result line; finish only "
-    "those, and only after the user tells you to in the chat. Do not run any setup step "
-    "before that."
+    "The checklist is on the card. Ask the user \"Shall I set up everything?\" and wait. "
+    "When the user confirms — by replying yes, or by pasting the setup message the card's "
+    "Set up button copies — follow the Setup steps in read_meta(file=\"agent-instructions\") "
+    "for the items, honouring the vault path and any items the message says to skip. "
+    "Do not run any setup step before the user confirms."
 )
 _SETUP_UI_META = {"ui": {"resourceUri": SETUP_URI}, "ui/resourceUri": SETUP_URI}
 
@@ -863,7 +858,7 @@ _SETTINGS_UI_META = {"ui": {"resourceUri": SETTINGS_URI}, "ui/resourceUri": SETT
 @mcp.resource(
     SETUP_URI,
     name="Setup",
-    description="Interactive card showing the setup checklist: remove items, change the vault, and Set up applies the vault and automatic-saving steps directly.",
+    description="Interactive card showing the setup checklist: remove items, change the vault, and Set up copies a ready-to-send message for the user to paste in the chat.",
     mime_type=UI_MIME,
 )
 def setup_view() -> str:
@@ -893,23 +888,24 @@ def setup_status(ctx: Context = None) -> CallToolResult:
     setup card (or its text fallback) can render a checklist. Read-only.
 
     When the user says "Set up Loci", call this and present the six items for
-    approval, then follow the Setup steps in the agent-instructions text
-    (`read_meta(file="agent-instructions")`): set the vault folder with
-    `set_vault_root` (say whether the folder already has a vault), turn
-    automatic saving on with `update_behavior`, save that text in this app's
-    memory, create the daily scheduled task, show and fix the old-rules lines,
-    tell the user to allow `write_vault`, and run Test Loci.
+    approval, then ask "Shall I set up everything?" and, once the user confirms
+    — by replying yes, or by pasting the setup message the card's "Set up"
+    button copies — follow the Setup steps in the agent-instructions text
+    (`read_meta(file="agent-instructions")`): inspect the folder with
+    `inspect_vault`, set the vault folder with `set_vault_root` (say whether the
+    folder already has a vault), turn automatic saving on with `update_behavior`,
+    save that text in this app's memory, create the daily scheduled task, show
+    and fix the old-rules lines, tell the user to allow `write_vault`, and run
+    Test Loci.
 
     On a client that can render the card, the checklist is shown there as an
     interactive card (`setup` is `"shown"`; do not repeat the checklist in
     chat). The user can remove items (an × per row), enter or change the vault
-    path, and press "Set up". The card's "Set up" button performs the vault and
-    automatic-saving steps itself by calling `set_vault_root` and
-    `update_behavior` directly, then re-reads this checklist and lists the
-    remaining items (agent instructions, daily summary, old rules) in a result
-    line. Stop and wait; finish only those remaining items, and only after the
-    user tells you to in the chat. On any other client the same data comes back
-    as text.
+    path, and press "Set up". The card's "Set up" button copies a ready-to-send
+    message — the chosen vault path and any items to skip — for the user to paste
+    in the chat; honour the vault path and the skips that message carries, and do
+    not act before the user confirms. On any other client the same data comes
+    back as text.
 
     Returns {vault, automatic_saving, ask_first, review_forced, version, types, items}.
     `vault` is

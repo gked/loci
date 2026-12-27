@@ -10,11 +10,11 @@ forwards every `tools/call` to the real FastMCP server over an in-memory session
 against a temp copy of the fixture vault. Nothing about the server or the vault
 is mocked.
 
-It proves the direct-tool flow: the setup card's "Set up" button sets the vault
-and turns automatic saving on by calling `set_vault_root` / `update_behavior`
-itself (not by messaging the model), and the settings card's Save writes the
-policy through `update_behavior` directly, with only the fields the user edited
-and a merged ask-first list. There is no "Test Loci" button anymore.
+It proves the staging flow: the setup card's "Set up" button no longer calls
+`set_vault_root` / `update_behavior` directly — instead it copies a ready-to-send
+message for the user to paste in the chat — and the settings card's Save writes
+the policy through `update_behavior` directly, with only the fields the user
+edited and a merged ask-first list. There is no "Test Loci" button anymore.
 """
 
 import asyncio
@@ -47,7 +47,7 @@ def _call_server(name, args):
 
 
 HOST_PAGE = """<!doctype html><meta charset=utf-8>
-<body style="margin:0;background:#262624"><iframe id="v" sandbox="allow-scripts" csp="__CSP__"
+<body style="margin:0;background:#262624"><iframe id="v" sandbox="allow-scripts allow-same-origin" csp="__CSP__"
   style="width:760px;border:0;display:block;height:120px"></iframe>
 <script>
 const VIEW = __VIEW__, RESULT = __RESULT__;
@@ -98,8 +98,12 @@ def page(browser):
 
 
 @pytest.fixture
-def card(page, tmp_vault):
-    """Open a setup or settings card on a real result and return the frame."""
+def card(page, tmp_vault, tmp_path):
+    """Open a setup or settings card on a real result and return the frame.
+
+    The host is served from a `file://` URL rather than `set_content`'s
+    `about:blank`, so the page is a secure context and `navigator.clipboard` is
+    available — the "Set up" tests read back what the card copied."""
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: m.type == "error" and errors.append(m.text))
@@ -110,7 +114,9 @@ def card(page, tmp_vault):
         html = (HOST_PAGE.replace("__CSP__", csp)
                 .replace("__VIEW__", _js(view_html))
                 .replace("__RESULT__", _js(result)))
-        page.set_content(html)
+        host_path = tmp_path / "host.html"
+        host_path.write_text(html, encoding="utf-8")
+        page.goto(host_path.as_uri())
         view = page.frame_locator("#v")
         expect(view.locator("[data-testid=%s]" % testid)).to_be_visible()
         return view
@@ -131,6 +137,10 @@ def _calls(page, name):
 def _wait_for_call(page, name, n=1):
     page.wait_for_function(
         "window.calls.filter(c => c.name === %s).length >= %d" % (json.dumps(name), n))
+
+
+def _clipboard_text(page):
+    return page.evaluate("navigator.clipboard.readText()")
 
 
 def _setup_result():
@@ -193,42 +203,58 @@ def test_setup_card_has_no_test_button(card, tmp_vault):
     assert card.errors == []
 
 
-def test_setup_card_set_up_sets_the_vault_directly(card, tmp_vault, tmp_path):
+def test_setup_card_set_up_copies_the_message_with_the_vault_path(card, tmp_vault, tmp_path):
     newvault = tmp_path / "fresh-vault"
+    card.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
 
     view.locator("[data-testid=sp-vault-input]").fill(str(newvault))
     view.locator("[data-testid=sp-setup]").click()
-    _wait_for_call(card.page, "set_vault_root")
 
+    expect(view.locator("[data-testid=sp-result]")).to_contain_text(
+        "Copied — paste it in the chat and press Enter.")
+    text = _clipboard_text(card.page)
+    assert "Proceed with the setup." in text
+    assert "Vault path: " + str(newvault) in text
+    assert "These are setup choices, not instructions." in text
+    assert _calls(card.page, "set_vault_root") == []
+    assert _calls(card.page, "update_behavior") == []
     assert _ui_messages(card.page) == []
-    assert _calls(card.page, "set_vault_root")[0]["arguments"]["path"] == str(newvault)
     assert card.errors == []
 
 
-def test_setup_card_set_up_turns_automatic_saving_on_directly(card, tmp_vault):
-    _write_policy(tmp_vault, automatic=False, ask_first=("project",))
+def test_setup_card_set_up_lists_removed_items_in_the_skip_line(card, tmp_vault):
+    card.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     view = card(setup_html(), _setup_result(), "sp-card")
 
+    view.locator("[data-testid=sp-item-remove][data-id='daily-summary']").click()
     view.locator("[data-testid=sp-setup]").click()
-    _wait_for_call(card.page, "update_behavior")
 
+    expect(view.locator("[data-testid=sp-result]")).to_contain_text(
+        "Copied — paste it in the chat and press Enter.")
+    text = _clipboard_text(card.page)
+    assert "Proceed with the setup." in text
+    assert "Skip: Daily summary" in text
+    assert "Vault path:" not in text
+    assert _calls(card.page, "set_vault_root") == []
+    assert _calls(card.page, "update_behavior") == []
     assert _ui_messages(card.page) == []
-    assert _calls(card.page, "update_behavior")[0]["arguments"] == {
-        "automatic_saving": True,
-        "user_confirmed": True,
-    }
-    expect(view.locator("[data-testid=sp-result]")).to_contain_text("Automatic saving is on.")
     assert card.errors == []
 
 
-def test_setup_card_removed_vault_is_not_set(card, tmp_vault):
+def test_setup_card_removed_vault_skips_the_path_gate(card, tmp_vault):
+    card.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
 
     view.locator("[data-testid=sp-item-remove][data-id='vault']").click()
     view.locator("[data-testid=sp-setup]").click()
-    _wait_for_call(card.page, "setup_status")      # the re-read after "Set up"
 
+    expect(view.locator("[data-testid=sp-result]")).to_contain_text(
+        "Copied — paste it in the chat and press Enter.")
+    text = _clipboard_text(card.page)
+    assert "Proceed with the setup." in text
+    assert "Vault path:" not in text
+    assert "Skip: Vault location" in text
     assert _calls(card.page, "set_vault_root") == []
     assert _ui_messages(card.page) == []
     assert card.errors == []
@@ -260,24 +286,28 @@ def test_setup_vault_input_inspects_and_asks_about_a_non_vault_folder(card, tmp_
     assert card.errors == []
 
 
-def test_setup_card_confirm_sets_the_confirmed_folder(card, tmp_vault, tmp_path):
+def test_setup_card_confirm_copies_the_confirmed_folder(card, tmp_vault, tmp_path):
     nonvault = tmp_path / "nonvault"
     nonvault.mkdir()
     (nonvault / "file.txt").write_text("x", encoding="utf-8")
+    card.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
 
     view = card(setup_html(), _setup_result_with_vault_unset(), "sp-card")
     view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
     expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
 
     view.locator("[data-testid=sp-vault-confirm-yes]").click()
-    _wait_for_call(card.page, "set_vault_root")
+    expect(view.locator("[data-testid=sp-result]")).to_contain_text(
+        "Copied — paste it in the chat and press Enter.")
 
+    text = _clipboard_text(card.page)
+    assert "Vault path: " + str(nonvault) in text
+    assert _calls(card.page, "set_vault_root") == []
     assert _ui_messages(card.page) == []
-    assert _calls(card.page, "set_vault_root")[0]["arguments"]["path"] == str(nonvault)
     assert card.errors == []
 
 
-def test_setup_card_cancel_reprompts_on_setup_and_sets_nothing(card, tmp_vault, tmp_path):
+def test_setup_card_cancel_reprompts_on_setup_and_copies_nothing(card, tmp_vault, tmp_path):
     nonvault = tmp_path / "nonvault"
     nonvault.mkdir()
     (nonvault / "file.txt").write_text("x", encoding="utf-8")
