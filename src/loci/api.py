@@ -2858,9 +2858,12 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
         if dup_title and dup_title.lower() != target_title.lower():
             aliases.append(dup_title)
 
-        # Every other key is carried losslessly: a list is unioned, a scalar the
-        # target lacks is taken, and a scalar both notes hold but disagree on is
-        # kept from the target and recorded in the body instead of dropped.
+        # Every other key is carried losslessly. An ordered list (`steps`) keeps
+        # the target's unchanged and records a differing duplicate in the body;
+        # any other list is unioned by appending only new items (never touching
+        # the target's own order or duplicates); a scalar the target lacks is
+        # taken, and a scalar both notes hold but disagree on is kept from the
+        # target and recorded in the body instead of dropped.
         for key, value in fm.items():
             if (
                 key in _MERGE_SKIP_FIELDS
