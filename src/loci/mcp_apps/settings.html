@@ -374,9 +374,9 @@ async function save() {
   const text = saveMessage(sentAutomatic, sentAskFirst, mergedAutomatic, mergedAskFirst);
   const how = await tellAssistant(text);
 
-  if (how !== false) {
-    // Success (sent / context / unconfirmed): the merged values become the new
-    // base, so the next save computes deltas from them.
+  if (how === "sent") {
+    // Sent: the merged values become the new base, so the next save computes
+    // deltas from them.
     S.automaticBase = mergedAutomatic;
     S.askFirstBase = new Set(mergedAskFirst);
     S.automatic = mergedAutomatic;
@@ -385,17 +385,19 @@ async function save() {
     S.askFirstEdited = false;
     render();
     const sent = card.querySelector("[data-testid=st-sent]");
-    if (sent) {
-      if (how === "sent") { sent.textContent = T("saved"); sent.classList.remove("fail"); }
-      else if (how === "context") { sent.textContent = T("savedContext"); sent.classList.remove("fail"); }
-      else { sent.textContent = T("savedUnconfirmed"); sent.classList.remove("fail"); }
-    }
-    showDropped(sentAskFirst ? freshUnknown : []);
+    if (sent) { sent.textContent = T("saved"); sent.classList.remove("fail"); }
   } else {
+    // "context" and "unconfirmed" are NOT confirmed applied: keep the base and
+    // the edited flags, so a second save re-sends the pending deltas instead of
+    // replacing the first context update with a no-op.
     const sent = card.querySelector("[data-testid=st-sent]");
-    if (sent) { sent.textContent = T("saveFail") + " " + text; sent.classList.add("fail"); }
-    showDropped(sentAskFirst ? freshUnknown : []);
+    if (sent) {
+      if (how === "context") { sent.textContent = T("savedContext"); sent.classList.remove("fail"); }
+      else if (how === "unconfirmed") { sent.textContent = T("savedUnconfirmed"); sent.classList.remove("fail"); }
+      else { sent.textContent = T("saveFail") + " " + text; sent.classList.add("fail"); }
+    }
   }
+  showDropped(sentAskFirst ? freshUnknown : []);
   reportHeight();
 }
 

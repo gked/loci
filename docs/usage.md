@@ -69,7 +69,7 @@ Loci is my main long-term memory.
 
 ## Setup
 
-When the user says "Set up Loci": call `setup_status`, present the list for approval, set the vault folder with `set_vault_root` (say whether the folder already has a vault), turn automatic saving on with `update_behavior`, save the agent-instructions text (read it with `read_meta(file="agent-instructions")`) in this app's memory, create the daily scheduled task that says "Read the Loci skill loci-daily and follow it", show the old-rules lines and ask before changing each, tell the user to allow `write_vault` in the app, then run Test Loci via the `test_loci` tool.
+When the user says "Set up Loci": call `setup_status`, present the list for approval, inspect the folder with `inspect_vault` and say whether it is new, already a vault, or a non-vault folder that has files — and ask the user before using a non-vault folder that already has files, set the vault folder with `set_vault_root` (say whether the folder already has a vault), turn automatic saving on with `update_behavior`, save the agent-instructions text (read it with `read_meta(file="agent-instructions")`) in this app's memory, create the daily scheduled task that says "Read the Loci skill loci-daily and follow it", show the old-rules lines and ask before changing each, tell the user to allow `write_vault` in the app, then run Test Loci via the `test_loci` tool.
 ```
 
 In Claude Desktop or claude.ai, the same paragraph goes in the project's

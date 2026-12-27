@@ -1465,6 +1465,7 @@ def test_the_setup_message_omits_the_vault_line_when_vault_is_removed():
     """A removed vault item must not leak the path into the approval message."""
     html = setup_html()
     assert 'S.removed.has("vault")' in html
+    assert '!S.removed.has("vault")' in html          # runSetup gates on the removed flag
 
 
 def test_the_settings_view_has_the_toggle_and_checkbox_testids():
@@ -1497,6 +1498,14 @@ def test_the_settings_view_merges_deltas_over_a_fresh_read():
     assert "askFirstBase" in html
     assert "No changes to save." in html
     assert "setup_status" in html
+
+
+def test_the_settings_view_resets_the_base_only_when_the_message_was_sent():
+    """A `context`/`unconfirmed` outcome is not confirmed applied: the card keeps the
+    base and the edited flags so a second save re-sends the pending deltas, and only a
+    `sent` outcome adopts the merged values as the new base."""
+    html = settings_html()
+    assert 'how === "sent"' in html
 
 
 def test_the_settings_view_drops_unknown_ask_first_types_on_save():
