@@ -340,6 +340,38 @@ def test_every_relation_a_skill_names_is_registered(skill):
     )
 
 
+FIELD_DICTIONARY = SKILLS_DIR / "references" / "field-dictionary.md"
+
+# The `relations` field's description ends in a parenthetical of example relation
+# verbs. `authored-by` slipped into that list once and was not a registered
+# relation, sending the model to a write the server rejects.
+RELATION_EXAMPLE_LIST = re.compile(r"where type is a relation verb \(e\.g\. ([^)]+)\)")
+
+
+def test_field_dictionary_names_only_registered_relations_in_the_example_list():
+    """
+    The skill scan above reaches SKILL.md files, but `relations` is documented in
+    field-dictionary.md, which no skill glob covers. Its example list is the one
+    place the reference enumerates relation verbs, and an unregistered name there
+    is the same bug as a stale skill. Scope to that list rather than scanning the
+    whole file: the surrounding prose names domain values, subtypes and genre
+    slugs that are not relations and would drown the signal in false positives.
+    """
+    text = FIELD_DICTIONARY.read_text(encoding="utf-8")
+    match = RELATION_EXAMPLE_LIST.search(text)
+    assert match, (
+        "field-dictionary.md no longer spells the relation-verb example list — "
+        "restore it or drop this guard"
+    )
+    tokens = {token.strip() for token in match.group(1).split(",") if token.strip()}
+    unknown = sorted(tokens - _registered_relation_names())
+    assert not unknown, (
+        f"field-dictionary.md names {unknown} as example relation verbs, which "
+        "are not registered — use an existing relation or register the name in "
+        "relation-dictionary.yaml"
+    )
+
+
 @pytest.mark.parametrize(
     "skill_file, step2_heading, step3_heading, only_when_needed",
     [

@@ -103,7 +103,7 @@ description: one paragraph — what this is, why it matters, key insight
 field: relations
 type: array
 required: yes
-description: links to other vault items; each entry is {uid, type} where type is a relation verb (e.g. influences, belongs-to, authored-by)
+description: links to other vault items; each entry is {uid, type} where type is a relation verb (e.g. influences, belongs-to, about)
 
 field: references
 type: array
