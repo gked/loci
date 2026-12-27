@@ -265,7 +265,7 @@ host changes.
 | `nv-duplicate`, `nv-dup-new`, `nv-dup-update` | `node_view.html` | the blocking identical-`source_url` choice |
 | `nv-saved`, `nv-not-notified`, `nv-unconfirmed`, `nv-quiet`, `nv-handoff` | `node_view.html` | the outcome: written; written but the host refused the message; written but the host has not confirmed the message arrived; written and only the quiet context fallback took the message (the assistant will not react until the user writes); handed back to the assistant |
 
-**When you add a testid to the view, add it to this table.**
+**When you add a testid to the view, add it to this table.** The setup and settings cards below keep their own tables, and a new `sp-*` or `st-*` testid goes there.
 
 ## `test_review_list_view.py` — the review-list card
 
@@ -287,6 +287,50 @@ uvicorn. It proves the relation "Another <type>" answer lists candidate names
 | `rl-someone-else` | `review_list.html` | arms the free-form box for a brand-new node |
 | `rl-freeform-input`, `rl-freeform-submit`, `rl-freeform-hint` | `review_list.html` | the free-form text box for "Edit"/"Change type"/"Someone else" |
 | `rl-sent` | `review_list.html` | the sent/failed status line |
+
+## `test_setup_settings_view.py` — the setup and settings cards
+
+Like `test_review_list_view.py`, this drives `src/loci/mcp_apps/setup.html` and
+`src/loci/mcp_apps/settings.html` in Chromium behind a fake host, handing each a
+real `setup_status` / settings result and forwarding the card's `tools/call` to
+the real server. It needs no vite build or uvicorn. It proves the setup card is
+interactive (remove an item, then "Set up" sends one message naming the remaining
+items and omitting the removed one; "Test Loci" sends its own message) and the
+settings card sends only the fields the user changed, and renders a removed type
+unchecked and disabled.
+
+### `setup.html`
+
+| Testid | Where | Extra attributes |
+|---|---|---|
+| `sp-card` | `setup.html` | `data-status` (`waiting`, `loaded`) |
+| `sp-title`, `sp-rerun` | `setup.html` | the header and its re-check button |
+| `sp-item` | `setup.html` | one per checklist item; `data-id` (vault/automatic-saving/old-rules/agent-instructions/daily-summary/app-permission), `data-done` (`done`/`todo`/`instruction`) |
+| `sp-item-mark`, `sp-item-label`, `sp-item-state`, `sp-item-detail` | `setup.html` | the item's mark, label, state badge, and value/instruction |
+| `sp-item-remove` | `setup.html` | removes an item before "Set up"; `data-id` |
+| `sp-vault-change` | `setup.html` | re-opens the path input on a set vault item |
+| `sp-vault-input` | `setup.html` | the path input (shown when no vault is set, or after "Change") |
+| `sp-vault-note` | `setup.html` | the "changing the vault location does not move existing notes" note |
+| `sp-copy-text`, `sp-copy-done` | `setup.html` | copies the agent-instructions text; the "copied" confirmation |
+| `sp-setup`, `sp-test` | `setup.html` | send the approval / "Test Loci" message to the assistant |
+| `sp-sent` | `setup.html` | the sent/context/unconfirmed/failed status line |
+| `sp-version`, `sp-refresh-fail` | `setup.html` | the running version; the re-check failure |
+
+### `settings.html`
+
+| Testid | Where | Extra attributes |
+|---|---|---|
+| `st-card` | `settings.html` | `data-status` (`waiting`, `loaded`) |
+| `st-title`, `st-policy` | `settings.html` | the header and the "Save policy" section label |
+| `st-automatic-toggle`, `st-automatic-label`, `st-automatic-hint` | `settings.html` | the automatic-saving checkbox and its label/hint |
+| `st-review-forced` | `settings.html` | the banner shown when `review_before_save` overrides the file |
+| `st-ask-first-label`, `st-ask-first` | `settings.html` | the "Ask first" section label and its checkbox list |
+| `st-ask-first-option` | `settings.html` | one checkbox per type name; `data-type`, checked mirrors `ask_first`; a removed (unknown) type is unchecked and `disabled` |
+| `st-removed` | `settings.html` | the "removed type" marker on an unknown ask-first name |
+| `st-no-types` | `settings.html` | shown when no type vocabulary is available |
+| `st-save`, `st-sent`, `st-dropped` | `settings.html` | the Save button; the four-way outcome line; the notice naming dropped unknown types |
+
+**When you add a testid to these cards, add it to this table.**
 
 ## `test_packaged_ui.py` runs its own server
 

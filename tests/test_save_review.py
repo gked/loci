@@ -1423,15 +1423,25 @@ def test_the_settings_view_speaks_english_and_russian():
 def test_the_setup_view_has_the_checklist_testids():
     html = setup_html()
     for testid in ("sp-card", "sp-title", "sp-item", "sp-item-mark", "sp-item-label",
-                   "sp-item-state", "sp-item-detail", "sp-rerun"):
+                   "sp-item-state", "sp-item-detail", "sp-rerun",
+                   "sp-item-remove", "sp-vault-change", "sp-vault-input", "sp-vault-note",
+                   "sp-copy-text", "sp-setup", "sp-test", "sp-sent"):
         assert testid in html, testid
+
+
+def test_the_setup_approval_message_tells_the_assistant_to_follow_the_setup_steps():
+    """The setup card's "Set up" message points the assistant at the agent-instructions
+    Setup steps for the approved items and skips the removed ones."""
+    html = setup_html()
+    assert "agent-instructions" in html
+    assert 'read_meta(file="agent-instructions")' in html
 
 
 def test_the_settings_view_has_the_toggle_and_checkbox_testids():
     html = settings_html()
     for testid in ("st-card", "st-title", "st-policy", "st-automatic-toggle",
                    "st-ask-first", "st-ask-first-option", "st-save", "st-sent",
-                   "st-review-forced"):
+                   "st-review-forced", "st-dropped"):
         assert testid in html, testid
     # The save path sends the user's choice back as a message, then the model
     # calls update_behavior — the card never calls it directly.
@@ -1439,10 +1449,20 @@ def test_the_settings_view_has_the_toggle_and_checkbox_testids():
     assert "user_confirmed=true" in html
 
 
+def test_the_settings_view_sends_only_the_fields_the_user_edited():
+    """The card must not re-send a stale full policy: automatic_saving and ask_first
+    are each included only when the user changed that control, and the message tells
+    the assistant to apply only the fields given."""
+    html = settings_html()
+    assert "automaticEdited" in html
+    assert "askFirstEdited" in html
+    assert "Apply only the fields given" in html
+
+
 def test_the_settings_view_drops_unknown_ask_first_types_on_save():
     """The card filters the saved ask-first list to known types, and renders a
-    removed type unchecked, so update_behavior never receives an unknown name
-    (which would raise and write nothing) — matching the Settings page."""
+    removed type unchecked and disabled, so update_behavior never receives an unknown
+    name (which would raise and write nothing) — matching the Settings page."""
     html = settings_html()
     assert ".filter((name) => known.has(name))" in html
     assert "option(name, false, true)" in html
