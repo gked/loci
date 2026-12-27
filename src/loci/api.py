@@ -44,7 +44,7 @@ from loci.tools.relation_registry import get_relation_registry
 from loci.tools.frontmatter import json_safe, load_frontmatter, split_frontmatter
 from loci.tools import nx_graph as graph
 from loci.tools import tag_hygiene
-from loci.tools import fs_retry, node_merge, vault_history
+from loci.tools import behavior_rules, fs_retry, node_merge, vault_history
 from loci.tools.markdown_sections import estimated_tokens as _estimated_tokens, split_markdown_sections
 from loci.tools.vault_files import is_appledouble
 from loci.tools.vault_linter import lint_vault as _lint_vault
@@ -2222,6 +2222,93 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     }
 
 
+def stored_edits() -> list[dict]:
+    """Every stored edit waiting on the daily run: the notes whose
+    `needs_user_review` items carry an `edit` field, set by the web app's
+    `apply_review_answer` with `store_edit=True` — an edit the user typed where
+    no agent was present to apply it. The daily run (PR 5) applies each one and
+    resolves the item.
+
+    Read from a direct frontmatter walk (not the graph), so it always sees the
+    files as they are, and includes notes in any lifecycle state. Returns one
+    entry per item — a note can carry several:
+        {uid, path, title, type, subtype, item}
+    `item` is the stored review item exactly as the note holds it, including its
+    `edit` value (a string for a task "Edit", ``{"type": ...}`` for a node
+    "Change type", or ``{"entity": <name>}`` for a relation "Someone else" /
+    "Another <type>").
+    """
+    root = _vault_root()
+    out: list[dict] = []
+    for md_file in sorted(root.rglob("*.md")):
+        if (
+            md_file.parent.name in NON_NODE_DIRS
+            or node_merge.is_conflicted_copy(md_file)
+            or is_appledouble(md_file)
+        ):
+            continue
+        try:
+            fm, _ = load_frontmatter(md_file.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, ValueError):
+            # A note that is gone, or one that is not UTF-8, is skipped: one
+            # unreadable file must not hide every other stored edit.
+            continue
+        if not fm or not fm.get("uid"):
+            continue
+        value = fm.get("needs_user_review")
+        if isinstance(value, dict):
+            items = [value]
+        elif isinstance(value, list):
+            items = value
+        else:
+            items = []
+        for item in items:
+            if not isinstance(item, dict) or "edit" not in item:
+                continue
+            out.append({
+                "uid": str(fm["uid"]),
+                "path": str(md_file),
+                "title": str(fm.get("title") or ""),
+                "type": str(fm.get("type") or ""),
+                "subtype": str(fm.get("subtype") or ""),
+                "item": json_safe(item),
+            })
+    return out
+
+
+def daily_summary() -> dict:
+    """The daily run's starting point (read-only): what to collect and what is
+    waiting for the user.
+
+    Returns:
+        queued_transcripts  the session-end transcript paths session_queue read,
+                            one per finished chat since the last drain
+        read_at             the ISO timestamp the queue was read at; pass it back
+                            to clear_session_queue's `as_of` so a transcript
+                            recorded again mid-run survives the clear
+        transcript_notes    {transcript path: conversation note uid}, the notes
+                            a previous run already made for each transcript, so
+                            a chat that finishes on several days keeps ONE note
+        last_success        the ISO timestamp of the last successful daily run,
+                            or None when there has been none (the daily skill
+                            records it with record_daily_run at the end)
+        stored_edits        the notes carrying a stored edit (see stored_edits)
+        review_list         the full open review list (review_list with a wide
+                            limit), the same the review_list tool shows
+    """
+    from loci.tools import session_queue
+
+    read_at = datetime.now(timezone.utc).isoformat()
+    return {
+        "queued_transcripts": session_queue.read(),
+        "read_at": read_at,
+        "transcript_notes": session_queue.read_notes(),
+        "last_success": session_queue.last_success(),
+        "stored_edits": stored_edits(),
+        "review_list": review_list(offset=0, limit=1000),
+    }
+
+
 def _review_remaining(fm: dict) -> int:
     """How many review items remain on `fm` after a resolve."""
     value = fm.get("needs_user_review")
@@ -2564,6 +2651,361 @@ def apply_review_answer(
         message = f"Resolve review item on {len(note_uids)} note(s)"
     _commit_note_writes(writes, message, out)
     return out
+
+
+def _normalize_entity_name(name) -> str:
+    """Case- and whitespace-insensitive key for an entity name, the same
+    normalization the graph's mention resolver uses."""
+    return re.sub(r"\s+", " ", str(name)).strip().lower()
+
+
+class _AmbiguousEntityName(Exception):
+    """More than one node of the requested kind matches the typed name exactly."""
+
+
+def _exact_name_matches(name: str, type: Optional[str] = None, subtype: Optional[str] = None, exclude_uid: Optional[str] = None) -> list[str]:
+    """The uids of nodes of the given kind whose title or alias equals `name`
+    exactly (case- and whitespace-insensitive), in graph order. A partial hit
+    ("John" inside "John Smith") is a different thing and is not returned.
+    `exclude_uid` is never returned: a "Someone else" edit must not match the
+    very node the user rejected."""
+    types = [type] if type else ["entity"]
+    graph.get(_vault_root())
+    hits = [
+        hit for hit in graph.resolve_mentions([name], types=types)["found"]
+        if hit.get("via") in ("title", "alias")
+    ]
+    if exclude_uid:
+        hits = [hit for hit in hits if str(hit.get("uid") or "") != str(exclude_uid)]
+    if subtype:
+        g = graph.get(_vault_root())
+        hits = [
+            hit for hit in hits
+            if str((g.nodes.get(hit["uid"]) or {}).get("subtype") or "") == str(subtype)
+        ]
+    return [hit["uid"] for hit in hits]
+
+
+def _existing_entity_uid(name: str, type: Optional[str] = None, subtype: Optional[str] = None, exclude_uid: Optional[str] = None) -> Optional[str]:
+    """The uid of an existing node of the target's kind whose title or alias
+    equals `name` (case- and whitespace-insensitive), or None when none exists.
+    Raises `_AmbiguousEntityName` when MORE THAN ONE node matches exactly, so a
+    caller never picks one of several and clears the review mark. `exclude_uid`
+    (the rejected target) never counts as a match."""
+    matches = _exact_name_matches(name, type, subtype, exclude_uid=exclude_uid)
+    if len(matches) > 1:
+        raise _AmbiguousEntityName(len(matches))
+    return matches[0] if matches else None
+
+
+def _build_entity_file(name: str, type: str = "entity", subtype: Optional[str] = None):
+    """Construct the node `save` would write for a typed name, without writing
+    it, so the node and the notes that link to it land in ONE commit. Returns
+    (uid, path, content_bytes), or None when the type cannot be built as a valid
+    node (an unknown type, or a required field with no sensible default)."""
+    from loci.tools.write_file import free_filename
+
+    registry = get_registry(_vault_root())
+    type_def = registry.get(type)
+    if type_def is None:
+        return None
+    uid = _generate_uid()
+    root = _vault_root()
+    path = root / free_filename(root, name)
+    now = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    frontmatter = {
+        "uid": uid,
+        "type": type,
+        "title": str(name),
+        "author": "self",
+        "state": "active",
+        "created_at": now,
+        "updated_at": now,
+        "archived_at": None,
+        "tags": [],
+        "domains": [],
+        "summary": None,
+        "relations": [],
+        "references": [],
+    }
+    subtype_field = next(
+        (f for f in type_def.required_fields + type_def.optional_fields if f.name == "subtype"),
+        None,
+    )
+    if subtype_field is not None and subtype_field.type == "enum":
+        valid = set(subtype_field.values or [])
+        frontmatter["subtype"] = subtype if subtype in valid else _field_default(subtype_field)
+    for field in type_def.required_fields:
+        if field.name == "subtype":
+            continue    # set above
+        if field.name not in frontmatter:
+            frontmatter[field.name] = _field_default(field)
+    errors = validate_required_fields(type_def, frontmatter, subtype=frontmatter.get("subtype"))
+    if errors:
+        return None
+    content = serialize_frontmatter(frontmatter) + "\n" + f"# {name}\n"
+    return uid, path, content.encode("utf-8")
+
+
+def _target_note_kind(target_uid: Optional[str]) -> tuple:
+    """The (type, subtype) of the note a relation edit's item points at, read
+    straight from the note's frontmatter so a stale graph index cannot hide it.
+    Returns ("", "") when the target cannot be found or read."""
+    if not target_uid:
+        return "", ""
+    try:
+        p = _resolve_vault_path(str(target_uid))
+        if not p.exists() or p.is_dir():
+            return "", ""
+        fm, _ = load_frontmatter(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError, FileNotFoundError):
+        return "", ""
+    if not fm:
+        return "", ""
+    return str(fm.get("type") or ""), str(fm.get("subtype") or "")
+
+
+def _field_default(field) -> object:
+    """A valid placeholder for one required field when a node is built or
+    re-typed with no value given. An enum field takes its first listed value;
+    array, boolean and datetime fields take an empty/neutral value. A required
+    string (`source_url`, `subject_uid`) has no sensible placeholder, so it
+    returns None — validation then fails and the edit is left unapplied."""
+    if field.type == "enum":
+        return (field.values or [""])[0]
+    if field.type == "array":
+        return []
+    if field.type == "boolean":
+        return False
+    if field.type == "datetime":
+        return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None     # string
+
+
+def _enum_member(value, valid: set) -> bool:
+    """True when `value` is a member of `valid`; False when it is not, or when it
+    is unhashable (a hand-edited list or dict under an enum field) and cannot be
+    compared."""
+    try:
+        return value in valid
+    except TypeError:
+        return False
+
+
+def _change_type_valid(fm: dict, new_type: str) -> Optional[str]:
+    """Mutate `fm` in place to carry `new_type` with a valid field shape,
+    returning None on success or an error string when it cannot be made valid
+    (an unknown type, or required fields with no sensible default).
+
+    The change drops a `subtype` the new type does not allow — a task's
+    `subtype: chore` does not ride along onto a project, which has no subtype —
+    and fills the new type's required fields. `fm['type']` is only set when the
+    result validates, so a failure leaves the note untouched."""
+    registry = get_registry(_vault_root())
+    type_def = registry.get(new_type)
+    if type_def is None:
+        return f"unknown type {new_type!r}"
+    subtype_field = next(
+        (f for f in type_def.required_fields + type_def.optional_fields if f.name == "subtype"),
+        None,
+    )
+    valid_subtypes = (
+        set(subtype_field.values or [])
+        if subtype_field is not None and subtype_field.type == "enum"
+        else None
+    )
+    if fm.get("subtype") is not None and (
+        valid_subtypes is None or not _enum_member(fm["subtype"], valid_subtypes)
+    ):
+        fm.pop("subtype", None)
+    for field in type_def.required_fields:
+        current = fm.get(field.name)
+        if field.type == "enum":
+            valid = set(field.values or [])
+            if current is None or not _enum_member(current, valid):
+                fm[field.name] = _field_default(field)
+        elif current is None:
+            fm[field.name] = _field_default(field)
+    try:
+        errors = validate_required_fields(type_def, fm, subtype=fm.get("subtype"))
+    except Exception as exc:    # e.g. an unhashable enum value: leave it for the user, not a crash
+        return f"the fields could not be checked: {exc}"
+    if errors:
+        return "; ".join(errors)
+    fm["type"] = new_type
+    return None
+
+
+@_serialized
+def apply_stored_edits() -> dict:
+    """Apply the stored edits `stored_edits()` returns, as ONE commit per edit
+    group, and return ``{"applied": N, "unapplied": [...]}``.
+
+    This is the correct application of the edits the web app stored with
+    ``apply_review_answer(..., store_edit=True)`` — the wrong-link and
+    duplicate-entity bugs the agent hit by applying them by hand are what this
+    fixes:
+
+      * ``{"entity": <name>}`` (relation "Someone else" / "Another <type>"):
+        grouped by normalized name AND by the item's target uid. For each group
+        an existing node of the TARGET's kind (type and subtype) with that name
+        is reused first — even when the kind is ask-first, because linking to an
+        existing node needs no creation. Only when none exists is ONE such node
+        created, and then never one per note and never a hardcoded person: a
+        target whose kind is ask-first (e.g. `project`) or cannot be built
+        safely is NOT created, and the entries are returned under `unapplied`
+        with their review items intact, so the user decides. A name that matches
+        more than one existing node of that kind is likewise returned under
+        `unapplied` rather than picking one and clearing the mark. Every note in
+        the group then has its relation edge whose uid equals the item's uid
+        re-pointed to the resolved node (duplicates dropped), and the review
+        item is resolved. The old target uid edge is never left behind.
+      * ``{"type": X}`` (node "Change type"): the note's `type` is changed to X
+        only when X is a known type and the result can be made valid — an
+        unknown type, or one whose required fields have no sensible default, is
+        returned under `unapplied` with the item intact. On a valid change the
+        note's `subtype` is dropped when the new type does not allow it, and the
+        new type's required fields are filled in.
+      * a plain string (task "Edit"): returned under ``unapplied`` as
+        ``{"uid", "item", "edit", "reason"}`` for the agent to map to the
+        concrete field it names (``due_date``, ``status``, or ``title``) and
+        resolve the review item itself.
+
+    Every ``unapplied`` entry carries a ``reason`` string saying why this tool
+    did not apply it — a string edit that names a field the agent maps and
+    applies, an ask-first or unbuildable target with no existing node to link
+    to, an ambiguous name, or an invalid type change — so the daily skill can
+    report it and keep the item for the user. An existing ask-first node IS
+    linked: only creating one is refused.
+
+    These edits are decisions the user already stored via the review UI, so the
+    call needs no user confirmation: applying them follows the user's stored
+    instruction rather than deciding it.
+    """
+    entity_groups: dict = {}   # (normalized name, target uid) -> {"name", "target_uid", "notes": [...]}
+    type_edits: list = []      # [(entry, new_type), ...]
+    unapplied: list = []
+
+    for entry in stored_edits():
+        edit = entry["item"].get("edit")
+        if isinstance(edit, dict) and "entity" in edit:
+            name = str(edit["entity"])
+            target_uid = str(entry["item"].get("uid") or "")
+            key = (_normalize_entity_name(name), target_uid)
+            group = entity_groups.setdefault(
+                key, {"name": name, "target_uid": target_uid, "notes": []}
+            )
+            group["notes"].append(entry)
+        elif isinstance(edit, dict) and "type" in edit:
+            type_edits.append((entry, str(edit["type"])))
+        elif isinstance(edit, str):
+            unapplied.append({
+                "uid": entry["uid"],
+                "item": entry["item"],
+                "edit": edit,
+                "reason": "a task 'Edit' is a prose edit the agent applies, not this tool",
+            })
+
+    applied = 0
+    entity_uid_cache: dict = {}   # (name, type, subtype) -> uid, so one name never makes two of the same kind
+    created_files: dict = {}      # uid -> (path, bytes) for nodes created this call
+
+    for key in sorted(entity_groups):
+        group = entity_groups[key]
+        name = group["name"]
+        target_uid = group["target_uid"]
+        target_type, target_subtype = _target_note_kind(target_uid)
+        if not target_type:
+            reason = "the target note could not be read, so its kind is unknown"
+            for note in group["notes"]:
+                unapplied.append({
+                    "uid": note["uid"], "item": note["item"], "edit": {"entity": name}, "reason": reason,
+                })
+            continue
+        cache_key = (_normalize_entity_name(name), target_type, target_subtype)
+        entity_uid = entity_uid_cache.get(cache_key)
+        # The rejected target must never be reused: if the cached uid for this
+        # name is the very node this group's user rejected, resolve again
+        # excluding it (which either finds a different node or creates a new one).
+        if entity_uid is None or entity_uid == target_uid:
+            # Search for an existing node FIRST, whatever the kind: an exact
+            # match is a link to a node that already exists, which needs no
+            # creation and so no ask-first permission.
+            try:
+                entity_uid = _existing_entity_uid(name, target_type, target_subtype, exclude_uid=target_uid)
+            except _AmbiguousEntityName:
+                for note in group["notes"]:
+                    unapplied.append({
+                        "uid": note["uid"], "item": note["item"], "edit": {"entity": name},
+                        "reason": "more than one existing node of the target's kind matches the name",
+                    })
+                continue
+            if entity_uid is None:
+                # No existing node to link to: creation is needed, and an
+                # ask-first kind (or one that cannot be built safely) is not
+                # created without asking.
+                if not behavior_rules.save_is_automatic(target_type, target_subtype or None):
+                    for note in group["notes"]:
+                        unapplied.append({
+                            "uid": note["uid"], "item": note["item"], "edit": {"entity": name},
+                            "reason": f"{target_type} is an ask-first kind, so Loci does not create it without asking",
+                        })
+                    continue
+                built = _build_entity_file(name, target_type, target_subtype)
+                if built is None:
+                    for note in group["notes"]:
+                        unapplied.append({
+                            "uid": note["uid"], "item": note["item"], "edit": {"entity": name},
+                            "reason": f"a {target_type} node could not be built from the name "
+                                      "(a required field has no sensible default)",
+                        })
+                    continue
+                entity_uid, entity_path, entity_bytes = built
+                created_files[entity_uid] = (entity_path, entity_bytes)
+            entity_uid_cache[cache_key] = entity_uid
+
+        writes: dict = {}
+        notes: list = []
+        for note in group["notes"]:
+            p = _resolve_vault_path(note["uid"])
+            if not p.exists():
+                raise FileNotFoundError(f"Vault file not found: {p}")
+            fm, body = _read_note(p)
+            _repoint_relations(fm, target_uid, entity_uid)
+            _drop_review_items_from_fm(fm, note["item"])
+            writes[p] = _bump_and_serialize(fm, body)
+            notes.append({"uid": note["uid"], "path": str(p), "linked_to": entity_uid})
+
+        entity_file = created_files.pop(entity_uid, None)   # write it exactly once
+        out = {
+            "entity": name,
+            "entity_uid": entity_uid,
+            "created_entity": entity_file is not None,
+            "note_uids": [n["uid"] for n in notes],
+            "notes": notes,
+        }
+        if entity_file is not None:
+            writes[entity_file[0]] = entity_file[1]
+        _commit_note_writes(writes, f"Apply stored relation edit: link to {name} ({entity_uid})", out)
+        applied += len(notes)
+
+    for entry, new_type in type_edits:
+        p = _resolve_vault_path(entry["uid"])
+        if not p.exists():
+            raise FileNotFoundError(f"Vault file not found: {p}")
+        fm, body = _read_note(p)
+        error = _change_type_valid(fm, new_type)
+        if error is not None:
+            unapplied.append({
+                "uid": entry["uid"], "item": entry["item"], "edit": {"type": new_type}, "reason": error,
+            })
+            continue
+        _drop_review_items_from_fm(fm, entry["item"])
+        out = {"uid": entry["uid"], "path": str(p), "type": new_type}
+        _commit_note_writes({p: _bump_and_serialize(fm, body)}, f"Apply stored type edit on {p.name}", out)
+        applied += 1
+
+    return {"applied": applied, "unapplied": unapplied}
 
 
 def app_version() -> str:

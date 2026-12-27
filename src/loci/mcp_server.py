@@ -34,6 +34,7 @@ import io as _io
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -769,6 +770,164 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     return CallToolResult(content=[TextContent(type="text", text=_review_list_text(result))])
 
 
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@requires_vault
+def daily_summary() -> dict:
+    """
+    The daily run's starting point (read-only). The `loci-daily` skill tells the
+    agent to call this first; it returns everything the daily run works from:
+
+      queued_transcripts  the session-end transcript paths recorded by
+                          `loci hook session-end` — one per finished chat.
+      read_at             the ISO timestamp the queue was read at; pass it back
+                          to `clear_session_queue` as `as_of` so a transcript
+                          recorded again mid-run survives the clear.
+      transcript_notes    {transcript path: note uid} — the conversation note a
+                          previous run already made for each transcript, so a
+                          chat recorded again keeps one note. Record a new
+                          mapping with `record_transcript_note`.
+      last_success        the ISO timestamp of the last successful daily run,
+                          or null when there has been none (record the end of
+                          this run with `record_daily_run`).
+      stored_edits        the notes whose `needs_user_review` items carry an
+                          `edit` field — an edit the user typed in the web app
+                          and stored for the daily run to apply. Each entry is
+                          {uid, path, title, type, subtype, item}; `item` is the
+                          stored item including its `edit` value (a string for a
+                          task "Edit", {"type": ...} for a node "Change type",
+                          {"entity": <name>} for a relation "Someone else").
+                          Apply them with `apply_stored_edits`.
+      review_list         the open review questions (the same shape the
+                          review_list tool returns), grouped.
+
+    This call writes nothing and applies nothing: `queued_transcripts` is
+    read-only here. Apply the work through the existing tools (read_vault,
+    write_vault, patch_vault, apply_review_answer, resolve_review_item,
+    apply_stored_edits), and drain the queue with `clear_session_queue` — only
+    the transcripts you have processed — following the loci-daily skill. Record
+    a successful run with `record_daily_run` when you are done.
+    """
+    return vault.daily_summary()
+
+
+@mcp.tool()
+def record_daily_run(iso: str = None) -> dict:
+    """
+    Record that a daily run finished successfully, so the next run's
+    `daily_summary` can report `last_success`. Call this once, at the end of a
+    run that has applied its transcripts and stored edits.
+
+    The timestamp is local machine state (beside config.yml, like the session
+    queue), not part of the vault, so this tool needs no vault.
+
+    Args:
+        iso: The ISO timestamp to store. Omit it to store the current time
+             (UTC, ISO-8601) now.
+
+    Returns {"last_success": <iso>}.
+    """
+    from loci.tools import session_queue
+
+    timestamp = str(iso).strip() if iso else datetime.now(timezone.utc).isoformat()
+    session_queue.record_success(timestamp)
+    return {"last_success": session_queue.last_success()}
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+def clear_session_queue(paths: list[str], as_of: str = None) -> dict:
+    """
+    Remove only the given transcript paths from the local session queue —
+    the finished-session transcript paths `loci hook session-end` recorded —
+    and return {"cleared": N}, the number of entries removed (0 when none of
+    the paths were queued).
+
+    Pass only the paths you have fully processed into their conversation notes.
+    Pass `as_of` back as the `read_at` timestamp `daily_summary` returned: an
+    entry whose path matches but whose `recorded_at` is later than `as_of` (a
+    transcript recorded again while the run was in flight) is kept, so the next
+    run picks it up. Never clear paths you have not processed; clearing is final
+    for those paths.
+
+    The queue is local machine state (it sits beside config.yml), not part of
+    the vault, and clearing it applies only the paths you already handled, so
+    this tool needs no vault and no confirmation.
+
+    Args:
+        paths: The transcript paths to remove, exactly as daily_summary returned
+               them in queued_transcripts (the ones you have processed).
+        as_of: The `read_at` timestamp from daily_summary; entries recorded at or
+               before it are removed, ones recorded later are kept.
+    """
+    from loci.tools import session_queue
+
+    return {"cleared": session_queue.clear(paths, as_of=as_of)}
+
+
+@mcp.tool()
+def record_transcript_note(path: str, uid: str) -> dict:
+    """
+    Record that the conversation note for a finished chat is the vault node
+    `uid`, so a chat that is recorded again on another day keeps ONE note
+    instead of getting a new one each run. This is the per-computer
+    transcript→note map the daily run reads back in `daily_summary`'s
+    `transcript_notes`.
+
+    The map is local machine state (beside config.yml, like the session queue),
+    not part of the vault, so this tool needs no vault and no confirmation.
+    Call it after you create (or update) the note for a transcript, with the
+    note's uid.
+
+    Args:
+        path: The transcript path, exactly as daily_summary returned it in
+              queued_transcripts.
+        uid:  The uid of the conversation note that holds (or now holds) this
+              transcript's summary.
+    """
+    from loci.tools import session_queue
+
+    session_queue.record_note(path, uid)
+    return {"path": str(path), "uid": str(uid)}
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+@requires_vault
+def apply_stored_edits() -> dict:
+    """
+    Apply the stored edits `daily_summary` returned in `stored_edits` — edits
+    the user typed in the web app and stored for the daily run to apply.
+    Applies them correctly, as ONE commit per edit group:
+
+      * relation "Someone else" ({"entity": name}): reuse the existing node of
+        the TARGET's kind (its type and subtype) with that name — never the node
+        the user rejected — or create ONE such node, never one per note, then
+        re-point each note's relation edge that pointed at the old uid to that
+        node and resolve the review item. An existing ask-first node IS linked:
+        only creating one is refused.
+      * node "Change type" ({"type": X}): patch the note's type to X and
+        resolve the review item.
+      * task "Edit" (a plain string): returned under `unapplied` for you to map
+        to the concrete field it names (due_date, status, or title), patch that
+        field, and resolve the review item yourself.
+
+    Not every edit applies here: an entity edit whose target has no existing
+    node and is ask-first or unbuildable, one whose name matches more than one
+    node, and an invalid type change come back under `unapplied` with their
+    review items intact — keep those (do NOT resolve them) and report them in
+    the daily summary. Each `unapplied` entry carries a `reason` saying why it
+    was not applied; a task "Edit" is the one you apply yourself.
+
+    Returns {"applied": N, "unapplied": [{uid, item, edit, reason}, ...]}.
+
+    The edits are decisions the user already stored via the review UI, so this
+    needs no user_confirmed: applying them is following the user's stored
+    instruction, not deciding it.
+    """
+    try:
+        return vault.apply_stored_edits()
+    except (OSError, ValueError, HistoryError) as e:
+        return {"error": str(e)}
+
+
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def apply_review_answer(
@@ -1381,7 +1540,7 @@ def read_skill(skill: str = "loci-save") -> str:
     """
     Read a Loci skill: the packaged procedure with the user's own additions
     appended. Follow the returned document for the whole interaction.
-    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory
+    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory | loci-daily
 
     Answers without a vault too — the procedure is what tells the model to
     ask for one — but the additions only load once a vault is configured.
@@ -1398,7 +1557,7 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     """
     Write the user's additions to a Loci skill — the "Your additions" section
     read_skill returns, kept in vault/skills/<skill>.md.
-    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory
+    skill: loci-save | loci-query | loci-inbox | loci-ingest-directory | loci-daily
 
     Replaces the whole file unless append=True, so read the current additions
     (the tail of read_skill) before rewriting them. The packaged procedure is

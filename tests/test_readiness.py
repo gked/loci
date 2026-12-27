@@ -405,15 +405,19 @@ def test_set_vault_root_expands_a_tilde(unconfigured, tmp_path, monkeypatch):
 # Which tools are guarded
 # ---------------------------------------------------------------------------
 
-# Tools that reach nothing but the network, the packaged files, or the random
-# number generator. Everything else must refuse until there is a vault.
+# Tools that reach nothing but the network, the packaged files, the local
+# session queue, or the random number generator. Everything else must refuse
+# until there is a vault.
 VAULT_FREE_TOOLS = {
-    "generate_uid",        # random hex, no I/O
-    "fetch_url_metadata",  # network only
-    "read_skill",          # the packaged procedure; the overlay is optional (see below)
-    "set_vault_root",      # the way out; guarding it would lock the door
-    "read_meta",           # guards itself — every key but "config"
-    "begin_batch",         # opens a time window in memory; touches nothing on disk
+    "generate_uid",         # random hex, no I/O
+    "fetch_url_metadata",   # network only
+    "read_skill",           # the packaged procedure; the overlay is optional (see below)
+    "set_vault_root",       # the way out; guarding it would lock the door
+    "read_meta",            # guards itself — every key but "config"
+    "begin_batch",          # opens a time window in memory; touches nothing on disk
+    "clear_session_queue",  # the local session queue beside config.yml, not the vault
+    "record_daily_run",     # the last-success timestamp beside config.yml, not the vault
+    "record_transcript_note",  # the transcript→note map beside config.yml, not the vault
 }
 
 

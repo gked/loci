@@ -5,7 +5,7 @@ Two console scripts ship from this package, deliberately as separate processes:
 
   loci-mcp  (loci.mcp_server:main)   stdio MCP server, spawned and killed by the
                                      MCP client — one per connected client.
-  loci      (loci.http_server:main)  the web app, started by the user and
+  loci      (loci.cli:main)          the web app and CLI, started by the user and
                                      outliving any client. This is the one a
                                      person types; loci-mcp is spawned for them.
 
