@@ -294,10 +294,10 @@ Like `test_review_list_view.py`, this drives `src/loci/mcp_apps/setup.html` and
 `src/loci/mcp_apps/settings.html` in Chromium behind a fake host, handing each a
 real `setup_status` / settings result and forwarding the card's `tools/call` to
 the real server. It needs no vite build or uvicorn. It proves the setup card's
-"Set up" sets the vault and turns automatic saving on by calling
-`set_vault_root` / `update_behavior` directly (not by messaging the model), and
-the settings card's Save writes the policy through `update_behavior` directly,
-with a merged ask-first list and `user_confirmed: true`. There is no "Test Loci"
+"Set up" no longer calls `set_vault_root` / `update_behavior` directly — instead
+it copies a ready-to-send message for the user to paste in the chat — and the
+settings card's Save writes the policy through `update_behavior` directly, with
+a merged ask-first list and `user_confirmed: true`. There is no "Test Loci"
 button.
 
 ### `setup.html`
@@ -317,9 +317,8 @@ button.
 | `sp-vault-confirm-yes`, `sp-vault-confirm-no` | `setup.html` | the confirm and cancel buttons in that prompt |
 | `sp-vault-error` | `setup.html` | the `inspect_vault` error message (`data-state` `error`) |
 | `sp-copy-text`, `sp-copy-done`, `sp-copy-error` | `setup.html` | copies the agent-instructions text; the "copied" confirmation; the copy-failure message |
-| `sp-setup` | `setup.html` | runs the vault and automatic-saving steps directly through `tools/call` |
-| `sp-result` | `setup.html` | the result line: what was done, plus the remaining agent-only items |
-| `sp-result-error`, `sp-result-remaining` | `setup.html` | the tool error inside the result line; the "remaining steps happen in the chat" line |
+| `sp-setup` | `setup.html` | copies a ready-to-send message for the user to paste in the chat |
+| `sp-result` | `setup.html` | the result line: the copy outcome ("Copied — paste it in the chat…" or a failure) |
 | `sp-version`, `sp-refresh-fail` | `setup.html` | the running version; the re-check failure |
 
 ### `settings.html`
