@@ -20,6 +20,7 @@ versa) and renders a removed/unknown type unchecked and disabled.
 import asyncio
 import concurrent.futures
 import json
+import time
 
 import pytest
 import yaml
@@ -122,6 +123,17 @@ def _ui_messages(page):
 
 def _wait_for_messages(page, n):
     page.wait_for_function("window.messages.filter(m => m.method === 'ui/message').length >= %d" % n)
+
+
+def _wait_for_visible_any(view, *testids, timeout_ms=5000):
+    """Wait until at least one of the given testids is visible in the card frame."""
+    locs = [view.locator("[data-testid=%s]" % t) for t in testids]
+    deadline = time.time() + timeout_ms / 1000.0
+    while time.time() < deadline:
+        if any(loc.is_visible() for loc in locs):
+            return
+        time.sleep(0.05)
+    raise AssertionError("none of %s became visible" % (testids,))
 
 
 def _setup_result():
@@ -230,4 +242,74 @@ def test_settings_sends_only_automatic_when_only_that_changed(card, tmp_vault):
     text = messages[0]["content"]["text"]
     assert "automatic_saving: false" in text
     assert "ask_first:" not in text
+    assert card.errors == []
+
+
+def test_setup_card_change_reveals_input_and_note(card, tmp_vault):
+    view = card(setup_html(), _setup_result(), "sp-card")
+
+    # The fixture vault is set, so only the "Change" button shows first.
+    view.locator("[data-testid=sp-vault-change]").click()
+    expect(view.locator("[data-testid=sp-vault-input]")).to_be_visible()
+    expect(view.locator("[data-testid=sp-vault-note]")).to_be_visible()
+    assert card.errors == []
+
+
+def test_setup_vault_input_inspects_and_asks_about_a_non_vault_folder(card, tmp_vault, tmp_path):
+    nonvault = tmp_path / "nonvault"
+    nonvault.mkdir()
+    (nonvault / "file.txt").write_text("x", encoding="utf-8")
+
+    view = card(setup_html(), _setup_result(), "sp-card")
+    view.locator("[data-testid=sp-vault-change]").click()
+    view.locator("[data-testid=sp-vault-input]").fill(str(nonvault))
+
+    kind = view.locator("[data-testid=sp-vault-kind]")
+    expect(kind).to_be_visible()
+    expect(kind).to_have_attribute("data-state", "folder")
+    expect(view.locator("[data-testid=sp-vault-confirm]")).to_be_visible()
+    assert card.errors == []
+
+
+def test_setup_card_copy_shows_a_confirmation_or_error(card, tmp_vault):
+    view = card(setup_html(), _setup_result(), "sp-card")
+
+    view.locator("[data-testid=sp-copy-text]").click()
+    _wait_for_visible_any(view, "sp-copy-done", "sp-copy-error")
+    assert card.errors == []
+
+
+def test_setup_card_rerun_calls_setup_status_again(card, tmp_vault):
+    view = card(setup_html(), _setup_result(), "sp-card")
+
+    view.locator("[data-testid=sp-rerun]").click()
+    card.page.wait_for_function("window.calls.filter(c => c.name === 'setup_status').length >= 1")
+    expect(view.locator("[data-testid=sp-rerun]")).to_be_enabled()
+
+    view.locator("[data-testid=sp-rerun]").click()
+    card.page.wait_for_function("window.calls.filter(c => c.name === 'setup_status').length >= 2")
+    assert card.errors == []
+
+
+def test_setup_card_removed_vault_sends_no_vault_path_line(card, tmp_vault):
+    view = card(setup_html(), _setup_result(), "sp-card")
+
+    view.locator("[data-testid=sp-item-remove][data-id='vault']").click()
+    view.locator("[data-testid=sp-setup]").click()
+    _wait_for_messages(card.page, 1)
+    messages = _ui_messages(card.page)
+    assert len(messages) == 1
+
+    text = messages[0]["content"]["text"]
+    assert "Vault path:" not in text
+    assert card.errors == []
+
+
+def test_settings_save_with_no_changes_sends_no_message(card, tmp_vault):
+    _write_policy(tmp_vault, automatic=True, ask_first=("project",))
+    view = card(settings_html(), _settings_result(), "st-card")
+
+    view.locator("[data-testid=st-save]").click()
+    expect(view.locator("[data-testid=st-sent]")).to_have_text("No changes to save.")
+    assert _ui_messages(card.page) == []
     assert card.errors == []

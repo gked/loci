@@ -1317,6 +1317,20 @@ def test_setup_status_and_settings_are_marked_read_only():
     assert _tools()["settings"].annotations.readOnlyHint is True
 
 
+def test_inspect_vault_is_marked_read_only():
+    assert _tools()["inspect_vault"].annotations.readOnlyHint is True
+
+
+def test_inspect_vault_reports_what_a_folder_is(tmp_path):
+    result = server.inspect_vault(str(tmp_path))
+    assert result == {"exists": True, "had_vault": False, "empty": True}
+
+
+def test_inspect_vault_returns_an_error_for_a_blank_or_relative_path():
+    assert "error" in server.inspect_vault("")
+    assert "error" in server.inspect_vault("relative/vault")
+
+
 def test_with_the_card_off_setup_status_and_settings_carry_no_view_link(card_off):
     assert _tools()["setup_status"].meta is None
     assert _tools()["settings"].meta is None
@@ -1425,7 +1439,9 @@ def test_the_setup_view_has_the_checklist_testids():
     for testid in ("sp-card", "sp-title", "sp-item", "sp-item-mark", "sp-item-label",
                    "sp-item-state", "sp-item-detail", "sp-rerun",
                    "sp-item-remove", "sp-vault-change", "sp-vault-input", "sp-vault-note",
-                   "sp-copy-text", "sp-setup", "sp-test", "sp-sent"):
+                   "sp-vault-kind", "sp-vault-confirm", "sp-vault-confirm-yes",
+                   "sp-vault-confirm-no", "sp-vault-error", "sp-copy-text", "sp-copy-done",
+                   "sp-copy-error", "sp-setup", "sp-test", "sp-sent"):
         assert testid in html, testid
 
 
@@ -1435,6 +1451,20 @@ def test_the_setup_approval_message_tells_the_assistant_to_follow_the_setup_step
     html = setup_html()
     assert "agent-instructions" in html
     assert 'read_meta(file="agent-instructions")' in html
+
+
+def test_the_setup_view_calls_inspect_vault_and_gates_on_confirmation():
+    """The card debounce-inspects the typed path through the read-only inspect_vault
+    tool and refuses to send a non-vault, non-empty folder until it is confirmed."""
+    html = setup_html()
+    assert '"inspect_vault"' in html
+    assert "confirmNeeded" in html
+
+
+def test_the_setup_message_omits_the_vault_line_when_vault_is_removed():
+    """A removed vault item must not leak the path into the approval message."""
+    html = setup_html()
+    assert 'S.removed.has("vault")' in html
 
 
 def test_the_settings_view_has_the_toggle_and_checkbox_testids():
@@ -1457,6 +1487,16 @@ def test_the_settings_view_sends_only_the_fields_the_user_edited():
     assert "automaticEdited" in html
     assert "askFirstEdited" in html
     assert "Apply only the fields given" in html
+
+
+def test_the_settings_view_merges_deltas_over_a_fresh_read():
+    """The card re-reads setup_status on save and applies only the user's deltas over
+    the fresh policy, so an unedited field keeps a concurrent change on disk."""
+    html = settings_html()
+    assert "automaticBase" in html
+    assert "askFirstBase" in html
+    assert "No changes to save." in html
+    assert "setup_status" in html
 
 
 def test_the_settings_view_drops_unknown_ask_first_types_on_save():

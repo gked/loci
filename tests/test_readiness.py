@@ -441,6 +441,7 @@ VAULT_FREE_TOOLS = {
     "fetch_url_metadata",   # network only
     "read_skill",           # the packaged procedure; the overlay is optional (see below)
     "set_vault_root",       # the way out; guarding it would lock the door
+    "inspect_vault",        # reads only the candidate path, never the vault
     "read_meta",            # guards itself — every key but "config"
     "begin_batch",          # opens a time window in memory; touches nothing on disk
     "clear_session_queue",  # the local session queue beside config.yml, not the vault
