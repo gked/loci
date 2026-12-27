@@ -2588,11 +2588,14 @@ def _append_body(base: str, extra: str) -> str:
 def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
     """{path: bytes} for every note whose `relations` reference one of `dup_uids`,
     whose `needs_user_review` item `uid` (or a stored `edit.entity`) references
-    one of `dup_uids`, or whose `subject_uid` or `parent_topic` references one of
-    `dup_uids`, with that uid changed to `target_uid` (relations de-duped by
-    uid+type, review items by their canonical key). Skips the notes in `exclude`
-    (the duplicates being deleted and the target, whose relations and review
-    items are rebuilt by the merge itself)."""
+    one of `dup_uids`, or whose `subject_uid`, `parent_topic`, `author`,
+    `organization`, or `affiliations[].organization` references one of `dup_uids`,
+    with that uid changed to `target_uid` (relations de-duped by uid+type, review
+    items by their canonical key). `author`, `organization` and
+    `affiliations[].organization` are re-pointed only when the value is an 8-hex
+    uid — a plain name is left alone. Skips the notes in `exclude` (the
+    duplicates being deleted and the target, whose relations and review items are
+    rebuilt by the merge itself)."""
     writes: dict = {}
     root = _vault_root()
     for md_file in sorted(root.rglob("*.md")):
@@ -2667,6 +2670,37 @@ def _repoint_inbound(dup_uids: set, target_uid: str, exclude: set) -> dict:
         if parent_topic is not None and str(parent_topic) in dup_uids:
             fm["parent_topic"] = target_uid
             changed = True
+
+        # A few other fields can hold a node uid as well — `author` and
+        # `organization` accept an "entity UID", and each `affiliations` entry's
+        # `organization` accepts a name OR uid. Re-point only a value that is an
+        # 8-hex uid naming a deleted duplicate; a plain name is never touched.
+        # (`assignee`/`participants` are deliberately skipped: the field
+        # dictionary does not clearly say they hold ids.)
+        for key in ("author", "organization"):
+            value = fm.get(key)
+            if value is not None and _UID_RE.fullmatch(str(value)) and str(value) in dup_uids:
+                fm[key] = target_uid
+                changed = True
+
+        affiliations = fm.get("affiliations")
+        if isinstance(affiliations, list):
+            new_affiliations = []
+            for aff in affiliations:
+                if not isinstance(aff, dict):
+                    new_affiliations.append(aff)
+                    continue
+                a = dict(aff)
+                org = a.get("organization")
+                if (
+                    org is not None
+                    and _UID_RE.fullmatch(str(org))
+                    and str(org) in dup_uids
+                ):
+                    a["organization"] = target_uid
+                    changed = True
+                new_affiliations.append(a)
+            fm["affiliations"] = new_affiliations
 
         if changed:
             writes[md_file] = _bump_and_serialize(fm, body)
@@ -2807,10 +2841,10 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
     review items move onto the target; the target's OWN stored `edit.entity`
     naming a deleted duplicate is re-pointed at the target (one already naming
     the target is dropped); every other note's inbound links, review items
-    (including a stored `edit.entity`), `subject_uid` and `parent_topic` that
-    point at a deleted duplicate are re-pointed at the target, and the
-    transcript→note queue entries naming a deleted duplicate are re-pointed at
-    the target too. A merge into an
+    (including a stored `edit.entity`), `subject_uid`, `parent_topic`, `author`,
+    `organization` and `affiliations[].organization` that point at a deleted
+    duplicate are re-pointed at the target, and the transcript→note queue entries
+    naming a deleted duplicate are re-pointed at the target too. A merge into an
     archived target that carries an active duplicate makes the survivor active,
     so the new content is not hidden.
 

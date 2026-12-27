@@ -1736,6 +1736,53 @@ def test_duplicate_merge_drops_a_duplicates_edit_entity_naming_the_target(tmp_va
     assert "edit" not in item
 
 
+def test_duplicate_merge_repoints_author_organization_and_affiliation_uids(tmp_vault):
+    """A note whose `author`, `organization`, and `affiliations[].organization`
+    hold an 8-hex uid naming the deleted duplicate is re-pointed at the target,
+    while plain names in those fields are left alone."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        needs_user_review=[_dup_item(original["uid"], DUP_REASON, "2026-12-17")],
+        allow_duplicate=True,
+    )
+    holder = _save(
+        "Alice",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "author": dup["uid"],
+            "organization": dup["uid"],
+            "affiliations": [
+                {"organization": dup["uid"], "roles": ["Researcher"], "from": 2020, "to": None},
+                {"organization": "Acme Corp", "roles": ["Editor"], "from": 2021, "to": None},
+            ],
+        },
+    )
+    plain = _save(
+        "Bob",
+        type="entity",
+        extra={
+            "subtype": "person",
+            "author": "Jane Writer",
+            "organization": "Plain Org",
+        },
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(holder["uid"])
+    assert fm["author"] == original["uid"]
+    assert fm["organization"] == original["uid"]
+    assert fm["affiliations"][0]["organization"] == original["uid"]
+    assert fm["affiliations"][1]["organization"] == "Acme Corp"
+
+    fm_plain, _ = _frontmatter(plain["uid"])
+    assert fm_plain["author"] == "Jane Writer"
+    assert fm_plain["organization"] == "Plain Org"
+
+
 def test_duplicate_merge_makes_an_archived_target_active(tmp_vault):
     """Merging an active duplicate into an archived target makes the survivor
     active, so the new content is not hidden."""
