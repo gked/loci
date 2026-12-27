@@ -1437,3 +1437,12 @@ def test_the_settings_view_has_the_toggle_and_checkbox_testids():
     # calls update_behavior — the card never calls it directly.
     assert "update_behavior" in html
     assert "user_confirmed=true" in html
+
+
+def test_the_settings_view_drops_unknown_ask_first_types_on_save():
+    """The card filters the saved ask-first list to known types, and renders a
+    removed type unchecked, so update_behavior never receives an unknown name
+    (which would raise and write nothing) — matching the Settings page."""
+    html = settings_html()
+    assert ".filter((name) => known.has(name))" in html
+    assert "option(name, false, true)" in html
