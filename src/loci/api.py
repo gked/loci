@@ -2537,9 +2537,12 @@ def _review_items_list(fm: dict) -> list:
     return []
 
 
-def _other_review_items(fm: dict, item: dict) -> list:
-    """A note's review items EXCEPT the one being resolved (matched by kind + uid
-    + reason, ignoring `added`) — the questions that survive a merge."""
+def _carried_review_items(fm: dict, item: dict) -> list:
+    """The review items a merge carries onto the target: a duplicate's questions
+    EXCEPT the one being resolved (matched by kind+uid+reason, ignoring `added`)
+    and EXCEPT `task`/`node` items — "Merge" is the answer to those questions, so
+    moving them onto the target would leave a "Delete" item that deletes the
+    surviving original. `relation` items (and any other kind) move over."""
     kind = str(item.get("item") or "")
     uid = str(item.get("uid") or "")
     reason = str(item.get("reason") or "")
@@ -2550,6 +2553,7 @@ def _other_review_items(fm: dict, item: dict) -> list:
             and str(candidate.get("uid") or "") == uid
             and str(candidate.get("reason") or "") == reason
         )
+        and str(candidate.get("item") or "") not in ("task", "node")
     ]
 
 
@@ -2827,7 +2831,7 @@ def _merge_duplicates(target_uid, note_uids, paths, items, reason) -> dict:
         merged_body = _append_body(merged_body, body)
         relations.extend(dict(r) for r in _as_list(fm.get("relations")) if isinstance(r, dict))
         references.extend(_as_list(fm.get("references")))
-        review.extend(_other_review_items(fm, items[uid]))
+        review.extend(_carried_review_items(fm, items[uid]))
         tags.extend(tag_hygiene.as_tag_list(fm.get("tags")))
         domains.extend(_as_list(fm.get("domains")))
         aliases.extend(_as_list(fm.get("aliases")))

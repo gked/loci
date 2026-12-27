@@ -810,7 +810,7 @@ def test_duplicate_merge_combines_bodies_and_fields(tmp_vault):
             "aliases": ["dup"],
             "needs_user_review": [
                 _dup_item(original["uid"], DUP_REASON, "2026-12-17"),
-                {"item": "task", "reason": "dup question", "added": "2026-12-02"},
+                _rel_item(jane["uid"], "who is Jane?", "2026-12-02"),
             ],
         },
         allow_duplicate=True,
@@ -843,11 +843,12 @@ def test_duplicate_merge_combines_bodies_and_fields(tmp_vault):
     assert fm["summary"] == "target summary"          # target's non-empty wins
     assert fm["source_url"] == "https://target.example"
     assert fm["has_asset"] == [{"format": "pdf", "locations": [{"scheme": "local", "path": "/target.pdf"}]}]
-    # The duplicate's OTHER review item moved onto the target, next to its own.
+    # The duplicate's OTHER review item (a relation item) moved onto the target,
+    # next to its own; task/node items would be dropped, not moved.
     items = fm["needs_user_review"]
     assert {(i["item"], i["reason"]) for i in items} == {
         ("task", "target question"),
-        ("task", "dup question"),
+        ("relation", "who is Jane?"),
     }
 
 
@@ -1376,6 +1377,35 @@ def test_duplicate_merge_repoints_review_items_and_drops_dangling(tmp_vault):
     # The target keeps only the unrelated item.
     fm, _ = _frontmatter(original["uid"])
     assert {i["uid"] for i in fm["needs_user_review"]} == {"othernote"}
+
+
+def test_duplicate_merge_drops_duplicate_task_and_node_items(tmp_vault):
+    """The duplicate's `task`/`node` review items are dropped, not moved onto the
+    target: "Merge" answers them, and moving them would make "Delete" delete the
+    surviving original. Its `relation` item still moves over."""
+    original = _save("The Original", type="document")
+    dup = _save(
+        "The Duplicate",
+        type="document",
+        extra={
+            "needs_user_review": [
+                _dup_item(original["uid"], DUP_REASON, "2026-12-17"),
+                _task_item("do the thing", "2026-12-02"),
+                _node_item("is this the right type?", "2026-12-03"),
+                _rel_item("othernote", "who is this?", "2026-12-04"),
+            ],
+        },
+        allow_duplicate=True,
+    )
+
+    vault_api.apply_review_answer("duplicate", original["uid"], "Merge", [dup["uid"]], DUP_REASON)
+
+    fm, _ = _frontmatter(original["uid"])
+    items = fm.get("needs_user_review", [])
+    kinds = {i["item"] for i in items}
+    assert "task" not in kinds
+    assert "node" not in kinds
+    assert {i["item"] for i in items} == {"relation"}
 
 
 def test_duplicate_merge_repoints_session_queue_note(tmp_vault):
