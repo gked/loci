@@ -1224,6 +1224,7 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         ("Yes", "Да"),
         ("Remove the link", "Убрать связь"),
         ("Keep both", "Оставить оба"),
+        ("Merge", "Объединить"),
         ("Yes, keep", "Да, оставить"),
         ("Edit", "Изменить"),
         ("Delete", "Удалить"),
@@ -1262,12 +1263,13 @@ def test_the_review_list_view_fills_the_answer_type_from_the_subtype():
     assert "entry.target.type" in html
 
 
-def test_the_review_list_view_offers_only_keep_both_for_duplicates():
-    """"Merge" is deferred: the duplicate question shows only "Keep both", and
-    "Merge" / "Update the existing note" are gone entirely."""
+def test_the_review_list_view_offers_keep_both_and_merge_for_duplicates():
+    """A duplicate question offers "Keep both" and "Merge" (English labels, sent
+    to the API) — "Update the existing note" is gone entirely."""
     html = review_list_html()
     assert "Keep both" in html
-    assert "Merge" not in html
+    assert "Merge" in html
+    assert "Объединить" in html
     assert "Update the existing note" not in html
     assert "HIDDEN_ANSWERS" not in html
 
