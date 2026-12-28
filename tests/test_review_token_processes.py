@@ -74,6 +74,47 @@ def two_servers(tmp_vault, isolated_config):
             server.close()
 
 
+_RACER = """
+import sys
+from loci import review_gate as gate
+print("ready", flush=True)
+token = sys.stdin.readline().strip()
+try:
+    gate.check({"type": "project", "title": "race"}, token)
+    print("won", flush=True)
+except gate.ReviewRequired:
+    print("refused", flush=True)
+for _ in range(40):
+    print(gate.issue(gate.CARD), flush=True)
+"""
+
+
+def test_processes_racing_on_the_store_get_one_winner_and_lose_no_token(tmp_vault, isolated_config, monkeypatch):
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_vault))
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    token = review_gate.issue(review_gate.CARD)
+    racers = [subprocess.Popen([sys.executable, "-c", _RACER], stdin=subprocess.PIPE,
+                               stdout=subprocess.PIPE, text=True, encoding="utf-8") for _ in range(8)]
+    watchdog = threading.Timer(120, lambda: [r.kill() for r in racers])
+    watchdog.start()
+    try:
+        assert [r.stdout.readline().strip() for r in racers] == ["ready"] * 8
+        for racer in racers:                        # all imported: start them together
+            racer.stdin.write(token + "\n")
+            racer.stdin.flush()
+        outputs = [racer.communicate()[0].split() for racer in racers]
+    finally:
+        watchdog.cancel()
+        for racer in racers:
+            racer.kill()
+            racer.wait(timeout=30)
+
+    assert sorted(o[0] for o in outputs) == ["refused"] * 7 + ["won"]
+    issued = [t for o in outputs for t in o[1:]]
+    assert len(issued) == 320
+    assert [t for t in issued if not review_gate.is_valid_card_token(t)] == []
+
+
 def test_a_card_token_from_one_server_saves_once_through_another(two_servers, isolated_config):
     model_side, card_side = two_servers
     proposed = model_side.call("propose_save", NOTE)

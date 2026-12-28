@@ -688,9 +688,22 @@ def test_a_spend_the_file_missed_is_not_reusable_elsewhere(monkeypatch):
     monkeypatch.setattr(gate, "_write", _unwritable)
     gate.consume(token)
     monkeypatch.setattr(gate, "_write", real)
+    # Spent, not merely still reserved: the next write that works drops it from the file.
+    with pytest.raises(gate.ReviewRequired, match="not valid or has expired"):
+        gate.check(GOOD, token)
+    assert gate._key(token) not in gate._read(gate._path())
     _as_another_process(monkeypatch)
     with pytest.raises(gate.ReviewRequired):
         gate.check(GOOD, token)
+
+
+def test_expired_tokens_are_dropped_when_another_is_issued(monkeypatch):
+    monkeypatch.setattr(gate, "TOKEN_TTL_SECONDS", -1)
+    old = gate.issue(gate.CARD)
+    monkeypatch.setattr(gate, "TOKEN_TTL_SECONDS", 60)
+    new = gate.issue(gate.CARD)
+    assert list(gate._read(gate._path())) == [gate._key(new)]
+    assert gate._key(old) != gate._key(new)
 
 
 def test_a_failed_reservation_of_a_stored_token_is_refused_and_leaves_nothing_behind(monkeypatch):
