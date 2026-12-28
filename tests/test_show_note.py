@@ -115,6 +115,8 @@ def test_a_save_says_whether_a_card_can_show_it(tmp_vault, monkeypatch, on):
 @pytest.mark.parametrize("path, words", [
     ("loci-query/SKILL.md", "asks only to open a note or for a link to it, call `loci__show_note(uid=<uid>)`"),
     ("loci-query/SKILL.ru-RU.md", "просит только открыть заметку или дать на неё ссылку, вместо этого вызовите `loci__show_note(uid=<uid>)`"),
+    ("loci-query/SKILL.md", "When they ask for a link, give the result's `url` (or `path`) as well."),
+    ("loci-query/SKILL.ru-RU.md", "Если просят ссылку, дайте также `url` (или `path`) из результата."),
 ])
 def test_the_query_skill_tells_opening_from_reading(path, words):
     assert words in (Path(web_link.__file__).parent / "skills" / path).read_text(encoding="utf-8")
@@ -235,5 +237,24 @@ def test_the_tool_points_at_the_view_under_both_keys_with_its_mime_type(monkeypa
 
 def test_the_docstring_covers_links_and_missing_cards():
     doc = " ".join(mcp_server.show_note.__doc__.split())
-    assert 'give the `url` (or `path`) even when `view` is "shown"' in doc
-    assert "if they say they see no card" in doc
+    assert ('If they asked for a link, give the `url` (or `path`) even when `view` is "shown", '
+            "and do the same if they say they see no card.") in doc
+    assert "returns neither the note's body nor its summary" in doc
+    assert "That includes being asked what a note says." in doc
+    assert "not after a save made on the review card" in doc
+
+
+def test_a_note_without_a_summary_sends_an_empty_one(tmp_vault, monkeypatch):
+    uid = _save()
+    _card(monkeypatch)
+    _rewrite(uid, r"^summary:.*$", "summary:")
+    assert mcp_server.show_note(uid).meta["loci/summary"] == ""
+
+
+@pytest.mark.parametrize("key", ["type", "subtype"])
+def test_surrogates_in_the_type_fields_are_replaced_too(tmp_vault, key):
+    uid = _save()
+    _rewrite(uid, rf"^{key}:.*$", key + r': "\ud800"')
+    result = mcp_server.show_note(uid)
+    result.model_dump_json()
+    assert result.structuredContent[key] == "\ufffd"

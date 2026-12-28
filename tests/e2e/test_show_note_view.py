@@ -138,6 +138,7 @@ def test_an_error_or_a_cancelled_call_says_so(browser, tmp_path, method, params)
 @pytest.mark.parametrize("source", [
     '"# a" + " ".repeat(4000) + "x ##"',          # the old heading pattern: about 9 s
     '"a | b\\n" + " ".repeat(100000) + "x"',       # the old table pattern: about 5 s
+    '"```" + " ".repeat(150000) + "!"',            # the old fence pattern: about 9 s
 ])
 def test_long_runs_of_spaces_do_not_freeze_the_renderer(card, source):
     _, view = card()
@@ -157,6 +158,7 @@ def test_summary_and_type_are_shown_and_survive_a_resend(card):
     summary = view.locator("[data-testid=sn-summary]")
     expect(summary).to_contain_text("Short.")
     assert summary.bounding_box()["height"] <= 91      # a long summary scrolls, the card stays small
+    expect(summary).to_have_css("overflow-y", "auto")
     _deliver(page, {"structuredContent": {"uid": "abcd1234"}})
     expect(view.locator("[data-testid=sn-title]")).to_have_text("abcd1234")    # no title: the uid
     expect(summary).to_contain_text("Short.")
@@ -188,8 +190,18 @@ def test_it_takes_the_hosts_theme_and_ignores_other_senders(card):
 
 
 def test_the_language_of_the_vault_decides_the_labels(card):
-    _, view = card(meta={"loci/language": "ru-RU"})
-    expect(view.locator("[data-testid=sn-view]")).to_have_text("Показать")
+    page, view = card(meta={"loci/language": "ru-RU"})
+    button = view.locator("[data-testid=sn-view]")
+    expect(button).to_have_text("Показать")
+    _deliver(page, {"structuredContent": {"uid": "abcd1234"}, "_meta": {"loci/language": "en"}})
+    expect(button).to_have_text("View")
+
+
+def test_a_note_without_a_summary_shows_no_summary_line(card):
+    _, view = card(meta={"loci/summary": ""})
+    view.locator("[data-testid=sn-view]").click()
+    expect(view.locator("[data-testid=sn-body]")).to_be_visible()
+    expect(view.locator("[data-testid=sn-summary]")).to_be_hidden()
 
 
 def test_a_host_that_reports_a_link_error_shows_the_address(card):

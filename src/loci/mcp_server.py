@@ -946,7 +946,8 @@ def show_note(uid: str, ctx: Context = None) -> CallToolResult:
 
     Call it when the user asks for a link to a note or to open it, and after a
     save whose result has `view_card: true`, if the user asked for that save (not
-    for the conversation note, and not during an inbox or directory batch).
+    for the conversation note, not during an inbox or directory batch, and not
+    after a save made on the review card, which has already shown the note).
 
     With `view: "shown"` the user has a line with the title and a View button, so
     do not paste the note after a save. With `view: "unsupported"` there is no

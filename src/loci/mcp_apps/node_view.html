@@ -266,7 +266,7 @@ function markdown(src, depth = 0) {
     const line = lines[i];
     if (!line.trim()) { i++; continue; }
     let m;
-    if ((m = /^```\s*([\w+-]*)\s*$/.exec(line))) {                      // fenced code
+    if ((m = /^```\s*([\w+-]*)$/.exec(line.trimEnd()))) {                      // fenced code
       const body = []; i++;
       while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++]);
       i++;
