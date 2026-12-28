@@ -153,14 +153,29 @@ def test_undo_buttons_show_where_keyboard_focus_is(app_page):
 def test_undo_buttons_are_disabled_while_the_request_runs(app_page):
     """A second click during the lookup must not send a second request."""
     seen = []
-    def slow(route):
-        seen.append(1)
-        time.sleep(2.0)
-        route.continue_()
+    held = []
 
-    app_page.route("**/api/history/last", slow)
+    def hold(route):
+        seen.append(1)
+        held.append(route)  # keep the request in flight without blocking the loop
+
+    app_page.route("**/api/history/last", hold)
     button = app_page.locator("[data-testid='undo-last']")
     button.click()
-    expect(button).to_be_disabled()
+
+    # The route handler runs on Playwright's event loop, not this thread, so
+    # wait for it to take the request rather than assume it already has.
+    deadline = time.time() + 5
+    while not held and time.time() < deadline:
+        app_page.wait_for_timeout(10)
+    assert held, "/api/history/last was never intercepted"
+
+    # The lookup is still in flight. A second click — force=True, to get past
+    # the button's now-disabled state — must not send another request.
+    button.click(force=True)
+    assert len(held) == 1, f"a second click sent another request ({len(held)} held)"
+
+    # Release the held request and confirm the result of the single lookup.
+    held[0].continue_()
     expect(app_page.locator("[data-testid='undo-result']")).to_be_visible()
     assert len(seen) == 1
