@@ -8,6 +8,7 @@ write_vault directly and the review card never appeared. With the global force o
 whatever the type. These tests pin the setting, the tokens, and what a model and the card
 each see; test_behavior_rules.py covers the per-type rule that decides when the force is off.
 """
+import os
 import asyncio
 import json
 import threading
@@ -369,7 +370,7 @@ def test_spending_or_resetting_ends_a_reservation():
     token = gate.issue(gate.CARD)
     gate.check(GOOD, token)
     gate.consume(token)
-    assert token not in gate._store.inflight
+    assert not gate._store.inflight
     token = gate.issue(gate.CARD)
     gate.check(GOOD, token)
     gate.reset()
@@ -381,7 +382,7 @@ def test_a_written_note_spends_its_token_before_the_reservation_ends(tmp_vault, 
     out = _structured(_call("propose_save", GOOD))
     seen = []
     real_release = gate.release
-    monkeypatch.setattr(gate, "release", lambda t: (seen.append(t in gate._store.tokens), real_release(t)))
+    monkeypatch.setattr(gate, "release", lambda t: (seen.append(gate._key(t) in gate._read(gate._path())), real_release(t)))
     assert not _write(out["draft"], review_token=out["review_token"]).isError
     assert seen == [False]
 
@@ -473,7 +474,8 @@ def test_a_token_is_long_and_unique():
 
 def test_the_windows_last_what_the_docs_say(monkeypatch):
     now = [1000.0]
-    monkeypatch.setattr(gate.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(gate.time, "monotonic", lambda: now[0])     # the batch window
+    monkeypatch.setattr(gate.time, "time", lambda: now[0])          # tokens, shared between processes
     token = gate.issue(gate.CARD)
     gate.begin_batch()
     now[0] += 2 * 3600 - 60
@@ -616,3 +618,146 @@ def test_save_asset_still_takes_media_with_the_gate_on(tmp_vault):
                                                content=base64.b64encode(b"\x89PNG").decode(), is_base64=True,
                                                node_type="asset", subtype="visual")))
     assert out.get("uid")
+
+
+def _as_another_process(monkeypatch):
+    """A second server: the same token file, none of this one's memory."""
+    monkeypatch.setattr(gate, "_store", gate._Store())
+
+
+def test_a_token_is_not_honoured_for_another_vault(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "one"))
+    token = gate.issue(gate.CARD)
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "two"))
+    assert gate.is_valid_card_token(token) is False
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "one"))
+    assert gate.is_valid_card_token(token) is True
+
+
+def test_the_token_file_holds_no_token_and_is_private():
+    token = gate.issue(gate.CARD)
+    assert token not in gate._path().read_text(encoding="utf-8")
+    if os.name == "posix":
+        assert gate._path().stat().st_mode & 0o077 == 0
+
+
+def test_a_reservation_holds_across_processes_and_only_its_owner_ends_it(monkeypatch):
+    token = gate.issue(gate.CARD)
+    first = gate._store
+    gate.check(GOOD, token)
+    _as_another_process(monkeypatch)
+    gate.release(token)                                  # not ours to end
+    with pytest.raises(gate.ReviewRequired, match="in progress"):
+        gate.check(GOOD, token)
+    monkeypatch.setattr(gate, "_store", first)
+    gate.release(token)
+    _as_another_process(monkeypatch)
+    gate.check(GOOD, token)
+
+
+def test_a_reservation_left_by_a_dead_process_is_never_handed_on(monkeypatch):
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    _as_another_process(monkeypatch)
+    later = gate.time.time() + 3600
+    monkeypatch.setattr(gate.time, "time", lambda: later)
+    with pytest.raises(gate.ReviewRequired, match="in progress"):
+        gate.check(GOOD, token)
+
+
+def _unwritable(*_):
+    raise PermissionError("read-only")
+
+
+def test_a_release_the_file_missed_is_recorded_later(monkeypatch):
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    real = gate._write
+    monkeypatch.setattr(gate, "_write", _unwritable)
+    gate.release(token)
+    monkeypatch.setattr(gate, "_write", real)
+    gate.check(GOOD, token)
+
+
+def test_a_spend_the_file_missed_is_not_reusable_elsewhere(monkeypatch):
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    real = gate._write
+    monkeypatch.setattr(gate, "_write", _unwritable)
+    gate.consume(token)
+    monkeypatch.setattr(gate, "_write", real)
+    # Spent, not merely still reserved: the next write that works drops it from the file.
+    with pytest.raises(gate.ReviewRequired, match="not valid or has expired"):
+        gate.check(GOOD, token)
+    assert gate._key(token) not in gate._read(gate._path())
+    _as_another_process(monkeypatch)
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+
+
+def test_expired_tokens_are_dropped_when_another_is_issued(monkeypatch):
+    monkeypatch.setattr(gate, "TOKEN_TTL_SECONDS", -1)
+    old = gate.issue(gate.CARD)
+    monkeypatch.setattr(gate, "TOKEN_TTL_SECONDS", 60)
+    new = gate.issue(gate.CARD)
+    assert list(gate._read(gate._path())) == [gate._key(new)]
+    assert gate._key(old) != gate._key(new)
+
+
+def test_a_failed_reservation_of_a_stored_token_is_refused_and_leaves_nothing_behind(monkeypatch):
+    token = gate.issue(gate.CARD)
+    monkeypatch.setattr(gate, "_write", _unwritable)
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+    assert not gate._store.inflight
+
+
+def test_the_vault_changing_during_a_save_still_spends_the_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "one"))
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "two"))
+    gate.consume(token)
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "one"))
+    assert gate.is_valid_card_token(token) is False
+
+
+@pytest.mark.parametrize("content", [b"not json", b"[1]", b"\xff\xfe", b'{"a":1}', b'{"a":{}}', b"[" * 100000])
+def test_a_damaged_token_file_refuses_old_tokens_and_takes_new_ones(content):
+    token = gate.issue(gate.CARD)
+    gate._path().write_bytes(content)
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+    gate.check(GOOD, gate.issue(gate.CARD))
+
+
+def test_an_unwritable_store_still_works_once_in_this_process(monkeypatch):
+    def refuse(*_):
+        raise PermissionError("read-only")
+    monkeypatch.setattr(gate, "_write", refuse)
+    token = gate.issue(gate.CARD)
+    gate.check(GOOD, token)
+    gate.consume(token)
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+
+
+def test_a_token_stays_spent_when_the_file_cannot_be_updated(monkeypatch):
+    token = gate.issue(gate.CARD)                        # in the file
+    gate.check(GOOD, token)
+    real = gate._write
+    monkeypatch.setattr(gate, "_write", lambda *_: (_ for _ in ()).throw(PermissionError("read-only")))
+    gate.consume(token)
+    monkeypatch.setattr(gate, "_write", real)
+    with pytest.raises(gate.ReviewRequired):
+        gate.check(GOOD, token)
+
+
+def test_a_refused_save_says_in_the_server_log_whether_a_token_arrived(capsys):
+    for token, word in ((None, "missing"), ("bogus", "not known")):
+        with pytest.raises(gate.ReviewRequired):
+            gate.check(GOOD, token)
+        err = capsys.readouterr().err
+        assert f"review_token {word}" in err and "bogus" not in err
