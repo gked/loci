@@ -100,6 +100,12 @@ def test_write_vault_returns_the_link(tmp_vault, monkeypatch):
     assert result["url"].endswith(f"/#/node/{result['uid']}")
 
 
+def test_no_link_for_a_remote_client(tmp_vault, monkeypatch):
+    monkeypatch.setattr(web_link, "_ui_info", lambda port: {"vault_root": str(tmp_vault), "ui": True})
+    monkeypatch.setenv("LOCI_TRANSPORT", "sse")
+    assert "url" not in _save()
+
+
 def test_write_vault_omits_the_link_without_a_server(tmp_vault):
     assert "url" not in _save()
 

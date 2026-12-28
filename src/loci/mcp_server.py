@@ -333,7 +333,13 @@ _AUTOMATIC_SAVING_NOTICE = (
 
 
 def _with_url(result):
-    """Add the note's web app address to a tool result that names a node."""
+    """Add the note's web app address to a tool result that names a node.
+
+    Never over SSE: that client may be on another computer, where a 127.0.0.1
+    address is dead or opens someone else's Loci.
+    """
+    if os.environ.get("LOCI_TRANSPORT", "").lower() == "sse":
+        return result
     if isinstance(result, dict) and result.get("uid") and not result.get("error"):
         url = vault.node_url(result["uid"])
         if url:

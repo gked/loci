@@ -76,6 +76,15 @@ def test_other_hashes_are_left_alone(app_page, base_url):
     expect(app_page).to_have_url(f"{base_url}/#x")
 
 
+def test_back_to_a_screen_with_a_foreign_hash_leaves_the_note(app_page, base_url):
+    app_page.goto("about:blank")
+    app_page.goto(f"{base_url}/#x")
+    app_page.locator(ROW).click()
+    expect(app_page.locator(DETAIL)).to_be_visible()
+    app_page.go_back()
+    expect(app_page.locator(ROW)).to_be_visible()
+
+
 def test_browser_back_returns_to_the_screen_the_note_came_from(app_page):
     app_page.keyboard.press("g")
     expect(app_page.get_by_text(GRAPH_TITLE)).to_be_visible()

@@ -104,14 +104,13 @@ export default function App() {
         setSelectedUid(uid);
         setSection("node");
         setCmdOpen(false);
+      } else if (window.history.state?.section) {
+        // One of our screens, whatever hash its address happens to carry.
+        setSection(window.history.state.section);
+        setActiveChild(window.history.state.child ?? null);
+        setCmdOpen(false);
       } else if (!window.location.hash) {
-        const saved = window.history.state;
-        if (saved?.section) {
-          setSection(saved.section);
-          setActiveChild(saved.child ?? null);
-        } else {
-          setSection(s => s === "node" ? "all" : s);
-        }
+        setSection(s => s === "node" ? "all" : s);
         setCmdOpen(false);
       }
     };
