@@ -1315,7 +1315,7 @@ def test_the_re_check_after_an_edit_reuses_the_cards_token(card, page):
 
 
 def test_a_save_the_server_refuses_for_review_is_shown_to_the_user(card, tmp_vault, page):
-    """A server that restarted has forgotten the token: the card says so rather than hanging."""
+    """The server no longer knows the token (spent, expired, evicted): the card says so rather than hanging."""
     view = card()
     review_gate.reset()
     view.locator("[data-testid=nv-save]").click()
@@ -1357,3 +1357,12 @@ def test_a_re_check_that_mints_a_new_token_hands_it_to_the_card(card, tmp_vault,
     _settled(page)
     view.locator("[data-testid=nv-save]").click()
     expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+
+
+def test_save_works_when_another_server_process_handles_it(card, tmp_vault, page, monkeypatch):
+    """Claude Desktop runs two loci-mcp: the card's Save can reach one that did not issue its token."""
+    view = card()
+    monkeypatch.setattr(review_gate, "_store", review_gate._Store())   # nothing left in memory
+    view.locator("[data-testid=nv-save]").click()
+    expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
+    assert len(_nodes(tmp_vault, DRAFT["title"])) == 1
