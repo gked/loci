@@ -53,7 +53,8 @@ review, `auto` shows it to a client that declares MCP Apps support. `off` is als
 user moves one client whose declaration is wrong (it declares the card and does not show
 it) to chat: LOCI_REVIEW_CARD=off in that client's own MCP entry. loci-mcp reads it once at
 start-up to decide whether propose_save links the card at all (mcp_server's
-apply_review_card_setting), and again on every call.
+apply_review_card_setting), and again on every call. The same setting turns the other
+cards on and off, the View card of show_note among them.
 """
 
 from __future__ import annotations

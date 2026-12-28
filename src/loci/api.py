@@ -75,6 +75,11 @@ def _vault_root() -> Path:
     return Path(config["vault_root"]).expanduser()
 
 
+def node_path(uid: str) -> Path:
+    """The file a node uid resolves to."""
+    return _resolve_vault_path(uid)
+
+
 def node_url(uid: str) -> str | None:
     """The web app's address for a node, or None when no server can open it."""
     return web_link.node_url(uid, _vault_root())

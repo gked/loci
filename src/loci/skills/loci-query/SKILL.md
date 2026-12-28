@@ -35,6 +35,7 @@ Identify which mode fits the user's request, then follow that workflow.
 ### Reading node content
 
 For a node you need to inspect, call `loci__read_vault_context(path=<uid>, max_tokens=4000)`.
+To answer from a note, read it this way. When the user asks only to open a note or for a link to it, call `loci__show_note(uid=<uid>)` instead; it returns neither the body nor the summary. When they ask for a link, give the result's `url` (or `path`) as well.
 
 - If `mode="full"`, use its `content` as the node text.
 - If `mode="outline"`, use its title, summary, heading paths, excerpts, and estimated sizes to choose only relevant chunks. Fetch each chosen chunk with `loci__read_vault_chunk(path=<uid>, chunk_id=<id>, outline_hash=<hash>, max_tokens=<same limit>)` — **pass the same `max_tokens` the outline used**: the hash covers the budget, so a different one is refused rather than answered with the wrong section.

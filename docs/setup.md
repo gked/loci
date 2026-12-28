@@ -385,8 +385,11 @@ that changes only that client. (`review_card: off` in `config.yml` moves every c
 Claude Desktop included, to the chat review at once; restart the agent to stop the card
 being drawn at all. Until then a card may still appear and say to confirm in the chat.) The agent shows
 the draft in chat, and the save still needs the token from `propose_save`.
+The same setting turns off the View card; the agent then gives a link or the file path.
 
 ## Review card (experimental)
+
+The same key also turns on the [View card](usage.md#links-to-a-note) for saved notes.
 
 An optional `review_card` key in `config.yml` (or the environment variable
 `LOCI_REVIEW_CARD`, which wins) takes `off` (the default) or `auto`. With `auto`,

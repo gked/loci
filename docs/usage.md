@@ -338,6 +338,8 @@ The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `sr
 
 Every note has an address, `http://127.0.0.1:8765/#/node/<uid>`. While `loci` is running on this computer and serving the same vault, saving or updating a note returns that address and the agent offers it as a **View note** link. When a save is refused as a duplicate, the link opens the existing note. The server needs the web UI: an installed Loci, or a bundle built into `src/loci/static/`; the vite servers of `make run` and `make dev` do not count. If you start `loci` on another port, set `LOCI_UI_PORT` to the same number in the `env` of your agent's Loci MCP entry.
 
+With the cards turned on (`review_card: auto` in `config.yml`, experimental), an agent that can render them, such as Claude Desktop, can also show one line with the note's title and a **View** button after a save you asked for (not for the conversation note, inbox and directory batches, or a save made on the review card), or when you ask to open a note. **View** opens the note inside the chat, cut at 20,000 characters; **Open in Loci** opens it in the web app, while that is running.
+
 ### Vault index
 
 Everything in the vault, filterable by type along the top and by tag down the left rail. Each row carries its type dot, tags, uid, and last-updated date.

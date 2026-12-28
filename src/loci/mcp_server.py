@@ -33,6 +33,7 @@ import functools
 import io as _io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,15 +50,18 @@ from loci.mcp_apps import (
     REVIEW_LIST_URI,
     SETTINGS_URI,
     SETUP_URI,
+    SHOW_NOTE_URI,
     UI_EXTENSION,
     UI_MIME,
     node_view_html,
     review_list_html,
     settings_html,
     setup_html,
+    show_note_html,
 )
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
+from loci.tools.frontmatter import load_frontmatter
 from loci.tools import notice_state
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
@@ -347,6 +351,14 @@ def _with_url(result):
     return result
 
 
+def _offer_card(result, ctx):
+    """Mark a save result whose note this client can show on the View card."""
+    if (isinstance(result, dict) and result.get("uid") and not result.get("error")
+            and not result.get("duplicate") and _client_supports_apps(ctx)):
+        result["view_card"] = True
+    return result
+
+
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def write_vault(
@@ -382,7 +394,8 @@ def write_vault(
     url (a link that opens the note in the Loci web app; present only while
     that app is running on this computer with the same vault; on a duplicate
     refusal it opens the existing node; when present, give it to the user as a
-    [View note](url) link, and never construct one) and
+    [View note](url) link, and never construct one), view_card (true when this
+    client can show the note with show_note) and
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
@@ -460,7 +473,7 @@ def write_vault(
         # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
         # there is no moment where a written note's token is valid and unreserved.
         review_gate.release(review_token)
-    return _with_url(result)
+    return _offer_card(_with_url(result), ctx)
 
 
 # Clients that declare the MCP Apps extension but do not render the card in every
@@ -900,6 +913,91 @@ _SETUP_RESOURCE = mcp._resource_manager._resources[SETUP_URI]
 _SETTINGS_RESOURCE = mcp._resource_manager._resources[SETTINGS_URI]
 
 
+_SHOW_NOTE_UI_META = {"ui": {"resourceUri": SHOW_NOTE_URI}, "ui/resourceUri": SHOW_NOTE_URI}
+_SHOW_NOTE_BODY_MAX = 20000
+
+
+@mcp.resource(
+    SHOW_NOTE_URI,
+    name="Note",
+    description="One line with a note's title and a View button that opens it.",
+    mime_type=UI_MIME,
+)
+def show_note_view() -> str:
+    return show_note_html()
+
+
+_SHOW_NOTE_RESOURCE = mcp._resource_manager._resources[SHOW_NOTE_URI]
+
+
+def _card_text(value) -> str:
+    """A frontmatter value as text the protocol can carry. YAML escapes can spell lone
+    surrogates, and one of those in a result ends the server process."""
+    return str(value).encode("utf-16", "surrogatepass").decode("utf-16", "replace")[:1000]
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@requires_vault
+def show_note(uid: str, ctx: Context = None) -> CallToolResult:
+    """
+    Offer a way to open a saved note: a View button or a link. Read-only, and it
+    returns neither the note's body nor its summary: to read, quote, explain or
+    summarise a note, use read_vault. That includes being asked what a note says.
+
+    Call it when the user asks for a link to a note or to open it, and after a
+    save whose result has `view_card: true`, if the user asked for that save (not
+    for the conversation note, not during an inbox or directory batch, and not
+    after a save made on the review card, which has already shown the note).
+
+    With `view: "shown"` the user has a line with the title and a View button, so
+    do not paste the note after a save. With `view: "unsupported"` there is no
+    card: give the `url` as a [View note](url) link, never construct one, or
+    without a `url` give the `path`; if they asked to see the content, show it
+    with read_vault. If they asked for a link, give the `url` (or `path`) even
+    when `view` is "shown", and do the same if they say they see no card.
+
+    Args:
+        uid: the note's 8-character hex uid.
+    """
+    out: dict = {}
+    body = ""
+    try:
+        if not re.fullmatch(r"[0-9a-f]{8}", uid):
+            raise FileNotFoundError(uid)
+        # The node file itself: vault.get would append an asset's content and path.
+        path = vault.node_path(uid)
+        fm, body = load_frontmatter(path.read_text(encoding="utf-8"))
+        if fm is None:
+            raise FileNotFoundError(uid)
+        out = {"uid": uid, "path": str(path)}
+        for key in ("title", "type", "subtype"):
+            if fm.get(key):
+                out[key] = _card_text(fm[key])
+    except (OSError, ValueError):
+        out = {"error": f"No note with uid {uid!r} could be read."}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(out))], structuredContent=out,
+        )
+    out = _with_url(out)
+    meta = None
+    if _client_supports_apps(ctx):
+        out["view"] = "shown"
+        # The note's text goes to the card only, not into the model's context.
+        meta = {
+            "loci/body": body.strip()[:_SHOW_NOTE_BODY_MAX],
+            "loci/summary": _card_text(fm.get("summary") or ""),
+            "loci/truncated": len(body.strip()) > _SHOW_NOTE_BODY_MAX,
+            "loci/language": get_language(),
+        }
+    else:
+        out["view"] = "unsupported"
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+        structuredContent=out,
+        _meta=meta,
+    )
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def setup_status(ctx: Context = None) -> CallToolResult:
     """
@@ -1241,7 +1339,8 @@ def apply_review_card_setting() -> bool:
     """
     Turn the MCP Apps cards on or off for this server from `review_gate.card_allowed()`,
     and return the result. On, propose_save links the node view, review_list the
-    review-list view, setup_status the setup view and settings the settings view,
+    review-list view, setup_status the setup view, settings the settings view and
+    show_note the View card,
     and a client that renders MCP Apps gets the card; off, the links are gone and
     every client gets the chat flow, and the views are not listed as resources.
 
@@ -1267,8 +1366,12 @@ def apply_review_card_setting() -> bool:
     mcp._tool_manager.get_tool("settings").meta = (
         {**_SETTINGS_UI_META, "ui": dict(_SETTINGS_UI_META["ui"])} if _review_card_on else None
     )
+    mcp._tool_manager.get_tool("show_note").meta = (
+        {**_SHOW_NOTE_UI_META, "ui": dict(_SHOW_NOTE_UI_META["ui"])} if _review_card_on else None
+    )
     resources = mcp._resource_manager._resources
     if _review_card_on:
+        resources[SHOW_NOTE_URI] = _SHOW_NOTE_RESOURCE
         resources[NODE_VIEW_URI] = _NODE_VIEW_RESOURCE
         resources[REVIEW_LIST_URI] = _REVIEW_LIST_RESOURCE
         resources[SETUP_URI] = _SETUP_RESOURCE
@@ -1278,6 +1381,7 @@ def apply_review_card_setting() -> bool:
         resources.pop(REVIEW_LIST_URI, None)
         resources.pop(SETUP_URI, None)
         resources.pop(SETTINGS_URI, None)
+        resources.pop(SHOW_NOTE_URI, None)
     return _review_card_on
 
 
@@ -2206,7 +2310,8 @@ def save_asset(
     plus tag_warnings when a tag names a project/entity/topic or repeats the
     node's own type or subtype — the same warning write_vault returns — and url,
     the node's address in the web app, while it is running with this vault; give
-    it to the user as a [View note](url) link, never construct one.
+    it to the user as a [View note](url) link, never construct one. view_card
+    is true when this client can show the note with show_note.
 
     Checks for duplicates itself, on a title or source_url match (the
     title-or-url check) — unlike write_vault, which refuses only on an
@@ -2305,7 +2410,7 @@ def save_asset(
             if not notice_state.is_shown(app, version):
                 notice_state.mark_shown(app, version)
                 return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
-        return _with_url(vault.save_asset(
+        return _offer_card(_with_url(vault.save_asset(
             content=content_bytes,
             source_path=source_path_arg,
             format=format,
@@ -2321,7 +2426,7 @@ def save_asset(
             published_at=published_at,
             language=language,
             allow_duplicate=allow_duplicate,
-        ))
+        )), ctx)
     except Exception as e:
         return {"error": str(e)}
 
