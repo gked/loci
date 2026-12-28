@@ -273,7 +273,9 @@ Like `test_save_review_view.py`, this drives `src/loci/mcp_apps/review_list.html
 in Chromium behind a fake host, but hands it a real `review_list` result and
 forwards the card's `tools/call` to the real server. It needs no vite build or
 uvicorn. It proves the relation "Another <type>" answer lists candidate names
-(same-type nodes) rather than only a text box.
+(same-type nodes) rather than only a text box, a simple answer is applied through
+`apply_review_answer` (not `ui/message`), and an edit answer is copied to the
+clipboard for the assistant.
 
 | Testid | Where | Extra attributes |
 |---|---|---|
@@ -286,7 +288,7 @@ uvicorn. It proves the relation "Another <type>" answer lists candidate names
 | `rl-no-candidates` | `review_list.html` | shown when no same-type node matches |
 | `rl-someone-else` | `review_list.html` | arms the free-form box for a brand-new node |
 | `rl-freeform-input`, `rl-freeform-submit`, `rl-freeform-hint` | `review_list.html` | the free-form text box for "Edit"/"Change type"/"Someone else" |
-| `rl-sent` | `review_list.html` | the sent/failed status line |
+| `rl-sent` | `review_list.html` | the outcome line: "Resolved" for an applied answer, "Copied — …" for a copied edit, or the failure text |
 
 ## `test_setup_settings_view.py` — the setup and settings cards
 

@@ -2,7 +2,9 @@
 tests/e2e/test_review_list_view.py
 The review-list card (`src/loci/mcp_apps/review_list.html`) in Chromium, behind a
 fake host. A relation "Another <type>" answer must list the candidate names
-(same-type nodes) rather than only a text box.
+(same-type nodes) rather than only a text box; a simple answer must be applied
+through `apply_review_answer` (not `ui/message`, which a Desktop host ignores);
+an edit answer must be copied to the clipboard for the assistant instead.
 
 The card is an MCP App: it runs in a host's sandboxed iframe and talks to the
 server through the host. This file is that host, in a few lines of JS: it answers
@@ -40,7 +42,7 @@ def _call_server(name, args):
 
 
 HOST_PAGE = """<!doctype html><meta charset=utf-8>
-<body style="margin:0;background:#262624"><iframe id="v" sandbox="allow-scripts" csp="__CSP__"
+<body style="margin:0;background:#262624"><iframe id="v" sandbox="allow-scripts allow-same-origin" csp="__CSP__"
   style="width:760px;border:0;display:block;height:120px"></iframe>
 <script>
 const VIEW = __VIEW__, RESULT = __RESULT__;
@@ -87,8 +89,12 @@ def page(browser):
 
 
 @pytest.fixture
-def card(page, tmp_vault):
-    """Open the review card on a seeded relation question and return the frame."""
+def card(page, tmp_vault, tmp_path):
+    """Open the review card on a seeded review result and return the frame.
+
+    The host is served from a `file://` URL rather than `set_content`'s
+    `about:blank`, so the page is a secure context and `navigator.clipboard` is
+    available — the edit-answer tests read back what the card copied."""
     errors = []
     page.on("pageerror", lambda e: errors.append(str(e)))
     page.on("console", lambda m: m.type == "error" and errors.append(m.text))
@@ -99,13 +105,33 @@ def card(page, tmp_vault):
         html = (HOST_PAGE.replace("__CSP__", csp)
                 .replace("__VIEW__", _js(review_list_html()))
                 .replace("__RESULT__", _js(result)))
-        page.set_content(html)
+        host_path = tmp_path / "host.html"
+        host_path.write_text(html, encoding="utf-8")
+        page.goto(host_path.as_uri())
         view = page.frame_locator("#v")
         expect(view.locator("[data-testid=rl-card]")).to_be_visible()
         return view
 
     open_card.errors = errors
+    open_card.page = page
     return open_card
+
+
+def _ui_messages(page):
+    return page.evaluate("window.messages.filter(m => m.method === 'ui/message')")
+
+
+def _calls(page, name):
+    return page.evaluate("window.calls.filter(c => c.name === %s)" % json.dumps(name))
+
+
+def _wait_for_call(page, name, n=1):
+    page.wait_for_function(
+        "window.calls.filter(c => c.name === %s).length >= %d" % (json.dumps(name), n))
+
+
+def _clipboard_text(page):
+    return page.evaluate("navigator.clipboard.readText()")
 
 
 def _seed(tmp_vault):
@@ -124,6 +150,22 @@ def _seed(tmp_vault):
         },
     )
     return matt, matt_smith, note
+
+
+def _seed_task(tmp_vault):
+    """A task question ("user said 'maybe'") whose "Edit" answer opens the free-form box."""
+    note = api.save(
+        type="task",
+        title="Send the plan",
+        body="b",
+        relations=[],
+        extra_fields={
+            "status": "todo",
+            "subtype": "chore",
+            "needs_user_review": [{"item": "task", "reason": "user said 'maybe'", "added": "2026-12-19"}],
+        },
+    )
+    return note
 
 
 def _review_result():
@@ -151,4 +193,49 @@ def test_another_type_lists_candidate_names_not_just_a_text_box(card, tmp_vault)
     expect(candidates.nth(0)).to_have_attribute("data-uid", matt_smith["uid"])
     expect(view.locator("[data-testid='rl-someone-else']")).to_be_visible()
     # The candidates came through apply_review_answer (the MCP tool), not a text box.
+    assert card.errors == []
+
+
+def test_simple_answer_applies_directly_without_messaging_the_model(card, tmp_vault):
+    matt, matt_smith, note = _seed(tmp_vault)
+    view = card(_review_result())
+
+    view.locator("[data-testid='rl-answer'][data-answer='Yes']").click()
+    _wait_for_call(card.page, "apply_review_answer")
+
+    args = _calls(card.page, "apply_review_answer")[0]["arguments"]
+    assert args["user_confirmed"] is True
+    assert args["answer"] == "Yes"
+    assert args["kind"] == "relation"
+    assert args["target_uid"] == matt["uid"]
+    assert args["note_uids"] == [note["uid"]]
+    assert args["reason"] == "only first name 'Matt'"
+    assert "extra" not in args
+    # The card applied the answer through tools/call; no ui/message reached the model.
+    assert _ui_messages(card.page) == []
+    expect(view.locator("[data-testid=rl-sent]")).to_have_text("Resolved")
+    assert card.errors == []
+
+
+def test_edit_answer_copies_to_clipboard_instead_of_messaging_the_model(card, tmp_vault):
+    _seed_task(tmp_vault)
+    card.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    view = card(_review_result())
+
+    view.locator("[data-testid='rl-answer'][data-answer='Edit']").click()
+    view.locator("[data-testid='rl-freeform-input']").fill("make it clearer")
+    view.locator("[data-testid='rl-freeform-submit']").click()
+
+    expect(view.locator("[data-testid=rl-sent]")).to_contain_text(
+        "Copied — paste it in the chat and press Enter.")
+    text = _clipboard_text(card.page)
+    assert "A review-card answer arrived" in text
+    assert "make it clearer" in text
+    assert 'kind: "task"' in text
+    assert "Apply the answer once with apply_review_answer" in text
+    # The edit needs the assistant's reasoning: it is copied, not applied by the card.
+    assert _calls(card.page, "apply_review_answer") == []
+    assert _ui_messages(card.page) == []
+    # The entry stays armed (not disabled) so the user can retry.
+    expect(view.locator("[data-testid='rl-freeform-submit']")).to_be_enabled()
     assert card.errors == []
