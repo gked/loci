@@ -1088,4 +1088,4 @@ def test_loci_daily_skill_do_not_save_chat_rule():
 def test_meta_version_is_24():
     from loci.tools.vault_init import META_VERSION
 
-    assert META_VERSION == 24
+    assert META_VERSION == 25

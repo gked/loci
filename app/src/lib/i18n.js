@@ -91,6 +91,7 @@ const ru = {
 
   // Node
   "vacuum · empty": "vacuum · пусто",
+  "This note is not in the vault.": "Этой заметки нет в хранилище.",
   "Select a locus from the vault.": "Выберите locus из хранилища.",
   "traverse": "обход",
   "{n}w": "{n} сл.",

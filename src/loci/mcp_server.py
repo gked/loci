@@ -332,6 +332,21 @@ _AUTOMATIC_SAVING_NOTICE = (
 )
 
 
+def _with_url(result):
+    """Add the note's web app address to a tool result that names a node.
+
+    Never over SSE: that client may be on another computer, where a 127.0.0.1
+    address is dead or opens someone else's Loci.
+    """
+    if os.environ.get("LOCI_TRANSPORT", "").lower() == "sse":
+        return result
+    if isinstance(result, dict) and result.get("uid") and not result.get("error"):
+        url = vault.node_url(result["uid"])
+        if url:
+            result["url"] = url
+    return result
+
+
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def write_vault(
@@ -364,6 +379,10 @@ def write_vault(
     and not for a save carrying a review_token, for an ask-first type, or for a batch save.
 
     Returns {uid, path, type, title}, plus
+    url (a link that opens the note in the Loci web app; present only while
+    that app is running on this computer with the same vault; on a duplicate
+    refusal it opens the existing node; when present, give it to the user as a
+    [View note](url) link, and never construct one) and
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
@@ -441,7 +460,7 @@ def write_vault(
         # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
         # there is no moment where a written note's token is valid and unreserved.
         review_gate.release(review_token)
-    return result
+    return _with_url(result)
 
 
 # Clients that declare the MCP Apps extension but do not render the card in every
@@ -1319,7 +1338,9 @@ def patch_vault(path: str, updates: dict, body: str = None) -> dict:
         body: If provided, replaces the full body text. Always pass new body
               text here, never inside updates. Pass "" to clear it.
 
-    Returns {uid, path, type, title, ...}, plus tag_warnings when a tag names a
+    Returns {uid, path, type, title, ...}, plus url (the node's address in the web
+    app, while it is running with this vault; give it to the user as a
+    [View note](url) link, never construct one) and tag_warnings when a tag names a
     project/entity/topic (belongs as a relation) or repeats the node's own type
     or subtype. The patch has already happened; surface the warning and offer the fix.
     Other warnings, all of which also arrive after the write: relation_warnings
@@ -1329,7 +1350,7 @@ def patch_vault(path: str, updates: dict, body: str = None) -> dict:
     checks the whole node).
     """
     try:
-        return vault.patch(path, updates, body)
+        return _with_url(vault.patch(path, updates, body))
     except (FileNotFoundError, ValueError, HistoryError) as e:
         return {"error": str(e)}
 
@@ -2183,7 +2204,9 @@ def save_asset(
     Save a new binary/rich-file asset with its vault proxy node.
     Executes the full crash-safe write sequence. Returns {uid, asset_path, vault_path},
     plus tag_warnings when a tag names a project/entity/topic or repeats the
-    node's own type or subtype — the same warning write_vault returns.
+    node's own type or subtype — the same warning write_vault returns — and url,
+    the node's address in the web app, while it is running with this vault; give
+    it to the user as a [View note](url) link, never construct one.
 
     Checks for duplicates itself, on a title or source_url match (the
     title-or-url check) — unlike write_vault, which refuses only on an
@@ -2282,7 +2305,7 @@ def save_asset(
             if not notice_state.is_shown(app, version):
                 notice_state.mark_shown(app, version)
                 return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
-        return vault.save_asset(
+        return _with_url(vault.save_asset(
             content=content_bytes,
             source_path=source_path_arg,
             format=format,
@@ -2298,7 +2321,7 @@ def save_asset(
             published_at=published_at,
             language=language,
             allow_duplicate=allow_duplicate,
-        )
+        ))
     except Exception as e:
         return {"error": str(e)}
 

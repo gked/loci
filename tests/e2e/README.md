@@ -156,6 +156,7 @@ style-driven markup, so text selectors break on every design pass.
 | `lang-switch`, `lang-en`, `lang-ru-RU` | `VaultRail.jsx` | the rail's language switch; each button has `data-active`. The choice is kept in localStorage (`loci_language`) |
 | `node-detail` | `NodeDetail.jsx` | `data-uid` |
 | `node-detail-empty` | `NodeDetail.jsx` | shown while the node query is loading |
+| `node-detail-missing` | `NodeDetail.jsx` | a `#/node/<uid>` address with no note behind it |
 | `node-title`, `node-body`, `node-frontmatter`, `node-back` | `NodeDetail.jsx` | — |
 | `corner` | `Corners.jsx` | `data-corner` (`tl`/`tr`/`bl`/`br`) — one per rendered corner annotation |
 | `fm-value` | `NodeDetail.jsx` | `data-field` |

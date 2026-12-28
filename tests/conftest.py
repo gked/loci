@@ -120,6 +120,15 @@ def no_inherited_git_env(monkeypatch):
         monkeypatch.delenv(name)
 
 
+@pytest.fixture(autouse=True)
+def no_web_app(monkeypatch):
+    """A `loci` server the developer has running must not show up in results.
+    test_web_link.py puts the real probe back."""
+    from loci import web_link
+
+    monkeypatch.setattr(web_link, "_ui_info", lambda port: {})
+
+
 @pytest.fixture
 def tmp_vault(tmp_path):
     """

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { VaultRail } from "./components/VaultRail.jsx";
 import { VaultIndex } from "./components/VaultIndex.jsx";
@@ -11,10 +11,15 @@ import { CommandPalette } from "./components/CommandPalette.jsx";
 import { useI18n } from "./lib/I18nProvider.jsx";
 import { getNodes, getNode, getNodeNeighbors, getRecentNodes, getGraph, getTypes } from "./lib/api.js";
 
+// A note has an address, `#/node/<uid>`, so a chat can link straight to it. The
+// hash, not the path, so it works the same under vite and the packaged server.
+const NODE_HASH = /^#\/node\/([A-Za-z0-9_-]+)\/?$/;
+const uidFromHash = () => NODE_HASH.exec(window.location.hash)?.[1] ?? null;
+
 export default function App() {
   const { t } = useI18n();
-  const [selectedUid, setSelectedUid] = useState(null);
-  const [section, setSection] = useState("all");
+  const [selectedUid, setSelectedUid] = useState(uidFromHash);
+  const [section, setSection] = useState(() => uidFromHash() ? "node" : "all");
   // The rail row narrowing a type view: "s:<subtype>" or "u:<user type>", or null.
   const [activeChild, setActiveChild] = useState(null);
   const [cmdOpen, setCmdOpen] = useState(false);
@@ -47,11 +52,13 @@ export default function App() {
   });
 
   // Selected node detail
-  const { data: nodeData } = useQuery({
+  const { data: nodeData, error: nodeError } = useQuery({
     queryKey: ["node", selectedUid],
     queryFn: () => getNode(selectedUid),
     enabled: !!selectedUid,
     staleTime: 30_000,
+    // A link to a deleted note says so at once instead of retrying.
+    retry: (count, error) => !error.message.startsWith("404") && count < 3,
   });
 
   // Neighbors for the selected node
@@ -69,6 +76,51 @@ export default function App() {
     enabled: section === "graph",
     staleTime: 60_000,
   });
+
+  // Address bar follows the open note... Only `#/node/` hashes are ours: any
+  // other one (a footnote, a heading) is left alone.
+  const firstSync = useRef(true);
+  useEffect(() => {
+    const first = firstSync.current;
+    firstSync.current = false;
+    const current = window.location.hash;
+    const hash = section === "node" && selectedUid ? `#/node/${selectedUid}` : "";
+    if (current !== hash && (hash || current.startsWith("#/node/"))) {
+      const { pathname, search } = window.location;
+      // On load we only tidy the address, which must not add a Back step.
+      const write = first ? "replaceState" : "pushState";
+      window.history[write](null, "", pathname + search + hash);
+    }
+    // Each screen's history entry remembers it and its rail row, so Back returns
+    // there however the note was opened.
+    if (section !== "node") window.history.replaceState({ section, child: activeChild }, "");
+  }, [section, selectedUid, activeChild]);
+
+  // ...and the screen follows the address bar (Back, Forward, a pasted link).
+  useEffect(() => {
+    const onAddress = () => {
+      const uid = uidFromHash();
+      if (uid) {
+        setSelectedUid(uid);
+        setSection("node");
+        setCmdOpen(false);
+      } else if (window.history.state?.section) {
+        // One of our screens, whatever hash its address happens to carry.
+        setSection(window.history.state.section);
+        setActiveChild(window.history.state.child ?? null);
+        setCmdOpen(false);
+      } else if (!window.location.hash) {
+        setSection(s => s === "node" ? "all" : s);
+        setCmdOpen(false);
+      }
+    };
+    window.addEventListener("popstate", onAddress);
+    window.addEventListener("hashchange", onAddress);
+    return () => {
+      window.removeEventListener("popstate", onAddress);
+      window.removeEventListener("hashchange", onAddress);
+    };
+  }, []);
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -254,6 +306,7 @@ export default function App() {
         {section === "node" && (
           <NodeDetail
             node={selectedNode}
+            missingUid={nodeError?.message.startsWith("404") ? selectedUid : null}
             neighbors={neighbors}
             onOpenUid={handleOpenNode}
             onBack={() => setSection("all")}

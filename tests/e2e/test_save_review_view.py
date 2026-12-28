@@ -1359,6 +1359,13 @@ def test_a_re_check_that_mints_a_new_token_hands_it_to_the_card(card, tmp_vault,
     expect(view.locator("[data-testid=nv-saved]")).to_be_visible()
 
 
+def test_the_saved_message_carries_the_link(card, page):
+    card()
+    text = _view_frame(page).evaluate("""() => savedMessage({uid: "x", url: "http://127.0.0.1:8765/#/node/x"},
+        {draft: {type: "t", title: "T", relations: [], tags: []}, original: {draft: {}}, off: new Set(), edited: false})""")
+    assert 'Link to the note: "http://127.0.0.1:8765/#/node/x"' in text
+
+
 def test_save_works_when_another_server_process_handles_it(card, tmp_vault, page, monkeypatch):
     """Claude Desktop runs two loci-mcp: the card's Save can reach one that did not issue its token."""
     view = card()

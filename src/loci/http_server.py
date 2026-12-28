@@ -587,6 +587,14 @@ def health():
         }
 
 
+@app.get("/api/ui-info")
+def ui_info():
+    """What the MCP server asks before giving out a link to this app (see
+    web_link). Kept apart from /api/health, which builds the graph and reads
+    history, too slow to sit inside a save."""
+    return {"vault_root": str(_vault_root()), "ui": _static_dir() is not None}
+
+
 @app.get("/api/conflicts")
 def conflicts_list():
     """The conflicted copies a sync tool left in the vault, each with what
