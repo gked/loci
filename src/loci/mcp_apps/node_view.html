@@ -258,7 +258,7 @@ function markdown(src, depth = 0) {
   const root = el("div", {});
   if (depth > 6) { root.append(el("p", {}, src || "")); return root; }       // a ">>>>…" line must not recurse a thousand deep
   const lines = (src || "").replace(/\r\n?/g, "\n").split("\n");
-  const isTableSep = (l) => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l || "");
+  const isTableSep = (l) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test((l || "").trim());
   const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
   const startsBlock = (l) => /^(#{1,6}\s|```|>\s?|\s*([-*+]|\d+\.)\s|\s*([-*_])\s*\3\s*\3[\s\-*_]*$)/.test(l);
   let i = 0;
@@ -271,8 +271,12 @@ function markdown(src, depth = 0) {
       while (i < lines.length && !/^```\s*$/.test(lines[i])) body.push(lines[i++]);
       i++;
       root.append(el("pre", {}, el("code", {}, body.join("\n"))));
-    } else if ((m = /^(#{1,6})\s+(.*?)\s*#*\s*$/.exec(line))) {
-      root.append(el("h" + Math.min(m[1].length, 4), {}, inline(m[2]))); i++;
+    } else if ((m = /^(#{1,6})\s+(.*)$/.exec(line))) {
+      // Closing hashes are cut by hand: a regex for them takes seconds on a long run of spaces.
+      const heading = m[2].trimEnd();
+      let end = heading.length;
+      while (end && heading[end - 1] === "#") end--;
+      root.append(el("h" + Math.min(m[1].length, 4), {}, inline(heading.slice(0, end).trimEnd()))); i++;
     } else if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)) {
       root.append(el("hr")); i++;
     } else if (/^>\s?/.test(line)) {

@@ -24,7 +24,7 @@
   button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--rule); border-radius: 4px; padding: 3px 11px; cursor: pointer; flex: none; }
   button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
   .detail { border-top: 1px solid var(--rule); padding: 10px 12px; }
-  .summary { color: var(--muted); margin: 0 0 8px; overflow-wrap: anywhere; }
+  .summary { color: var(--muted); margin: 0 0 8px; overflow-wrap: anywhere; max-height: 90px; overflow: auto; }
   .body { overflow-wrap: anywhere; max-height: 420px; overflow: auto; margin: 0 0 8px; }
   .body h1, .body h2, .body h3, .body h4 { font-size: 14px; margin: 10px 0 4px; }
   .body p, .body ul, .body ol, .body pre, .body blockquote { margin: 6px 0; }
@@ -68,8 +68,8 @@ const $ = (id) => document.getElementById(id);
 
 let lang = /^ru/i.test(navigator.language || "") ? "ru" : "en";
 const STR = {
-  en: { view: "View", hide: "Hide", open: "Open in Loci", cut: "\n\n… (shortened)" },
-  ru: { view: "Показать", hide: "Скрыть", open: "Открыть в Loci", cut: "\n\n… (сокращено)" },
+  en: { view: "View", hide: "Hide", open: "Open in Loci", cut: "\n\n… (shortened)", failed: "The note could not be opened." },
+  ru: { view: "Показать", hide: "Скрыть", open: "Открыть в Loci", cut: "\n\n… (сокращено)", failed: "Не удалось открыть заметку." },
 };
 let note = null;
 
@@ -79,13 +79,28 @@ function theme(context) {
 
 // <markdown/>
 
+// A host may refuse to open links: then the address is shown to copy. Declared after
+// the renderer so that it replaces the renderer's own openLink, which says nothing.
+function openLink(url) {
+  const show = () => { $("link").textContent = url; $("link").hidden = false; };
+  request("ui/open-link", { url }).then((r) => { if (r && r.isError) show(); }, show);
+}
+
 // Note content enters the page as DOM text only, never as HTML.
 function render() {
   if (!note) return;
   const open = !$("detail").hidden;
   $("title").textContent = note.title || note.uid;
   $("type").textContent = note.subtype ? note.subtype + " · " + note.type : note.type || "";
-  $("toggle").hidden = false;
+  // No body came (cards were switched off while the server ran): nothing to view,
+  // so show where the note is instead.
+  const bare = note.body === null;
+  if (bare) {
+    $("detail").hidden = false;
+    $("link").textContent = note.url || note.path || "";
+    $("link").hidden = false;
+  }
+  $("toggle").hidden = bare;
   $("toggle").textContent = STR[lang][open ? "hide" : "view"];
   $("toggle").setAttribute("aria-expanded", String(open));
   $("summary").textContent = note.summary || "";
@@ -96,11 +111,11 @@ function render() {
 }
 
 $("toggle").addEventListener("click", () => { $("detail").hidden = !$("detail").hidden; render(); });
-$("open").addEventListener("click", () => {
-  // A host may refuse to open links: then the address is shown to copy.
-  const show = () => { $("link").textContent = note.url; $("link").hidden = false; };
-  request("ui/open-link", { url: note.url }).then((r) => { if (r && r.isError) show(); }, show);
-});
+$("open").addEventListener("click", () => openLink(note.url));
+
+function fail() {
+  if (!note) $("title").textContent = STR[lang].failed;
+}
 
 window.addEventListener("message", (e) => {
   const d = e.data;
@@ -112,11 +127,16 @@ window.addEventListener("message", (e) => {
   }
   if (d.method === "ui/notifications/tool-result") {
     const data = d.params && d.params.structuredContent;
-    if (!data || !data.uid) return;
+    if (!data || !data.uid) { fail(); return; }
     const meta = d.params._meta || {};
     if (meta["loci/language"]) lang = /^ru/i.test(meta["loci/language"]) ? "ru" : "en";
-    note = { ...data, body: meta["loci/body"] || "", truncated: !!meta["loci/truncated"] };
+    let body = meta["loci/body"], truncated = !!meta["loci/truncated"];
+    // A host may send the result again without its _meta: keep what is shown.
+    if (body === undefined && note && note.uid === data.uid) ({ body, truncated } = note);
+    note = { ...data, body: body === undefined ? null : body, truncated };
     render();
+  } else if (d.method === "ui/notifications/tool-cancelled") {
+    fail();
   } else if (d.method === "ui/notifications/host-context-changed") {
     theme(d.params);
   } else if ((d.method === "ui/resource-teardown" || d.method === "ping") && d.id != null) {

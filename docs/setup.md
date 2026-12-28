@@ -388,6 +388,8 @@ the draft in chat, and the save still needs the token from `propose_save`.
 
 ## Review card (experimental)
 
+The same key also turns on the [View card](usage.md#links-to-a-note) for saved notes.
+
 An optional `review_card` key in `config.yml` (or the environment variable
 `LOCI_REVIEW_CARD`, which wins) takes `off` (the default) or `auto`. With `auto`,
 a client that renders MCP Apps, such as Claude Desktop, shows a card with the note

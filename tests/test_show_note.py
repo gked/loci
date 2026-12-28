@@ -1,5 +1,6 @@
 """show_note: the one-line View card, and what a client without it gets."""
 import re
+from pathlib import Path
 
 import pytest
 
@@ -86,9 +87,56 @@ def test_the_view_makes_no_network_request_and_builds_no_html():
     assert not re.search(r"https?://|fetch\(|@import|innerHTML|insertAdjacentHTML", html)
 
 
-@pytest.mark.parametrize("path", ["loci-save/SKILL.md", "loci-save/SKILL.ru-RU.md"])
-def test_the_save_skill_calls_it(path):
-    from pathlib import Path
-
+@pytest.mark.parametrize("path, sentence", [
+    ("loci-save/SKILL.md", "If it has `view_card: true` and the user asked for this save "
+     "(not the conversation note or a batch), call `loci__show_note` once."),
+    ("loci-save/SKILL.ru-RU.md", "Если в нём есть `view_card: true` и пользователь сам просил это сохранить "
+     "(не заметка о разговоре и не пакет), один раз вызовите `loci__show_note`."),
+])
+def test_the_save_skill_calls_it_only_where_a_card_shows(path, sentence):
     text = (Path(web_link.__file__).parent / "skills" / path).read_text(encoding="utf-8")
-    assert "`loci__show_note`" in text
+    assert sentence in text
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_a_save_says_whether_a_card_can_show_it(tmp_vault, monkeypatch, on):
+    _card(monkeypatch, on)
+    result = mcp_server.write_vault(type="document", title="Flag", body="b",
+                                    extra_fields={"status": "draft", "subtype": "note"})
+    assert result.get("view_card", False) is on
+    asset = mcp_server.save_asset(format="bin", mime_type="application/octet-stream", title="A file",
+                                  content="AAEC", is_base64=True, subtype="visual")
+    assert asset.get("view_card", False) is on, asset
+
+
+@pytest.mark.parametrize("path, words", [
+    ("loci-query/SKILL.md", "asks only to open a note or for a link to it, call `loci__show_note(uid=<uid>)`"),
+    ("loci-query/SKILL.ru-RU.md", "просит только открыть заметку или дать на неё ссылку, вместо этого вызовите `loci__show_note(uid=<uid>)`"),
+])
+def test_the_query_skill_tells_opening_from_reading(path, words):
+    assert words in (Path(web_link.__file__).parent / "skills" / path).read_text(encoding="utf-8")
+
+
+def test_the_tool_leaves_reading_to_read_vault():
+    doc = " ".join(mcp_server.show_note.__doc__.split())
+    assert "to read, quote, explain or summarise a note, use read_vault" in doc
+
+
+def test_asset_content_is_not_part_of_the_note(tmp_vault, tmp_path, monkeypatch):
+    uid = _save("own body")
+    _card(monkeypatch)
+    asset = tmp_path / "a.txt"
+    asset.write_text("ASSETLINE", encoding="utf-8")
+    path = mcp_server.vault.node_path(uid)
+    text = path.read_text(encoding="utf-8").replace(
+        "---\n", f"---\nhas_asset:\n- locations:\n  - {asset.as_posix()}\n", 1)
+    path.write_text(text, encoding="utf-8")
+    assert mcp_server.show_note(uid).meta["loci/body"] == "own body"
+
+
+def test_a_readable_file_cannot_be_named_by_path(tmp_vault, tmp_path):
+    outside = tmp_path / "outside.md"
+    outside.write_text("---\ntitle: secret\n---\nbody\n", encoding="utf-8")
+    inside = mcp_server.vault.node_path(_save())
+    for name in (str(outside), str(inside), inside.name):
+        assert set(mcp_server.show_note(name).structuredContent) == {"error"}, name

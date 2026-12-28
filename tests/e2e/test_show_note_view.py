@@ -95,6 +95,59 @@ def test_markdown_is_rendered_and_its_links_go_through_the_host(card):
     assert page.evaluate("window.opened[0]") == "https://example.com/a"
 
 
+def _deliver(page, params):
+    page.evaluate("p => say({method: 'ui/notifications/tool-result', params: p})", params)
+
+
+def test_a_result_sent_again_without_meta_keeps_the_body(card):
+    page, view = card()
+    view.locator("[data-testid=sn-view]").click()
+    _deliver(page, {"structuredContent": {"uid": "abcd1234", "title": "Again"}})
+    expect(view.locator("[data-testid=sn-title]")).to_have_text("Again")
+    expect(view.locator("[data-testid=sn-body]")).to_contain_text("Line one")
+
+
+def test_without_a_body_it_shows_where_the_note_is(card):
+    page, view = card()
+    _deliver(page, {"structuredContent": {"uid": "ffff0000", "title": "Bare", "path": "/v/bare.md"}})
+    expect(view.locator("[data-testid=sn-link]")).to_have_text("/v/bare.md")
+    expect(view.locator("[data-testid=sn-view]")).to_be_hidden()
+
+
+@pytest.mark.parametrize("method, params", [
+    ("tool-result", {"structuredContent": {"error": "No note"}}),
+    ("tool-cancelled", {"reason": "stopped"}),
+])
+def test_an_error_or_a_cancelled_call_says_so(browser, tmp_path, method, params):
+    js = lambda x: json.dumps(x).replace("</", "<\\/")
+    host = HOST.replace('method: "ui/notifications/tool-result", params: __RESULT__',
+                        f'method: "ui/notifications/{method}", params: __RESULT__')
+    path = tmp_path / "host.html"
+    path.write_text(host.replace("__VIEW__", js(show_note_html())).replace("__RESULT__", js(params)),
+                    encoding="utf-8")
+    page = browser.new_page()
+    try:
+        page.goto(path.as_uri())
+        title = page.frame_locator("#v").locator("[data-testid=sn-title]")
+        expect(title).to_have_text("The note could not be opened.")
+    finally:
+        page.close()
+
+
+def test_long_runs_of_spaces_do_not_freeze_the_renderer(card):
+    page, view = card(meta={"loci/body": "# a" + " " * 15000 + "x ##\n\na | b\n" + " " * 4000 + "x"})
+    view.locator("[data-testid=sn-view]").click()   # would take minutes with a backtracking pattern
+    expect(view.locator("[data-testid=sn-body] h1")).to_contain_text("x", timeout=5000)
+
+
+def test_a_refused_link_in_the_body_is_shown_to_copy(card):
+    page, view = card(meta={"loci/body": "[site](https://example.com/a)"})
+    page.evaluate("window.refuse = true")
+    view.locator("[data-testid=sn-view]").click()
+    view.locator("[data-testid=sn-body] a").click()
+    expect(view.locator("[data-testid=sn-link]")).to_have_text("https://example.com/a")
+
+
 def test_open_in_loci_asks_the_host(card):
     page, view = card()
     view.locator("[data-testid=sn-view]").click()

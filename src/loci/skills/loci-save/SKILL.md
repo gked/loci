@@ -228,7 +228,7 @@ Every save ends here, whichever path it took.
    Type: <type>
    Links: <count>
    ```
-   If the result has a `url`, add a markdown link to it labelled "View note"; never build one. After saving one note (not a batch or a review-card save), call `loci__show_note` once.
+   If the result has a `url`, add a markdown link to it labelled "View note"; never build one. If it has `view_card: true` and the user asked for this save (not the conversation note or a batch), call `loci__show_note` once.
 2. Surface anything the tools returned that the user should know — `body_warnings`,
    `relation_warnings`, `has_asset_warnings`, `field_warnings` (from a patch), lint notices,
    a `_notice` deferred from Step 0 — in one line each. Don't act on them unasked.

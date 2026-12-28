@@ -351,6 +351,14 @@ def _with_url(result):
     return result
 
 
+def _offer_card(result, ctx):
+    """Mark a save result whose note this client can show on the View card."""
+    if (isinstance(result, dict) and result.get("uid") and not result.get("error")
+            and not result.get("duplicate") and _client_supports_apps(ctx)):
+        result["view_card"] = True
+    return result
+
+
 @mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
 @requires_vault
 def write_vault(
@@ -386,7 +394,8 @@ def write_vault(
     url (a link that opens the note in the Loci web app; present only while
     that app is running on this computer with the same vault; on a duplicate
     refusal it opens the existing node; when present, give it to the user as a
-    [View note](url) link, and never construct one) and
+    [View note](url) link, and never construct one), view_card (true when this
+    client can show the note with show_note) and
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
@@ -464,7 +473,7 @@ def write_vault(
         # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
         # there is no moment where a written note's token is valid and unreserved.
         review_gate.release(review_token)
-    return _with_url(result)
+    return _offer_card(_with_url(result), ctx)
 
 
 # Clients that declare the MCP Apps extension but do not render the card in every
@@ -925,16 +934,19 @@ _SHOW_NOTE_RESOURCE = mcp._resource_manager._resources[SHOW_NOTE_URI]
 @requires_vault
 def show_note(uid: str, ctx: Context = None) -> CallToolResult:
     """
-    Give the user a way to open a saved note. Read-only.
+    Offer a way to open a saved note: a View button or a link. Read-only, and it
+    returns none of the note's text: to read, quote, explain or summarise a note,
+    use read_vault.
 
-    Call this when the user asks to see, open or view a note, or asks for a link
-    to it, and once after saving a single note they asked you to save (not during
-    an inbox or directory batch, and not after a save made on the review card).
+    Call it when the user asks for a link to a note or to open it, and after a
+    save whose result has `view_card: true`, if the user asked for that save (not
+    for the conversation note, and not during an inbox or directory batch).
 
-    Where a card can be shown, it is one line with the title and a View button;
-    say nothing more about the note's content. Otherwise, when the result has a
-    `url`, give it to the user as a [View note](url) link, never construct one;
-    without a `url`, give the `path`.
+    With `view: "shown"` the user has a line with the title and a View button, so
+    do not paste the note after a save. With `view: "unsupported"` there is no
+    card: give the `url` as a [View note](url) link, never construct one, or
+    without a `url` give the `path`; if they asked to see the content, show it
+    with read_vault.
 
     Args:
         uid: the note's 8-character hex uid.
@@ -944,13 +956,15 @@ def show_note(uid: str, ctx: Context = None) -> CallToolResult:
     try:
         if not re.fullmatch(r"[0-9a-f]{8}", uid):
             raise FileNotFoundError(uid)
-        fm, body = load_frontmatter(vault.get(uid))
+        # The node file itself: vault.get would append an asset's content and path.
+        path = vault.node_path(uid)
+        fm, body = load_frontmatter(path.read_text(encoding="utf-8"))
         if fm is None:
             raise FileNotFoundError(uid)
-        out = {"uid": uid, "path": str(vault.node_path(uid))}
+        out = {"uid": uid, "path": str(path)}
         for key in ("title", "type", "subtype", "summary"):
             if fm.get(key):
-                out[key] = str(fm[key])
+                out[key] = str(fm[key])[:1000]
     except (OSError, ValueError):
         out = {"error": f"No note with uid {uid!r} could be read."}
         return CallToolResult(
@@ -1316,7 +1330,8 @@ def apply_review_card_setting() -> bool:
     """
     Turn the MCP Apps cards on or off for this server from `review_gate.card_allowed()`,
     and return the result. On, propose_save links the node view, review_list the
-    review-list view, setup_status the setup view and settings the settings view,
+    review-list view, setup_status the setup view, settings the settings view and
+    show_note the View card,
     and a client that renders MCP Apps gets the card; off, the links are gone and
     every client gets the chat flow, and the views are not listed as resources.
 
@@ -2286,7 +2301,8 @@ def save_asset(
     plus tag_warnings when a tag names a project/entity/topic or repeats the
     node's own type or subtype — the same warning write_vault returns — and url,
     the node's address in the web app, while it is running with this vault; give
-    it to the user as a [View note](url) link, never construct one.
+    it to the user as a [View note](url) link, never construct one. view_card
+    is true when this client can show the note with show_note.
 
     Checks for duplicates itself, on a title or source_url match (the
     title-or-url check) — unlike write_vault, which refuses only on an
@@ -2385,7 +2401,7 @@ def save_asset(
             if not notice_state.is_shown(app, version):
                 notice_state.mark_shown(app, version)
                 return {"notice": _AUTOMATIC_SAVING_NOTICE, "shown": False}
-        return _with_url(vault.save_asset(
+        return _offer_card(_with_url(vault.save_asset(
             content=content_bytes,
             source_path=source_path_arg,
             format=format,
@@ -2401,7 +2417,7 @@ def save_asset(
             published_at=published_at,
             language=language,
             allow_duplicate=allow_duplicate,
-        ))
+        )), ctx)
     except Exception as e:
         return {"error": str(e)}
 
