@@ -579,7 +579,7 @@ async function save() {
     // A timeout leaves it unknown whether the write happened. If the answer does turn up later it is adopted (lateSave).
     const said = String(err.message || err);
     S.problem = /review_token|needs a review|review has expired/.test(said)
-      ? "This review is no longer valid (it expired, or the server restarted). Ask the assistant to show the note again."
+      ? "This review is no longer valid (it expired or was already used). Ask the assistant to show the note again."
       : said;
     S.problem += (err.timeout ? " The node may or may not have been saved: check the vault before saving again." : "");
     S.status = "draft";
