@@ -1296,6 +1296,26 @@ def test_the_review_list_view_sends_the_exact_reason_and_every_note_uid():
     assert "some(entry.notes" not in html
 
 
+def test_the_review_list_view_applies_simple_answers_and_copies_edits():
+    """A simple answer goes through apply_review_answer directly — not a message
+    to the model, which a Desktop host ignores — and an edit answer is copied to
+    the clipboard for the assistant to apply."""
+    html = review_list_html()
+    assert 'callTool("apply_review_answer"' in html
+    assert "user_confirmed: true" in html
+    assert "copyToClipboard" in html
+    assert "Resolved" in html and "Применено" in html
+    assert "Copied — paste it in the chat and press Enter." in html
+    assert "Скопировано — вставьте это в чат и нажмите Enter." in html
+    assert "Could not copy the text." in html
+    assert "ui/message" not in html
+    assert "ui/update-model-context" not in html
+    assert "tellAssistant" not in html
+    # The free-form answers still build the assistant's message for the copy path.
+    assert "answerMessage" in html
+    assert "exact(entry.reason)" in html
+
+
 # ---------------------------------------------------------------------------
 # the setup and settings cards
 # ---------------------------------------------------------------------------

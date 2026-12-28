@@ -131,8 +131,10 @@ const STR = {
     send: "Send",
     freeformHint: "Type your text, then press Send.",
     moreHint: "More questions follow — ask the assistant to show the next page.",
-    sentHint: "Sent — the assistant will apply it.",
     sentFailHint: "Could not reach the assistant. Tell it in the chat:",
+    resolved: "Resolved",
+    copiedHint: "Copied — paste it in the chat and press Enter.",
+    copyFail: "Could not copy the text.",
     chooseReplacement: "choose a replacement",
     noCandidates: "no candidates",
   },
@@ -147,8 +149,10 @@ const STR = {
     send: "Отправить",
     freeformHint: "Введите текст, затем нажмите «Отправить».",
     moreHint: "Есть ещё вопросы — попросите ассистента показать следующую страницу.",
-    sentHint: "Отправлено — ассистент применит ответ.",
     sentFailHint: "Не удалось связаться с ассистентом. Сообщите ему в чате:",
+    resolved: "Применено",
+    copiedHint: "Скопировано — вставьте это в чат и нажмите Enter.",
+    copyFail: "Не удалось скопировать текст.",
     chooseReplacement: "выберите замену",
     noCandidates: "кандидатов нет",
   },
@@ -218,15 +222,23 @@ function el(tag, props = {}, kids = []) {
   return e;
 }
 
-// Tell the assistant the answer, so it can apply it. Same two-step handshake as the node view:
-// a message that starts a turn, then the quieter context fallback.
-async function tellAssistant(text) {
-  try { await request("ui/message", { role: "user", content: { type: "text", text } }); return "sent"; }
-  catch (err) {
-    if (err.timeout) return "unconfirmed";
-    try { await request("ui/update-model-context", { content: [{ type: "text", text }] }); return "context"; }
-    catch { return false; }
+// Copy text to the clipboard. The card runs in a sandboxed iframe, where
+// navigator.clipboard may be missing or refused: try it, then fall back to a
+// hidden textarea + execCommand("copy"). Returns true only when the text actually
+// landed, so the caller never claims success on a refusal.
+async function copyToClipboard(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* fall through */ }
   }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.left = "-9999px";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, ta.value.length);
+  try { return document.execCommand("copy"); } finally { document.body.removeChild(ta); }
 }
 
 // ---------- per-entry helpers ----------
@@ -314,14 +326,27 @@ function setBusy(entry, on) {
   root.querySelectorAll("button").forEach((n) => { n.disabled = on; });
 }
 
+// Simple answers are applied by the card itself: it calls apply_review_answer
+// through the host (a Desktop host does not act on a message the card sends, but
+// it forwards tools/call). The entry is disabled up front; on success a short
+// "Resolved" hint shows, on failure the tool's error text.
 async function sendAnswer(entry, answer, extra) {
   disableEntry(entry);
-  const text = answerMessage(entry, answer, extra);
-  const how = await tellAssistant(text);
   const sent = entry._sent;
-  if (sent) {
-    if (how) { sent.textContent = T("sentHint"); sent.classList.remove("fail"); }
-    else { sent.textContent = T("sentFailHint") + " " + text; sent.classList.add("fail"); }
+  const args = {
+    kind: entry.kind,
+    target_uid: (entry.target && entry.target.uid) || null,
+    answer: answer,
+    note_uids: (entry.notes || []).map((n) => n.uid),
+    reason: entry.reason,
+    user_confirmed: true,
+  };
+  if (extra) args.extra = extra;      // omit when empty/undefined
+  try {
+    await callTool("apply_review_answer", args);
+    if (sent) { sent.textContent = T("resolved"); sent.classList.remove("fail"); }
+  } catch (err) {
+    if (sent) { sent.textContent = err.message; sent.classList.add("fail"); }
   }
 }
 
@@ -385,12 +410,22 @@ function onAnswer(entry, answer) {
   sendAnswer(entry, answer, "");
 }
 
-function submitFreeform(entry) {
+// Free-form answers ("Edit", "Change type", "Someone else") need the assistant's
+// reasoning, so the card cannot apply them itself: it copies the ready-to-send
+// answer message to the clipboard and leaves the entry armed so the user can retry.
+async function submitFreeform(entry) {
   if (entry._done || !entry._armed) return;
   const input = entry._input;
   const val = input ? input.value.trim() : "";
   if (!val) { if (entry._root) entry._root.querySelector(".freeform").classList.add("wants-text"); if (input) input.focus(); return; }
-  sendAnswer(entry, entry._armed, val);
+  const text = answerMessage(entry, entry._armed, val);
+  const sent = entry._sent;
+  let ok = false;
+  try { ok = await copyToClipboard(text); } catch { ok = false; }
+  if (sent) {
+    if (ok) { sent.textContent = T("copiedHint"); sent.classList.remove("fail"); }
+    else { sent.textContent = T("copyFail"); sent.classList.add("fail"); }
+  }
 }
 
 // ---------- render ----------
