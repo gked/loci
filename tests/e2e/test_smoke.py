@@ -155,7 +155,7 @@ def test_undo_buttons_are_disabled_while_the_request_runs(app_page):
     seen = []
     def slow(route):
         seen.append(1)
-        time.sleep(0.4)
+        time.sleep(2.0)
         route.continue_()
 
     app_page.route("**/api/history/last", slow)
