@@ -28,7 +28,8 @@
 books, tasks, people, and conversations as plain Markdown files in a folder
 that you choose. Your AI agent reads and writes these files through an MCP
 server. A local web app shows them as a graph, and
-after a save the agent can link you straight to the note.
+while it
+runs, the agent can link you straight to a note you save.
 
 **The problem.** Your knowledge is in many apps. The apps do not link to each
 other. Your AI assistant keeps its memory on the vendor's servers, in the

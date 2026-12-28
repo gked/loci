@@ -58,10 +58,22 @@ export function LocalFileLink({ href, children, ...props }) {
   );
 }
 
+// A footnote or heading link scrolls in place. Letting it change the hash would
+// replace the note's own address (#/node/<uid>).
+function scrollToAnchor(event, href) {
+  event.preventDefault();
+  let id = href.slice(1);
+  try { id = decodeURIComponent(id); } catch { /* a literal % */ }
+  document.getElementById(id)?.scrollIntoView({ block: "center" });
+}
+
 export const mdComponents = {
   a: ({ node, href, children, ...props }) => {
     if (isLocalFileHref(href)) {
       return <LocalFileLink href={href} {...props}>{children}</LocalFileLink>;
+    }
+    if (href?.startsWith("#")) {
+      return <a href={href} {...props} onClick={(e) => scrollToAnchor(e, href)}>{children}</a>;
     }
     return isExternalUrl(href) ? (
       <a href={href} target="_blank" rel="noreferrer noopener" {...props}>

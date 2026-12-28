@@ -195,7 +195,7 @@ token it returns. On `review: "shown"` the card is the preview, not chat text: s
 ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
 while the review card is off) confirm in chat: show the draft from `draft` (title, type, summary,
 tags, relations, body), plus the draft's `similar` list as a heads-up (not a blocking question),
-then on yes call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token`. If the result has a `url`, give it as a `[View note](url)` link; never build one.
+then on yes call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token`.
 
 ### 🔒 Duplicate check
 
@@ -228,6 +228,7 @@ Every save ends here, whichever path it took.
    Type: <type>
    Links: <count>
    ```
+   If the result has a `url`, add `[View note](url)` under it; never build one.
 2. Surface anything the tools returned that the user should know — `body_warnings`,
    `relation_warnings`, `has_asset_warnings`, `field_warnings` (from a patch), lint notices,
    a `_notice` deferred from Step 0 — in one line each. Don't act on them unasked.

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { VaultRail } from "./components/VaultRail.jsx";
 import { VaultIndex } from "./components/VaultIndex.jsx";
@@ -13,7 +13,7 @@ import { getNodes, getNode, getNodeNeighbors, getRecentNodes, getGraph, getTypes
 
 // A note has an address, `#/node/<uid>`, so a chat can link straight to it. The
 // hash, not the path, so it works the same under vite and the packaged server.
-const NODE_HASH = /^#\/node\/([A-Za-z0-9_-]+)$/;
+const NODE_HASH = /^#\/node\/([A-Za-z0-9_-]+)\/?$/;
 const uidFromHash = () => NODE_HASH.exec(window.location.hash)?.[1] ?? null;
 
 export default function App() {
@@ -77,12 +77,23 @@ export default function App() {
     staleTime: 60_000,
   });
 
-  // Address bar follows the open note...
+  // Address bar follows the open note... Only `#/node/` hashes are ours: any
+  // other one (a footnote, a heading) is left alone.
+  const firstSync = useRef(true);
   useEffect(() => {
+    const first = firstSync.current;
+    firstSync.current = false;
+    const current = window.location.hash;
     const hash = section === "node" && selectedUid ? `#/node/${selectedUid}` : "";
-    if (window.location.hash === hash) return;
-    const { pathname, search } = window.location;
-    window.history.pushState(null, "", pathname + search + hash);
+    if (current !== hash && (hash || current.startsWith("#/node/"))) {
+      const { pathname, search } = window.location;
+      // On load we only tidy the address, which must not add a Back step.
+      const write = first ? "replaceState" : "pushState";
+      window.history[write](null, "", pathname + search + hash);
+    }
+    // Each screen's history entry remembers it, so Back from a note returns
+    // there however the note was opened.
+    if (section !== "node") window.history.replaceState({ section }, "");
   }, [section, selectedUid]);
 
   // ...and the screen follows the address bar (Back, Forward, a pasted link).
@@ -93,8 +104,9 @@ export default function App() {
         setSelectedUid(uid);
         setSection("node");
         setCmdOpen(false);
-      } else {
-        setSection(s => s === "node" ? "all" : s);
+      } else if (!window.location.hash) {
+        const from = window.history.state?.section ?? "all";
+        setSection(s => s === "node" ? from : s);
       }
     };
     window.addEventListener("popstate", onAddress);

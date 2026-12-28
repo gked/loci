@@ -642,6 +642,7 @@ function savedMessage(r, snap) {
   for (const k of ["tag_warnings", "body_warnings", "relation_warnings", "has_asset_warnings"]) {
     if (Array.isArray(r[k]) && r[k].length) lines.push(k.replace(/_/g, " ") + ": " + some(r[k], 5, (w) => clip(String(w), 300)));
   }
+  if (r.url) lines.push("Link to the note: " + line(r.url, 300));
   lines.push("Continue with the wrap-up.");
   return lines.join("\n");
 }

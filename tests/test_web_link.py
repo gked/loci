@@ -1,5 +1,6 @@
 """Links to a note in the web app: given only when a server can really open it."""
 import json
+import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -102,7 +103,136 @@ def test_write_vault_omits_the_link_without_a_server(tmp_vault):
     assert "url" not in _save()
 
 
-def test_write_vault_omits_the_link_in_a_batch(tmp_vault, monkeypatch):
+def test_write_vault_links_during_a_batch_window(tmp_vault, monkeypatch):
     monkeypatch.setattr(web_link, "_ui_info", lambda port: {"vault_root": str(tmp_vault), "ui": True})
     monkeypatch.setattr(review_gate, "batch_open", lambda: True)
-    assert "url" not in _save()
+    assert "url" in _save()
+
+
+def _has_server(monkeypatch, vault):
+    monkeypatch.setattr(web_link, "_ui_info", lambda port: {"vault_root": str(vault), "ui": True})
+
+
+def _raw_server(answer):
+    """A socket that answers each connection however `answer` likes."""
+    listener = socket.create_server(("127.0.0.1", 0))
+
+    def serve():
+        while True:
+            try:
+                conn, _ = listener.accept()
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.recv(4096)
+                    answer(conn)
+                except OSError:
+                    pass
+
+    threading.Thread(target=serve, daemon=True).start()
+    return listener.getsockname()[1], listener.close
+
+
+@pytest.mark.parametrize("raw", [
+    b"HTTP/1.0 200 OK\r\n\r\n<html>",
+    b"garbage\r\n\r\n",
+    b'HTTP/1.0 200 OK\r\n\r\n{"ui": true, "vault_root": 5.5}',
+])
+def test_a_stranger_on_the_port_does_not_fail_the_save(tmp_vault, monkeypatch, raw):
+    port, close = _raw_server(lambda conn: conn.sendall(raw))
+    monkeypatch.setattr(web_link, "_ui_info", _REAL_PROBE)
+    monkeypatch.setenv("LOCI_UI_PORT", str(port))
+    try:
+        assert web_link.node_url("abc", tmp_vault) is None
+        assert "url" not in _save()
+    finally:
+        close()
+
+
+@pytest.mark.parametrize("drip", [False, True], ids=["silent", "drips"])
+def test_the_probe_gives_up(tmp_path, monkeypatch, drip):
+    release = threading.Event()
+
+    def hang(conn):
+        if drip:
+            conn.sendall(b"HTTP/1.0 200 OK\r\n\r\n")
+            while not release.wait(0.2):
+                conn.sendall(b" ")
+        release.wait(30)
+
+    port, close = _raw_server(hang)
+    monkeypatch.setattr(web_link, "_ui_info", _REAL_PROBE)
+    monkeypatch.setenv("LOCI_UI_PORT", str(port))
+    result = []
+    probe = threading.Thread(target=lambda: result.append(web_link.node_url("abc", tmp_path)), daemon=True)
+    try:
+        probe.start()
+        probe.join(5)
+        assert result == [None]
+    finally:
+        release.set()
+        close()
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_default_port_matches_the_server(monkeypatch, value):
+    from loci import http_server
+
+    monkeypatch.delenv("LOCI_UI_PORT", raising=False)
+    assert http_server.build_cli().parse_args([]).port == 8765
+    if value is not None:
+        monkeypatch.setenv("LOCI_UI_PORT", value)
+    assert web_link._port() == 8765
+
+
+def test_another_spelling_of_the_vault_path_still_links(tmp_path, monkeypatch):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(vault, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+    _has_server(monkeypatch, alias)
+    assert web_link.node_url("abc", vault)
+
+
+def test_ui_info_reports_the_vault_the_server_serves(tmp_vault, tmp_path, monkeypatch):
+    from loci import http_server
+
+    monkeypatch.setattr(http_server, "_VAULT_ROOT", tmp_path)
+    client = TestClient(http_server.app, base_url="http://127.0.0.1")
+    assert client.get("/api/ui-info").json()["vault_root"] == str(tmp_path)
+
+
+def test_a_reviewed_save_returns_the_link(tmp_vault, monkeypatch):
+    _has_server(monkeypatch, tmp_vault)
+    draft = mcp_server.vault.propose_save(
+        type="document", title="Reviewed", body="b",
+        extra_fields={"status": "draft", "subtype": "note"},
+    )["draft"]
+    token = review_gate.issue(review_gate.CHAT, draft)
+    result = mcp_server.write_vault(**draft, review_token=token)
+    assert result["url"].endswith(result["uid"])
+
+
+def test_a_duplicate_links_the_existing_note(tmp_vault, monkeypatch):
+    _has_server(monkeypatch, tmp_vault)
+    note = dict(type="document", title="Twice", body="b",
+                extra_fields={"status": "draft", "subtype": "note", "source_url": "https://example.com/x"})
+    first = mcp_server.write_vault(**note)
+    second = mcp_server.write_vault(**note)
+    assert second["duplicate"] is True
+    assert second["url"].endswith(first["uid"])
+
+
+def test_patch_vault_and_save_asset_return_the_link(tmp_vault, monkeypatch):
+    _has_server(monkeypatch, tmp_vault)
+    uid = _save()["uid"]
+    assert mcp_server.patch_vault(uid, {"tags": ["x-y"]})["url"].endswith(uid)
+    assert "url" not in mcp_server.patch_vault("ffffffff", {"tags": []})
+    asset = mcp_server.save_asset(format="bin", mime_type="application/octet-stream", title="A file",
+                                  content="AAEC", is_base64=True, subtype="visual")
+    assert "url" in asset, asset
+    assert asset["url"].endswith(asset["uid"])

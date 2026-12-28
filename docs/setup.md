@@ -414,6 +414,7 @@ Read by `src/loci/mcp_server.py`:
 | `LOCI_LANGUAGE` | `en` (default) or `ru-RU`, overriding `language` in the config file |
 | `LOCI_REVIEW_BEFORE_SAVE` | `true` or `false` (default unset, i.e. off), overriding `review_before_save` in the config file |
 | `LOCI_REVIEW_CARD` | `off` (default) or `auto`, overriding `review_card` in the config file. Read when the server starts, so restart the agent after turning it on |
+| `LOCI_UI_PORT` | Port where the web app is looked for when giving note links, default `8765` |
 | `LOCI_PORT` | SSE only, default `8000` |
 | `LOCI_TOKEN` | SSE only, optional bearer auth |
 
