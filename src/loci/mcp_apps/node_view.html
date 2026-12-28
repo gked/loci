@@ -205,6 +205,7 @@ const needsChoice = () => S.duplicate && !S.allowDup;
 const canSave = () =>
   S.status === "draft" && !S.chatOnly && !S.sending && !S.errors.length && !needsChoice() && (S.draft.title || "").trim().length > 0;
 
+// <markdown> — also spliced into show_note.html (see mcp_apps.show_note_html); needs `request`.
 // ---------- DOM helpers (note content only ever goes in through textContent) ----------
 function el(tag, props = {}, kids = []) {
   const e = document.createElement(tag);
@@ -306,6 +307,8 @@ function markdown(src, depth = 0) {
   }
   return root;
 }
+
+// </markdown>
 
 // ---------- render ----------
 const card = document.getElementById("card");

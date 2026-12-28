@@ -340,6 +340,10 @@ button.
 
 **When you add a testid to these cards, add it to this table.**
 
+## `test_show_note_view.py` — the View card
+
+`show_note.html` behind a fake host; no API or vite. Testids: `sn-card`, `sn-title`, `sn-type`, `sn-view`, `sn-detail`, `sn-summary`, `sn-body`, `sn-open`, `sn-link`.
+
 ## `test_packaged_ui.py` runs its own server
 
 Every other spec drives the developer layout: `vite preview` for the UI,

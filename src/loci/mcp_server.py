@@ -33,6 +33,7 @@ import functools
 import io as _io
 import json
 import os
+import re
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,15 +50,18 @@ from loci.mcp_apps import (
     REVIEW_LIST_URI,
     SETTINGS_URI,
     SETUP_URI,
+    SHOW_NOTE_URI,
     UI_EXTENSION,
     UI_MIME,
     node_view_html,
     review_list_html,
     settings_html,
     setup_html,
+    show_note_html,
 )
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
+from loci.tools.frontmatter import load_frontmatter
 from loci.tools import notice_state
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
@@ -900,6 +904,77 @@ _SETUP_RESOURCE = mcp._resource_manager._resources[SETUP_URI]
 _SETTINGS_RESOURCE = mcp._resource_manager._resources[SETTINGS_URI]
 
 
+_SHOW_NOTE_UI_META = {"ui": {"resourceUri": SHOW_NOTE_URI}, "ui/resourceUri": SHOW_NOTE_URI}
+_SHOW_NOTE_BODY_MAX = 20000
+
+
+@mcp.resource(
+    SHOW_NOTE_URI,
+    name="Note",
+    description="One line with a note's title and a View button that opens it.",
+    mime_type=UI_MIME,
+)
+def show_note_view() -> str:
+    return show_note_html()
+
+
+_SHOW_NOTE_RESOURCE = mcp._resource_manager._resources[SHOW_NOTE_URI]
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
+@requires_vault
+def show_note(uid: str, ctx: Context = None) -> CallToolResult:
+    """
+    Give the user a way to open a saved note. Read-only.
+
+    Call this when the user asks to see, open or view a note, or asks for a link
+    to it, and once after saving a single note they asked you to save (not during
+    an inbox or directory batch, and not after a save made on the review card).
+
+    Where a card can be shown, it is one line with the title and a View button;
+    say nothing more about the note's content. Otherwise, when the result has a
+    `url`, give it to the user as a [View note](url) link, never construct one;
+    without a `url`, give the `path`.
+
+    Args:
+        uid: the note's 8-character hex uid.
+    """
+    out: dict = {}
+    body = ""
+    try:
+        if not re.fullmatch(r"[0-9a-f]{8}", uid):
+            raise FileNotFoundError(uid)
+        fm, body = load_frontmatter(vault.get(uid))
+        if fm is None:
+            raise FileNotFoundError(uid)
+        out = {"uid": uid, "path": str(vault.node_path(uid))}
+        for key in ("title", "type", "subtype", "summary"):
+            if fm.get(key):
+                out[key] = str(fm[key])
+    except (OSError, ValueError):
+        out = {"error": f"No note with uid {uid!r} could be read."}
+        return CallToolResult(
+            content=[TextContent(type="text", text=json.dumps(out))], structuredContent=out,
+        )
+    out = _with_url(out)
+    meta = None
+    if _client_supports_apps(ctx):
+        out["view"] = "shown"
+        # The note's text goes to the card only, not into the model's context.
+        meta = {
+            "loci/body": body.strip()[:_SHOW_NOTE_BODY_MAX],
+            "loci/truncated": len(body.strip()) > _SHOW_NOTE_BODY_MAX,
+            "loci/language": get_language(),
+        }
+    else:
+        out["view"] = "unsupported"
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(out, ensure_ascii=False))],
+        structuredContent=out,
+        _meta=meta,
+    )
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def setup_status(ctx: Context = None) -> CallToolResult:
     """
@@ -1267,8 +1342,12 @@ def apply_review_card_setting() -> bool:
     mcp._tool_manager.get_tool("settings").meta = (
         {**_SETTINGS_UI_META, "ui": dict(_SETTINGS_UI_META["ui"])} if _review_card_on else None
     )
+    mcp._tool_manager.get_tool("show_note").meta = (
+        {**_SHOW_NOTE_UI_META, "ui": dict(_SHOW_NOTE_UI_META["ui"])} if _review_card_on else None
+    )
     resources = mcp._resource_manager._resources
     if _review_card_on:
+        resources[SHOW_NOTE_URI] = _SHOW_NOTE_RESOURCE
         resources[NODE_VIEW_URI] = _NODE_VIEW_RESOURCE
         resources[REVIEW_LIST_URI] = _REVIEW_LIST_RESOURCE
         resources[SETUP_URI] = _SETUP_RESOURCE
@@ -1278,6 +1357,7 @@ def apply_review_card_setting() -> bool:
         resources.pop(REVIEW_LIST_URI, None)
         resources.pop(SETUP_URI, None)
         resources.pop(SETTINGS_URI, None)
+        resources.pop(SHOW_NOTE_URI, None)
     return _review_card_on
 
 

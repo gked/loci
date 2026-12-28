@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loci note</title>
+<style>
+  /* Same palette as the other cards. No web fonts: each family falls back. */
+  :root {
+    --surface: #fff; --rule: #e2dfd7; --fg: #15130f; --muted: #6b6960; --focus: #1f3a68;
+    color-scheme: light;
+  }
+  :root[data-theme="dark"] {
+    --surface: #1b1c20; --rule: #383a42; --fg: #ecebe6; --muted: #a3a097; --focus: #8fb0e8;
+    color-scheme: dark;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { padding: 2px; font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--fg); }
+  .card { background: var(--surface); border: 1px solid var(--rule); border-radius: 6px; }
+  .bar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; }
+  .title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+  .type { color: var(--muted); font-size: 11px; flex: none; }
+  button { font: inherit; color: var(--fg); background: transparent; border: 1px solid var(--rule); border-radius: 4px; padding: 3px 11px; cursor: pointer; flex: none; }
+  button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+  .detail { border-top: 1px solid var(--rule); padding: 10px 12px; }
+  .summary { color: var(--muted); margin: 0 0 8px; overflow-wrap: anywhere; }
+  .body { overflow-wrap: anywhere; max-height: 420px; overflow: auto; margin: 0 0 8px; }
+  .body h1, .body h2, .body h3, .body h4 { font-size: 14px; margin: 10px 0 4px; }
+  .body p, .body ul, .body ol, .body pre, .body blockquote { margin: 6px 0; }
+  .body ul, .body ol { padding-left: 20px; }
+  .body blockquote { border-left: 3px solid var(--rule); padding-left: 10px; color: var(--muted); }
+  .body pre { white-space: pre; overflow-x: auto; border: 1px solid var(--rule); border-radius: 4px; padding: 8px 10px; }
+  .body table { border-collapse: collapse; display: block; overflow-x: auto; }
+  .body th, .body td { border: 1px solid var(--rule); padding: 3px 8px; text-align: left; }
+  .body a { color: var(--focus); }
+  .link { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; user-select: all; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<div class="card" data-testid="sn-card">
+  <div class="bar">
+    <span class="title" id="title" data-testid="sn-title">…</span>
+    <span class="type" id="type" data-testid="sn-type"></span>
+    <button id="toggle" data-testid="sn-view" aria-expanded="false" hidden></button>
+  </div>
+  <div class="detail" id="detail" data-testid="sn-detail" hidden>
+    <p class="summary" id="summary" data-testid="sn-summary"></p>
+    <div class="body" id="body" data-testid="sn-body"></div>
+    <button id="open" data-testid="sn-open" hidden></button>
+    <div class="link" id="link" data-testid="sn-link" hidden></div>
+  </div>
+</div>
+
+<script>
+// ---------- host connection: JSON-RPC over postMessage, no SDK, no network ----------
+const host = window.parent;
+let nextId = 1;
+const pending = new Map();
+const send = (m) => host.postMessage({ jsonrpc: "2.0", ...m }, "*");
+const request = (method, params) => new Promise((resolve, reject) => {
+  const id = nextId++;
+  pending.set(id, { resolve, reject });
+  send({ id, method, params });
+});
+const $ = (id) => document.getElementById(id);
+
+let lang = /^ru/i.test(navigator.language || "") ? "ru" : "en";
+const STR = {
+  en: { view: "View", hide: "Hide", open: "Open in Loci", cut: "\n\n… (shortened)" },
+  ru: { view: "Показать", hide: "Скрыть", open: "Открыть в Loci", cut: "\n\n… (сокращено)" },
+};
+let note = null;
+
+function theme(context) {
+  if (context && context.theme) document.documentElement.setAttribute("data-theme", context.theme);
+}
+
+// <markdown/>
+
+// Note content enters the page as DOM text only, never as HTML.
+function render() {
+  if (!note) return;
+  const open = !$("detail").hidden;
+  $("title").textContent = note.title || note.uid;
+  $("type").textContent = note.subtype ? note.subtype + " · " + note.type : note.type || "";
+  $("toggle").hidden = false;
+  $("toggle").textContent = STR[lang][open ? "hide" : "view"];
+  $("toggle").setAttribute("aria-expanded", String(open));
+  $("summary").textContent = note.summary || "";
+  $("summary").hidden = !note.summary;
+  $("body").replaceChildren(markdown((note.body || "") + (note.truncated ? STR[lang].cut : "")));
+  $("open").hidden = !note.url;
+  $("open").textContent = STR[lang].open;
+}
+
+$("toggle").addEventListener("click", () => { $("detail").hidden = !$("detail").hidden; render(); });
+$("open").addEventListener("click", () => {
+  // A host may refuse to open links: then the address is shown to copy.
+  const show = () => { $("link").textContent = note.url; $("link").hidden = false; };
+  request("ui/open-link", { url: note.url }).then((r) => { if (r && r.isError) show(); }, show);
+});
+
+window.addEventListener("message", (e) => {
+  const d = e.data;
+  if (e.source !== host || !d || d.jsonrpc !== "2.0") return;
+  if (!d.method) {
+    const p = pending.get(d.id);
+    if (p) { pending.delete(d.id); d.error ? p.reject(new Error(d.error.message)) : p.resolve(d.result); }
+    return;
+  }
+  if (d.method === "ui/notifications/tool-result") {
+    const data = d.params && d.params.structuredContent;
+    if (!data || !data.uid) return;
+    const meta = d.params._meta || {};
+    if (meta["loci/language"]) lang = /^ru/i.test(meta["loci/language"]) ? "ru" : "en";
+    note = { ...data, body: meta["loci/body"] || "", truncated: !!meta["loci/truncated"] };
+    render();
+  } else if (d.method === "ui/notifications/host-context-changed") {
+    theme(d.params);
+  } else if ((d.method === "ui/resource-teardown" || d.method === "ping") && d.id != null) {
+    send({ id: d.id, result: {} });
+  }
+});
+
+let lastHeight = 0;
+function reportHeight() {
+  const box = document.body.getBoundingClientRect();
+  const h = Math.ceil(box.height);
+  if (h && h !== lastHeight) { lastHeight = h; send({ method: "ui/notifications/size-changed", params: { width: Math.ceil(box.width), height: h } }); }
+}
+new ResizeObserver(reportHeight).observe(document.body);
+
+request("ui/initialize", {
+  appInfo: { name: "loci-show-note", version: "0.1.0" },
+  appCapabilities: {},
+  protocolVersion: "2026-01-26",
+}).then((r) => { theme(r && r.hostContext); send({ method: "ui/notifications/initialized" }); })
+  .catch((err) => { $("title").textContent = err.message; });
+</script>
+</body>
+</html>
