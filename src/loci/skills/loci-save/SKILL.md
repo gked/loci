@@ -195,7 +195,7 @@ token it returns. On `review: "shown"` the card is the preview, not chat text: s
 ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
 while the review card is off) confirm in chat: show the draft from `draft` (title, type, summary,
 tags, relations, body), plus the draft's `similar` list as a heads-up (not a blocking question),
-then on yes call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token`.
+then on yes call `loci__write_vault` with the fields in `draft`, unchanged, and its `review_token`. If the result has a `url`, give it as a `[View note](url)` link; never build one.
 
 ### 🔒 Duplicate check
 

@@ -59,8 +59,22 @@ const T_LATIN = {
   event: "eventus", asset: "res", log: "commentarius", default: "ignotum",
 };
 
-export function NodeDetail({ node, neighbors, onOpenUid, onBack, onShowTopology, paper }) {
+export function NodeDetail({ node, neighbors, onOpenUid, onBack, onShowTopology, paper, missingUid }) {
   const { t } = useI18n();
+  if (!node && missingUid) {
+    return (
+      <div data-testid="node-detail-missing" style={{ flex: 1, display: "grid", placeItems: "center" }} className="canvas">
+        <Meridian/>
+        <div style={{ textAlign: "center", position: "relative", zIndex: 2 }}>
+          <p style={{ fontFamily: "var(--font-display)", fontStyle: "italic", fontSize: 18, color: "var(--t-fg-mute)" }}>
+            {t("This note is not in the vault.")} <code>{missingUid}</code>
+          </p>
+          <button onClick={onBack} className="t-btn" style={{ padding: "4px 12px", fontSize: 11 }}>{t("← back")}</button>
+        </div>
+      </div>
+    );
+  }
+
   if (!node) {
     return (
       <div data-testid="node-detail-empty" style={{ flex: 1, display: "grid", placeItems: "center" }} className="canvas">

@@ -334,6 +334,10 @@ serves. `make dev` deliberately does not; see [development.md](development.md#ru
 
 The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `src/loci/api.py` facade the MCP server uses, so the UI can never drift onto a separate code path. It is read-only today (the API allows `GET` only); writes go through Claude.
 
+### Links to a note
+
+Every note has an address, `http://127.0.0.1:8765/#/node/<uid>`. While `loci` is running on this computer and serving the same vault, saving a note returns that address and the agent offers it as a **View note** link. If you start `loci` on another port, set `LOCI_UI_PORT` to the same number for your agent too.
+
 ### Vault index
 
 Everything in the vault, filterable by type along the top and by tag down the left rail. Each row carries its type dot, tags, uid, and last-updated date.

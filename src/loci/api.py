@@ -23,6 +23,7 @@ from typing import Optional
 
 import yaml
 
+from loci import web_link
 from loci import skill_assembly
 from loci.language import get_language
 from loci.tools.uid_generator import generate_uid as _generate_uid
@@ -72,6 +73,11 @@ def _vault_root() -> Path:
     if not config:
         raise RuntimeError(NOT_CONFIGURED_MESSAGE)
     return Path(config["vault_root"]).expanduser()
+
+
+def node_url(uid: str) -> str | None:
+    """The web app's address for a node, or None when no server can open it."""
+    return web_link.node_url(uid, _vault_root())
 
 
 def _serialized(fn):

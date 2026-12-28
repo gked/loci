@@ -51,6 +51,7 @@ also flagged where it is documented, so you don't have to remember this table.
 - [x] CI + git hooks: `main` protected locally and on GitHub, both suites run on every push
 - [x] Release pipeline: `make release` cuts the tag, CI builds the wheel (UI inside) and publishes it to PyPI (`loci-vault`) and a GitHub Release
 - [x] Save review card (MCP Apps): `propose_save` shows a draft node as a card with Edit and Save in Claude Desktop; nothing is written until Save. Other agents confirm in chat. Experimental, off by default (`review_card: auto` in config.yml turns it on). `review_before_save: true` (opt-in) forces that review for every note type, which otherwise saves automatically
+- [x] A link to each note in the web app, offered by the agent after a save while the app is running
 
 ### Next
 - [ ] Agent-neutral setup: install skills and register the MCP server for agents other than Claude (Codex and others) from `loci skills` and `setup.py`

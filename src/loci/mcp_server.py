@@ -364,6 +364,8 @@ def write_vault(
     and not for a save carrying a review_token, for an ask-first type, or for a batch save.
 
     Returns {uid, path, type, title}, plus
+    url (a link that opens the note in the Loci web app; present only while
+    that app is running on this computer with the same vault) and
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
@@ -441,6 +443,11 @@ def write_vault(
         # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
         # there is no moment where a written note's token is valid and unreserved.
         review_gate.release(review_token)
+    # Not during a batch: nobody is offered a link per file.
+    if isinstance(result, dict) and result.get("uid") and not review_gate.batch_open():
+        url = vault.node_url(result["uid"])
+        if url:
+            result["url"] = url
     return result
 
 
