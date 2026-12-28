@@ -11,7 +11,7 @@ process rather than the web server.
 
 The review card is experimental and off by default (`review_card` in config.yml, read
 by `review_gate.card_allowed`). Off, `propose_save` carries no view link and every client
-confirms in chat.
+confirms in chat. The same setting covers the other cards, the View card included.
 """
 from pathlib import Path
 

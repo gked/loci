@@ -130,10 +130,10 @@ window.addEventListener("message", (e) => {
     if (!data || !data.uid) { fail(); return; }
     const meta = d.params._meta || {};
     if (meta["loci/language"]) lang = /^ru/i.test(meta["loci/language"]) ? "ru" : "en";
-    let body = meta["loci/body"], truncated = !!meta["loci/truncated"];
+    let body = meta["loci/body"], truncated = !!meta["loci/truncated"], summary = meta["loci/summary"];
     // A host may send the result again without its _meta: keep what is shown.
-    if (body === undefined && note && note.uid === data.uid) ({ body, truncated } = note);
-    note = { ...data, body: body === undefined ? null : body, truncated };
+    if (body === undefined && note && note.uid === data.uid) ({ body, truncated, summary } = note);
+    note = { ...data, body: body === undefined ? null : body, truncated, summary };
     render();
   } else if (d.method === "ui/notifications/tool-cancelled") {
     fail();

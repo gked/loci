@@ -9,17 +9,18 @@ from loci.mcp_apps import show_note_html
 HOST = """<!doctype html><meta charset=utf-8>
 <body style="margin:0"><iframe id="v" sandbox="allow-scripts" style="width:600px;border:0;height:40px"></iframe>
 <script>
-window.opened = []; window.refuse = false;
+window.opened = []; window.refuse = false; window.isError = false; window.replies = [];
 const f = document.getElementById("v"); f.srcdoc = __VIEW__;
 const say = (m) => f.contentWindow.postMessage({jsonrpc: "2.0", ...m}, "*");
 window.addEventListener("message", (e) => {
   const d = e.data;
   if (e.source !== f.contentWindow) return;
+  if (!d.method) window.replies.push(d.id);
   if (d.method === "ui/initialize") say({id: d.id, result: {hostContext: {theme: "dark"}}});
   else if (d.method === "ui/notifications/initialized") say({method: "ui/notifications/tool-result", params: __RESULT__});
   else if (d.method === "ui/open-link") {
     window.opened.push(d.params.url);
-    say(window.refuse ? {id: d.id, error: {message: "no"}} : {id: d.id, result: {}});
+    say(window.refuse ? {id: d.id, error: {message: "no"}} : {id: d.id, result: {isError: window.isError}});
   } else if (d.method === "ui/notifications/size-changed") f.style.height = d.params.height + "px";
 });
 </script>"""
@@ -134,10 +135,83 @@ def test_an_error_or_a_cancelled_call_says_so(browser, tmp_path, method, params)
         page.close()
 
 
-def test_long_runs_of_spaces_do_not_freeze_the_renderer(card):
-    page, view = card(meta={"loci/body": "# a" + " " * 15000 + "x ##\n\na | b\n" + " " * 4000 + "x"})
-    view.locator("[data-testid=sn-view]").click()   # would take minutes with a backtracking pattern
-    expect(view.locator("[data-testid=sn-body] h1")).to_contain_text("x", timeout=5000)
+@pytest.mark.parametrize("source", [
+    '"# a" + " ".repeat(4000) + "x ##"',          # the old heading pattern: about 9 s
+    '"a | b\\n" + " ".repeat(100000) + "x"',       # the old table pattern: about 5 s
+])
+def test_long_runs_of_spaces_do_not_freeze_the_renderer(card, source):
+    _, view = card()
+    took = view.locator("body").evaluate(
+        f"() => {{ const s = {source}; const t = performance.now(); markdown(s); return performance.now() - t; }}")
+    assert took < 2000
+
+
+def test_summary_and_type_are_shown_and_survive_a_resend(card):
+    page, view = card({"subtype": "note"}, {"loci/summary": "Short. " * 200, "loci/truncated": True})
+    button = view.locator("[data-testid=sn-view]")
+    expect(button).to_have_attribute("aria-expanded", "false")
+    button.click()
+    expect(button).to_have_attribute("aria-expanded", "true")
+    expect(view.locator("[data-testid=sn-type]")).to_have_text("note · document")
+    expect(view.locator("[data-testid=sn-open]")).to_have_text("Open in Loci")
+    summary = view.locator("[data-testid=sn-summary]")
+    expect(summary).to_contain_text("Short.")
+    assert summary.bounding_box()["height"] <= 91      # a long summary scrolls, the card stays small
+    _deliver(page, {"structuredContent": {"uid": "abcd1234"}})
+    expect(view.locator("[data-testid=sn-title]")).to_have_text("abcd1234")    # no title: the uid
+    expect(summary).to_contain_text("Short.")
+    expect(view.locator("[data-testid=sn-body]")).to_contain_text("(shortened)")
+
+
+def test_a_later_error_or_cancel_leaves_the_shown_note_alone(card):
+    page, view = card()
+    title = view.locator("[data-testid=sn-title]")
+    _deliver(page, {"structuredContent": {"error": "gone"}})
+    page.evaluate("say({method: 'ui/notifications/tool-cancelled', params: {}})")
+    page.evaluate("say({id: 'p1', method: 'ping'})")
+    page.wait_for_function("window.replies.includes('p1')")     # the messages before it were handled
+    expect(title).to_have_text("A <b>title</b>")
+
+
+def test_it_takes_the_hosts_theme_and_ignores_other_senders(card):
+    page, view = card()
+    root = view.locator("html")
+    expect(root).to_have_attribute("data-theme", "dark")
+    page.evaluate("say({method: 'ui/notifications/host-context-changed', params: {theme: 'light'}})")
+    expect(root).to_have_attribute("data-theme", "light")
+    view.locator("body").evaluate(
+        "() => window.postMessage({jsonrpc: '2.0', method: 'ui/notifications/tool-result',"
+        " params: {structuredContent: {uid: 'x', title: 'Forged'}}}, '*')")
+    page.evaluate("say({id: 'p2', method: 'ui/resource-teardown'})")
+    page.wait_for_function("window.replies.includes('p2')")
+    expect(view.locator("[data-testid=sn-title]")).to_have_text("A <b>title</b>")
+
+
+def test_the_language_of_the_vault_decides_the_labels(card):
+    _, view = card(meta={"loci/language": "ru-RU"})
+    expect(view.locator("[data-testid=sn-view]")).to_have_text("Показать")
+
+
+def test_a_host_that_reports_a_link_error_shows_the_address(card):
+    page, view = card()
+    page.evaluate("window.isError = true")
+    view.locator("[data-testid=sn-view]").click()
+    view.locator("[data-testid=sn-open]").click()
+    expect(view.locator("[data-testid=sn-link]")).to_have_text(URL)
+
+
+def test_a_bare_note_prefers_the_address_to_the_path(card):
+    page, view = card()
+    _deliver(page, {"structuredContent": {"uid": "ffff0000", "url": URL, "path": "/v/bare.md"}})
+    expect(view.locator("[data-testid=sn-link]")).to_have_text(URL)
+
+
+def test_headings_and_indented_tables(card):
+    _, view = card(meta={"loci/body": "## Head ##\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |"})
+    view.locator("[data-testid=sn-view]").click()
+    body = view.locator("[data-testid=sn-body]")
+    expect(body.locator("h2")).to_have_text("Head")
+    expect(body.locator("td")).to_have_text(["1", "2"])
 
 
 def test_a_refused_link_in_the_body_is_shown_to_copy(card):

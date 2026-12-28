@@ -930,13 +930,19 @@ def show_note_view() -> str:
 _SHOW_NOTE_RESOURCE = mcp._resource_manager._resources[SHOW_NOTE_URI]
 
 
+def _card_text(value) -> str:
+    """A frontmatter value as text the protocol can carry. YAML escapes can spell lone
+    surrogates, and one of those in a result ends the server process."""
+    return str(value).encode("utf-16", "surrogatepass").decode("utf-16", "replace")[:1000]
+
+
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 @requires_vault
 def show_note(uid: str, ctx: Context = None) -> CallToolResult:
     """
     Offer a way to open a saved note: a View button or a link. Read-only, and it
-    returns none of the note's text: to read, quote, explain or summarise a note,
-    use read_vault.
+    returns neither the note's body nor its summary: to read, quote, explain or
+    summarise a note, use read_vault. That includes being asked what a note says.
 
     Call it when the user asks for a link to a note or to open it, and after a
     save whose result has `view_card: true`, if the user asked for that save (not
@@ -946,7 +952,8 @@ def show_note(uid: str, ctx: Context = None) -> CallToolResult:
     do not paste the note after a save. With `view: "unsupported"` there is no
     card: give the `url` as a [View note](url) link, never construct one, or
     without a `url` give the `path`; if they asked to see the content, show it
-    with read_vault.
+    with read_vault. If they asked for a link, give the `url` (or `path`) even
+    when `view` is "shown", and do the same if they say they see no card.
 
     Args:
         uid: the note's 8-character hex uid.
@@ -962,9 +969,9 @@ def show_note(uid: str, ctx: Context = None) -> CallToolResult:
         if fm is None:
             raise FileNotFoundError(uid)
         out = {"uid": uid, "path": str(path)}
-        for key in ("title", "type", "subtype", "summary"):
+        for key in ("title", "type", "subtype"):
             if fm.get(key):
-                out[key] = str(fm[key])[:1000]
+                out[key] = _card_text(fm[key])
     except (OSError, ValueError):
         out = {"error": f"No note with uid {uid!r} could be read."}
         return CallToolResult(
@@ -977,6 +984,7 @@ def show_note(uid: str, ctx: Context = None) -> CallToolResult:
         # The note's text goes to the card only, not into the model's context.
         meta = {
             "loci/body": body.strip()[:_SHOW_NOTE_BODY_MAX],
+            "loci/summary": _card_text(fm.get("summary") or ""),
             "loci/truncated": len(body.strip()) > _SHOW_NOTE_BODY_MAX,
             "loci/language": get_language(),
         }

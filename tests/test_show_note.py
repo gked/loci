@@ -27,8 +27,9 @@ def test_card_client_gets_the_body_outside_the_models_context(tmp_vault, monkeyp
     result = mcp_server.show_note(uid)
     out = result.structuredContent
     assert out["view"] == "shown"
-    assert (out["uid"], out["title"], out["type"], out["subtype"], out["summary"]) == (
-        uid, "Shown note", "document", "note", "Short.")
+    assert (out["uid"], out["title"], out["type"], out["subtype"]) == (uid, "Shown note", "document", "note")
+    assert result.meta["loci/summary"] == "Short."
+    assert "Short." not in result.content[0].text and "summary" not in out
     assert result.meta["loci/body"] == "The body."
     assert result.meta["loci/truncated"] is False
     assert "The body." not in result.content[0].text
@@ -42,6 +43,8 @@ def test_other_clients_get_the_path_and_no_body(tmp_vault, monkeypatch):
     assert result.structuredContent["path"].endswith(".md")
     assert "url" not in result.structuredContent
     assert result.meta is None
+    for text in ("The body.", "Short."):
+        assert text not in result.model_dump_json()
 
 
 def test_the_link_is_included_while_the_app_runs(tmp_vault, monkeypatch):
@@ -140,3 +143,97 @@ def test_a_readable_file_cannot_be_named_by_path(tmp_vault, tmp_path):
     inside = mcp_server.vault.node_path(_save())
     for name in (str(outside), str(inside), inside.name):
         assert set(mcp_server.show_note(name).structuredContent) == {"error"}, name
+
+
+def _rewrite(uid, pattern, line):
+    """Replace one frontmatter line of a saved note."""
+    path = mcp_server.vault.node_path(uid)
+    text, count = re.subn(pattern, lambda m: line, path.read_text(encoding="utf-8"), count=1, flags=re.M)
+    assert count == 1, text
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.mark.parametrize("escaped, shown", [(r"Party \ud83c\udf89", "Party \U0001F389"), (r"\ud800", "\ufffd")])
+def test_surrogate_escapes_in_frontmatter_do_not_break_the_result(tmp_vault, monkeypatch, escaped, shown):
+    uid = _save()
+    _card(monkeypatch)
+    _rewrite(uid, r"^title:.*$", f'title: "{escaped}"')
+    _rewrite(uid, r"^summary:.*$", f'summary: "{escaped}"')
+    result = mcp_server.show_note(uid)
+    result.model_dump_json()        # what the server does to send it
+    assert result.structuredContent["title"] == shown
+    assert result.meta["loci/summary"] == shown
+
+
+def test_returned_fields_are_bounded_strings(tmp_vault, monkeypatch):
+    uid = _save()
+    _card(monkeypatch)
+    _rewrite(uid, r"^title:.*$", "title: 2026-01-01")
+    _rewrite(uid, r"^summary:.*$", "summary: " + "s" * 5000)
+    result = mcp_server.show_note(uid)
+    assert result.structuredContent["title"] == "2026-01-01"
+    assert len(result.meta["loci/summary"]) == 1000
+
+
+def test_a_file_that_is_not_text_is_an_error(tmp_vault):
+    uid = _save()
+    mcp_server.vault.node_path(uid).write_bytes(b"---\ntitle: \xff\xfe\n---\n")
+    assert set(mcp_server.show_note(uid).structuredContent) == {"error"}
+
+
+def test_a_name_that_only_starts_like_a_uid_is_not_read(tmp_vault):
+    note = mcp_server.vault.node_path(_save())
+    note.with_name("deadbeef-notes.md").write_text(note.read_text(encoding="utf-8"), encoding="utf-8")
+    assert set(mcp_server.show_note("deadbeef-notes.md").structuredContent) == {"error"}
+
+
+def test_a_body_of_exactly_the_limit_is_not_marked_cut(tmp_vault, monkeypatch):
+    uid = _save("x" * mcp_server._SHOW_NOTE_BODY_MAX)
+    _card(monkeypatch)
+    assert mcp_server.show_note(uid).meta["loci/truncated"] is False
+
+
+def test_the_card_gets_the_vaults_language(tmp_vault, monkeypatch):
+    uid = _save()
+    _card(monkeypatch)
+    monkeypatch.setattr(mcp_server, "get_language", lambda: "ru-RU")
+    assert mcp_server.show_note(uid).meta["loci/language"] == "ru-RU"
+
+
+def _doc():
+    return dict(type="document", title="Twice", body="b",
+                extra_fields={"status": "draft", "subtype": "note", "source_url": "https://example.com/twice"})
+
+
+def _file():
+    return dict(format="bin", mime_type="application/octet-stream", title="Twice", content="AAEC",
+                is_base64=True, subtype="visual")
+
+
+@pytest.mark.parametrize("tool, args", [("write_vault", _doc()), ("save_asset", _file())])
+def test_both_saves_pass_the_client_on_and_a_duplicate_gets_no_card(tmp_vault, monkeypatch, tool, args):
+    client = object()
+    monkeypatch.setattr(mcp_server, "_client_supports_apps", lambda ctx: ctx is client)
+    save = getattr(mcp_server, tool)
+    first = save(**args, ctx=client)
+    assert first.get("view_card") is True, first
+    second = save(**args, ctx=client)
+    assert second.get("duplicate"), second
+    assert "view_card" not in second
+
+
+def test_the_tool_points_at_the_view_under_both_keys_with_its_mime_type(monkeypatch):
+    try:
+        monkeypatch.setenv("LOCI_REVIEW_CARD", "auto")
+        mcp_server.apply_review_card_setting()
+        assert mcp_server.mcp._tool_manager.get_tool("show_note").meta["ui/resourceUri"] == SHOW_NOTE_URI
+        assert mcp_server.mcp._resource_manager._resources[SHOW_NOTE_URI].mime_type == "text/html;profile=mcp-app"
+    finally:
+        monkeypatch.undo()
+        mcp_server.apply_review_card_setting()
+
+
+def test_the_docstring_covers_links_and_missing_cards():
+    doc = " ".join(mcp_server.show_note.__doc__.split())
+    assert 'give the `url` (or `path`) even when `view` is "shown"' in doc
+    assert "if they say they see no card" in doc
