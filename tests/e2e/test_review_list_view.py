@@ -168,6 +168,23 @@ def _seed_task(tmp_vault):
     return note
 
 
+def _seed_node(tmp_vault):
+    """A node question (a note the agent was unsure about) whose "Change type"
+    answer opens the free-form box."""
+    note = api.save(
+        type="document",
+        title="Ambiguous Note",
+        body="b",
+        relations=[],
+        extra_fields={
+            "subtype": "note",
+            "status": "draft",
+            "needs_user_review": [{"item": "node", "reason": "user was away", "added": "2026-12-18"}],
+        },
+    )
+    return note
+
+
 def _review_result():
     r = api.review_list()
     return {"structuredContent": {"review": "shown", **r}, "_meta": {"loci/language": "en"}}
@@ -222,9 +239,22 @@ def test_edit_answer_copies_to_clipboard_instead_of_messaging_the_model(card, tm
     card.page.context.grant_permissions(["clipboard-read", "clipboard-write"])
     view = card(_review_result())
 
+    freeform_input = view.locator("[data-testid='rl-freeform-input']")
+    submit = view.locator("[data-testid='rl-freeform-submit']")
+    # The free-form is hidden until an edit answer is chosen, so a user cannot
+    # type into a box whose Send button is still disabled.
+    expect(freeform_input).to_be_hidden()
+    expect(submit).to_be_hidden()
+
     view.locator("[data-testid='rl-answer'][data-answer='Edit']").click()
-    view.locator("[data-testid='rl-freeform-input']").fill("make it clearer")
-    view.locator("[data-testid='rl-freeform-submit']").click()
+    expect(freeform_input).to_be_visible()
+    expect(submit).to_be_visible()
+    # Arming reveals the box but leaves Send disabled until there is text.
+    expect(submit).to_be_disabled()
+
+    freeform_input.fill("make it clearer")
+    expect(submit).to_be_enabled()
+    submit.click()
 
     expect(view.locator("[data-testid=rl-sent]")).to_contain_text(
         "Copied — paste it in the chat and press Enter.")
@@ -237,5 +267,39 @@ def test_edit_answer_copies_to_clipboard_instead_of_messaging_the_model(card, tm
     assert _calls(card.page, "apply_review_answer") == []
     assert _ui_messages(card.page) == []
     # The entry stays armed (not disabled) so the user can retry.
-    expect(view.locator("[data-testid='rl-freeform-submit']")).to_be_enabled()
+    expect(submit).to_be_enabled()
+    assert card.errors == []
+
+
+def test_freeform_hidden_until_change_type_arms_it(card, tmp_vault):
+    _seed_node(tmp_vault)
+    view = card(_review_result())
+
+    freeform_input = view.locator("[data-testid='rl-freeform-input']")
+    submit = view.locator("[data-testid='rl-freeform-submit']")
+    expect(freeform_input).to_be_hidden()
+
+    view.locator("[data-testid='rl-answer'][data-answer='Change type']").click()
+    expect(freeform_input).to_be_visible()
+    expect(submit).to_be_disabled()
+    freeform_input.fill("article")
+    expect(submit).to_be_enabled()
+    assert card.errors == []
+
+
+def test_someone_else_arms_the_freeform(card, tmp_vault):
+    _seed(tmp_vault)
+    view = card(_review_result())
+
+    freeform_input = view.locator("[data-testid='rl-freeform-input']")
+    expect(freeform_input).to_be_hidden()
+
+    view.locator("[data-testid='rl-answer'][data-answer='Another <type>']").click()
+    someone_else = view.locator("[data-testid='rl-someone-else']")
+    expect(someone_else).to_be_visible()
+    # The candidate picker itself does not reveal the free-form.
+    expect(freeform_input).to_be_hidden()
+
+    someone_else.click()
+    expect(freeform_input).to_be_visible()
     assert card.errors == []
