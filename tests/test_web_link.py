@@ -3,6 +3,7 @@ import json
 import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -225,6 +226,22 @@ def test_a_duplicate_links_the_existing_note(tmp_vault, monkeypatch):
     second = mcp_server.write_vault(**note)
     assert second["duplicate"] is True
     assert second["url"].endswith(first["uid"])
+
+
+@pytest.mark.parametrize("tool", ["write_vault", "patch_vault", "save_asset"])
+def test_the_tool_tells_the_model_to_offer_the_link(tool):
+    doc = " ".join(getattr(mcp_server, tool).__doc__.split())
+    assert "[View note](url)" in doc and "never construct one" in doc
+
+
+@pytest.mark.parametrize("path, label", [
+    ("loci-save/SKILL.md", '"View note"'),
+    ("loci-save/SKILL.ru-RU.md", "«Открыть заметку»"),
+    ("references/update-workflow.md", '"View note"'),
+])
+def test_the_skill_text_offers_the_link(path, label):
+    text = (Path(web_link.__file__).parent / "skills" / path).read_text(encoding="utf-8")
+    assert "`url`" in text and label in text
 
 
 def test_patch_vault_and_save_asset_return_the_link(tmp_vault, monkeypatch):

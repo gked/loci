@@ -375,7 +375,8 @@ def write_vault(
     Returns {uid, path, type, title}, plus
     url (a link that opens the note in the Loci web app; present only while
     that app is running on this computer with the same vault; on a duplicate
-    refusal it opens the existing node) and
+    refusal it opens the existing node; when present, give it to the user as a
+    [View note](url) link, and never construct one) and
     tag_warnings when a tag names a project/entity/topic (belongs as a relation)
     or repeats the node's own type or subtype. The write has already happened;
     surface the warning and offer the fix.
@@ -1332,7 +1333,8 @@ def patch_vault(path: str, updates: dict, body: str = None) -> dict:
               text here, never inside updates. Pass "" to clear it.
 
     Returns {uid, path, type, title, ...}, plus url (the node's address in the web
-    app, while it is running with this vault) and tag_warnings when a tag names a
+    app, while it is running with this vault; give it to the user as a
+    [View note](url) link, never construct one) and tag_warnings when a tag names a
     project/entity/topic (belongs as a relation) or repeats the node's own type
     or subtype. The patch has already happened; surface the warning and offer the fix.
     Other warnings, all of which also arrive after the write: relation_warnings
@@ -2197,7 +2199,8 @@ def save_asset(
     Executes the full crash-safe write sequence. Returns {uid, asset_path, vault_path},
     plus tag_warnings when a tag names a project/entity/topic or repeats the
     node's own type or subtype — the same warning write_vault returns — and url,
-    the node's address in the web app, while it is running with this vault.
+    the node's address in the web app, while it is running with this vault; give
+    it to the user as a [View note](url) link, never construct one.
 
     Checks for duplicates itself, on a title or source_url match (the
     title-or-url check) — unlike write_vault, which refuses only on an

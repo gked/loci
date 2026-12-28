@@ -54,7 +54,7 @@ def _follow_link(page):
     page.evaluate(f"location.hash = '#/node/{UID}'")
 
 
-def test_footnote_and_heading_links_keep_the_note_open(app_page, base_url):
+def test_footnote_and_anchor_links_keep_the_note_open(app_page, base_url):
     def serve(route):
         data = route.fetch().json()
         data["body"] = "Claim.[^1] See [above](#nowhere).\n\n[^1]: Source."
@@ -112,6 +112,10 @@ def test_loading_is_not_reported_as_missing(app_page):
     _follow_link(app_page)
     expect(app_page.locator("[data-testid='node-detail-empty']")).to_be_visible()
     expect(app_page.locator(MISSING)).to_have_count(0)
+    for _ in range(100):
+        if held:
+            break
+        app_page.wait_for_timeout(50)
     held[0].continue_()
     expect(app_page.locator(DETAIL)).to_be_visible()
 
@@ -138,9 +142,48 @@ def test_a_server_error_stops_retrying_and_is_not_called_missing(app_page):
         calls.append(1)
         route.fulfill(status=500)
 
+    app_page.clock.install()
+    app_page.reload()
     app_page.route(_node_request, broken)
     _follow_link(app_page)
-    # Three retries back off 1, 2 and 4 s; a fourth would come 8 s later.
-    app_page.wait_for_timeout(17_000)
+    # Step the page's clock through the retry back-off; the short real wait lets
+    # each request reach the handler.
+    for _ in range(100):
+        if len(calls) >= 4:
+            break
+        app_page.clock.run_for(1_000)
+        app_page.wait_for_timeout(20)
+    app_page.clock.run_for(60_000)
+    app_page.wait_for_timeout(100)
     assert len(calls) == 4
     expect(app_page.locator(MISSING)).to_have_count(0)
+
+
+def test_back_restores_the_rail_row_with_its_screen(app_page):
+    task = app_page.locator("[data-testid='node-row'][data-uid='aaa00001']")
+    app_page.locator("[data-testid='type-filter'][data-type='task']").click()
+    expect(task).to_be_visible()
+    count = app_page.locator("[data-testid='node-row']").count()
+    task.click()
+    expect(app_page.locator(DETAIL)).to_be_visible()
+    app_page.get_by_role("button", name="▸ document").click()
+    app_page.locator("[data-testid='subtype-filter'][data-subtype='spec']").click()
+    app_page.locator("[data-testid='node-row']").first.click()
+    expect(app_page.locator(DETAIL)).to_be_visible()
+    app_page.go_back()   # document · spec
+    app_page.go_back()   # the task note
+    app_page.go_back()   # the task list
+    expect(app_page.locator("[data-testid='node-row']")).to_have_count(count)
+
+
+def test_back_across_two_screens_shows_the_target_and_closes_the_palette(app_page):
+    app_page.locator(ROW).click()
+    expect(app_page.locator(DETAIL)).to_be_visible()
+    app_page.keyboard.press("g")
+    expect(app_page.get_by_text(GRAPH_TITLE)).to_be_visible()
+    app_page.keyboard.press("ControlOrMeta+k")
+    palette = app_page.locator("[data-testid='palette-result']")
+    expect(palette.first).to_be_visible()
+    app_page.evaluate("history.go(-2)")
+    expect(app_page.locator(ROW)).to_be_visible()
+    expect(palette).to_have_count(0)

@@ -91,10 +91,10 @@ export default function App() {
       const write = first ? "replaceState" : "pushState";
       window.history[write](null, "", pathname + search + hash);
     }
-    // Each screen's history entry remembers it, so Back from a note returns
+    // Each screen's history entry remembers it and its rail row, so Back returns
     // there however the note was opened.
-    if (section !== "node") window.history.replaceState({ section }, "");
-  }, [section, selectedUid]);
+    if (section !== "node") window.history.replaceState({ section, child: activeChild }, "");
+  }, [section, selectedUid, activeChild]);
 
   // ...and the screen follows the address bar (Back, Forward, a pasted link).
   useEffect(() => {
@@ -105,8 +105,14 @@ export default function App() {
         setSection("node");
         setCmdOpen(false);
       } else if (!window.location.hash) {
-        const from = window.history.state?.section ?? "all";
-        setSection(s => s === "node" ? from : s);
+        const saved = window.history.state;
+        if (saved?.section) {
+          setSection(saved.section);
+          setActiveChild(saved.child ?? null);
+        } else {
+          setSection(s => s === "node" ? "all" : s);
+        }
+        setCmdOpen(false);
       }
     };
     window.addEventListener("popstate", onAddress);

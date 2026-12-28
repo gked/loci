@@ -336,7 +336,7 @@ The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `sr
 
 ### Links to a note
 
-Every note has an address, `http://127.0.0.1:8765/#/node/<uid>`. While `loci` is running on this computer and serving the same vault, saving or updating a note returns that address and the agent offers it as a **View note** link. If the note already exists, the link opens the existing one. The server needs the web UI: an installed Loci, or a bundle built into `src/loci/static/`; the vite servers of `make run` and `make dev` do not count. If you start `loci` on another port, set `LOCI_UI_PORT` to the same number in the `env` of your agent's Loci MCP entry.
+Every note has an address, `http://127.0.0.1:8765/#/node/<uid>`. While `loci` is running on this computer and serving the same vault, saving or updating a note returns that address and the agent offers it as a **View note** link. When a save is refused as a duplicate, the link opens the existing note. The server needs the web UI: an installed Loci, or a bundle built into `src/loci/static/`; the vite servers of `make run` and `make dev` do not count. If you start `loci` on another port, set `LOCI_UI_PORT` to the same number in the `env` of your agent's Loci MCP entry.
 
 ### Vault index
 

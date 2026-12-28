@@ -90,6 +90,9 @@ Updated: <path>
 Changed: <list of field names>
 ```
 
+If the result has a `url`, add a markdown link to it labelled "View note"; never
+build one.
+
 ## Archiving and unarchiving
 
 Archiving hides a node from graph queries and search by default:

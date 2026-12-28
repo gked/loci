@@ -58,8 +58,9 @@ export function LocalFileLink({ href, children, ...props }) {
   );
 }
 
-// A footnote or heading link scrolls in place. Letting it change the hash would
-// replace the note's own address (#/node/<uid>).
+// A same-page link (a footnote) scrolls in place. Letting it change the hash
+// would replace the note's own address (#/node/<uid>). Headings carry no ids, so
+// a link to one does nothing.
 function scrollToAnchor(event, href) {
   event.preventDefault();
   let id = href.slice(1);
