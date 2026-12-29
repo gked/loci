@@ -212,12 +212,15 @@ def field_problems(type_def, fields: dict, subtype: Optional[str] = None) -> lis
     each enum field holding a value outside its set."""
     problems: list[tuple[str, str]] = []
 
+    constraints = type_def.enum_constraints(subtype=subtype)
     for field_name in sorted(type_def.required_names()):
         if field_name not in fields or fields[field_name] is None:
-            problems.append((field_name,
-                f"Required field '{field_name}' is missing or null for type '{type_def.name}'"))
+            message = f"Required field '{field_name}' is missing or null for type '{type_def.name}'"
+            if field_name in constraints:
+                message += f". Must be one of: {sorted(constraints[field_name])}"
+            problems.append((field_name, message))
 
-    for field_name, valid_values in type_def.enum_constraints(subtype=subtype).items():
+    for field_name, valid_values in constraints.items():
         if field_name in fields and fields[field_name] is not None:
             if fields[field_name] not in valid_values:
                 problems.append((field_name,
@@ -309,31 +312,23 @@ def write_item(
 
     type_def = registry.get(type)
     subtype = (extra_fields or {}).get("subtype")
-    validation_errors = validate_required_fields(type_def, extra_fields, subtype=subtype)
-    if validation_errors:
-        return {"errors": validation_errors}
+    # Every problem is collected before refusing, so one retry can fix them all.
+    errors = validate_required_fields(type_def, extra_fields, subtype=subtype)
 
     relation_registry = get_relation_registry(vault_root)
-    relation_errors = []
     for rel in (relations or []):
         rel_type = rel.get("type")
         if rel_type and not relation_registry.is_valid(rel_type):
-            relation_errors.append(
+            errors.append(
                 f"Unknown relation type '{rel_type}'. "
                 f"Call read_meta(file='relation-dictionary') to see valid types."
             )
-    if relation_errors:
-        return {"errors": relation_errors}
 
     asset_issues = has_asset_issues(
         (extra_fields or {}).get("has_asset"), get_scheme_registry(vault_root)
     )
-    asset_errors = [m for severity, _, m in asset_issues if severity == "error"]
-    if asset_errors:
-        return {"errors": asset_errors}
+    errors += [m for severity, _, m in asset_issues if severity == "error"]
     asset_warnings = [m for severity, _, m in asset_issues if severity == "warning"]
-
-    vault_root.mkdir(parents=True, exist_ok=True)
 
     # A caller that already holds a uid (save_asset, which wrote an intent
     # file under it; a skill that called generate_uid first) passes it in
@@ -349,18 +344,24 @@ def write_item(
     if given_uid:
         uid = str(given_uid)
         if not UID_RE.fullmatch(uid):
-            return {"errors": [
+            errors.append(
                 f"uid '{uid}' is not a valid uid (8 lowercase hex characters). "
                 "Omit uid to have one generated, or call generate_uid for a fresh one."
-            ]}
-        taken = find_uid(vault_root, uid)
-        if taken is not None:
-            return {"errors": [
-                f"uid '{uid}' already belongs to {taken.name}. "
-                "Omit uid to have one generated, or call generate_uid for a fresh one."
-            ]}
+            )
+        else:
+            taken = find_uid(vault_root, uid)
+            if taken is not None:
+                errors.append(
+                    f"uid '{uid}' already belongs to {taken.name}. "
+                    "Omit uid to have one generated, or call generate_uid for a fresh one."
+                )
     else:
         uid = generate_uid()
+
+    if errors:
+        return {"errors": errors}
+
+    vault_root.mkdir(parents=True, exist_ok=True)
 
     # Duplicate check
     if not skip_duplicate_check:

@@ -66,6 +66,7 @@ from loci.tools import notice_state
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
+from loci.tools.type_registry import TypeRegistry
 from mcp.server.fastmcp import Context, FastMCP
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 from loci.tools.vault_init import (
@@ -377,7 +378,12 @@ def write_vault(
     ctx: Context = None,
 ) -> dict:
     """
-    Write a new item to the Loci vault. Whether a save needs a review first is governed
+    Write a new item to the Loci vault. Do not call `settings` before a save: this tool
+    applies the save policy itself, and refuses an ask-first save with what to do next.
+    A `duplicate` result wrote nothing: ask the user before allow_duplicate=true. Never
+    construct a `url`; give the user only the one a result carries.
+
+    Whether a save needs a review first is governed
     by `behavior.yaml` (vault/skills/behavior.yaml): a type marked automatic saves straight
     through, while an ask-first type must come through propose_save — call it first, it
     shows the user the draft and they confirm (a card in clients that can render one);
@@ -474,6 +480,32 @@ def write_vault(
         # there is no moment where a written note's token is valid and unreserved.
         review_gate.release(review_token)
     return _offer_card(_with_url(result), ctx)
+
+
+def _type_fields_help() -> str:
+    """The extra_fields each packaged type requires, and every enum's values, for the
+    write_vault description. Built from ontology.yaml so the two cannot drift."""
+    def show(f):
+        return f"{f.name} ({'|'.join(f.values) if f.values else f.type})"
+
+    lines = []
+    for td in TypeRegistry.load(REFERENCES_DIR / "ontology.yaml").types():
+        parts = [", ".join(show(f) for f in td.required_fields) or "none"]
+        optional = [show(f) for f in td.optional_fields if f.values]
+        optional += [f"{show(f)} for subtype {name}" for name, fields in td.subtype_fields.items()
+                     for f in fields if f.values]
+        if optional:
+            parts.append("optional " + ", ".join(optional))
+        lines.append(f"      {td.name}: {'; '.join(parts)}")
+    return ("\n    Required extra_fields by type, with the only values each enum takes:\n"
+            + "\n".join(lines)
+            + "\n    For a type the user defined, read_meta(file=\"ontology-user\").\n")
+
+
+# Placed near the top, not appended: some clients cut a tool description at 2048 characters.
+_write_tool = mcp._tool_manager.get_tool("write_vault")
+_write_tool.description = _write_tool.description.replace(
+    "one a result carries.\n", "one a result carries.\n" + _type_fields_help(), 1)
 
 
 # Clients that declare the MCP Apps extension but do not render the card in every
@@ -611,7 +643,8 @@ def propose_save(
     saved. When the result says `review: "shown"` the card is the preview, so do not
     describe the draft in chat as well.
 
-    Takes the same fields as write_vault. Clients that can render it open a card
+    Takes the same fields as write_vault, whose description lists the extra_fields
+    each type requires. Clients that can render it open a card
     showing the node as it will be stored, with Edit and Save buttons; the user
     saves (or edits, then saves) there, and a message normally tells you what happened (if the
     user says they saved and none arrived, read the node back to check).
@@ -1068,6 +1101,11 @@ def settings(ctx: Context = None) -> CallToolResult:
     """
     Show the current save policy on a settings card, or as text where no card
     can be shown. Read-only: nothing is changed here.
+
+    Call this only when the user asks to see or change their Loci settings. It puts
+    a card in front of them. To read the policy yourself, use
+    read_meta(file="behavior"), which shows nothing. Do not call it before a save:
+    write_vault applies the policy itself.
 
     The card shows the `automatic_saving` toggle and the ask-first checkbox list
     (the type vocabulary). The user edits there and the card applies the change
@@ -2355,7 +2393,8 @@ def save_asset(
         domains:     One or more domain taxonomy values.
         relations:   List of {uid, type} dicts linking to other vault nodes.
         node_type:   Vault node type: 'document' or 'asset'.
-        subtype:     asset → 'book', 'video', 'music', 'podcast', 'presentation',
+        subtype:     `subtype` is required when node_type is asset.
+                     asset → 'book', 'video', 'music', 'podcast', 'presentation',
                      'visual', 'physical'. document → 'report', 'transcript',
                      'spec', 'plan', 'meeting-notes', 'essay', 'journal', or
                      'note' (the default when omitted).
