@@ -378,13 +378,14 @@ def write_vault(
     ctx: Context = None,
 ) -> dict:
     """
-    Write a new item to the Loci vault. Whether a save needs a review first is governed
+    Write a new item to the Loci vault. Do not call `settings` before a save: this tool
+    applies the save policy itself, and refuses an ask-first save with what to do next.
+
+    Whether a save needs a review first is governed
     by `behavior.yaml` (vault/skills/behavior.yaml): a type marked automatic saves straight
     through, while an ask-first type must come through propose_save — call it first, it
     shows the user the draft and they confirm (a card in clients that can render one);
     pass the review_token it returned, with the note unchanged, once the user has confirmed.
-    Do not call `settings` before a save: this tool applies the policy itself, and refuses
-    an ask-first save with what to do next.
     Setting `review_before_save: true` (or LOCI_REVIEW_BEFORE_SAVE=true) forces that review
     for every note type, automatic ones included (files saved through save_asset are not gated).
 
@@ -499,7 +500,10 @@ def _type_fields_help() -> str:
             + "\n    For a type the user defined, read_meta(file=\"ontology-user\").\n")
 
 
-mcp._tool_manager.get_tool("write_vault").description += _type_fields_help()
+# Placed near the top, not appended: some clients cut a tool description at 2048 characters.
+_write_tool = mcp._tool_manager.get_tool("write_vault")
+_write_tool.description = _write_tool.description.replace(
+    "what to do next.\n", "what to do next.\n" + _type_fields_help(), 1)
 
 
 # Clients that declare the MCP Apps extension but do not render the card in every
@@ -2387,7 +2391,8 @@ def save_asset(
         domains:     One or more domain taxonomy values.
         relations:   List of {uid, type} dicts linking to other vault nodes.
         node_type:   Vault node type: 'document' or 'asset'.
-        subtype:     asset → 'book', 'video', 'music', 'podcast', 'presentation',
+        subtype:     `subtype` is required when node_type is asset.
+                     asset → 'book', 'video', 'music', 'podcast', 'presentation',
                      'visual', 'physical'. document → 'report', 'transcript',
                      'spec', 'plan', 'meeting-notes', 'essay', 'journal', or
                      'note' (the default when omitted).

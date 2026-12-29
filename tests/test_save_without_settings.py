@@ -18,7 +18,7 @@ def test_settings_is_only_for_when_the_user_asks():
 
 
 def test_write_vault_says_not_to_check_settings_first():
-    assert "Do not call `settings` before a save: this tool applies the policy itself" in _description("write_vault")
+    assert "Do not call `settings` before a save: this tool applies the save policy itself" in _description("write_vault")
 
 
 def test_write_vault_lists_every_required_field_and_enum_value():
@@ -31,6 +31,18 @@ def test_write_vault_lists_every_required_field_and_enum_value():
     assert "conversation: participants (array), platform (claude|chatgpt|human|other)" in text
     assert "priority (high|medium|low)" in text
     assert "genre (philosophy-psychology|" in text and "for subtype book" in text
+
+
+def test_the_field_list_survives_a_client_that_cuts_descriptions():
+    text = mcp_server.mcp._tool_manager.get_tool("write_vault").description
+    end = 'read_meta(file="ontology-user").'
+    assert "Required extra_fields by type" in text and end in text
+    assert text.index(end) + len(end) <= 2048
+
+
+def test_propose_save_and_save_asset_say_where_the_required_fields_are():
+    assert "whose description lists the extra_fields each type requires" in _description("propose_save")
+    assert "`subtype` is required when node_type is asset" in _description("save_asset")
 
 
 def test_a_missing_enum_field_names_its_values(tmp_vault):
