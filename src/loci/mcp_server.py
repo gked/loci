@@ -380,6 +380,8 @@ def write_vault(
     """
     Write a new item to the Loci vault. Do not call `settings` before a save: this tool
     applies the save policy itself, and refuses an ask-first save with what to do next.
+    A `duplicate` result wrote nothing: ask the user before allow_duplicate=true. Never
+    construct a `url`; give the user only the one a result carries.
 
     Whether a save needs a review first is governed
     by `behavior.yaml` (vault/skills/behavior.yaml): a type marked automatic saves straight
@@ -503,7 +505,7 @@ def _type_fields_help() -> str:
 # Placed near the top, not appended: some clients cut a tool description at 2048 characters.
 _write_tool = mcp._tool_manager.get_tool("write_vault")
 _write_tool.description = _write_tool.description.replace(
-    "what to do next.\n", "what to do next.\n" + _type_fields_help(), 1)
+    "one a result carries.\n", "one a result carries.\n" + _type_fields_help(), 1)
 
 
 # Clients that declare the MCP Apps extension but do not render the card in every

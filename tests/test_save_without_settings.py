@@ -38,6 +38,8 @@ def test_the_field_list_survives_a_client_that_cuts_descriptions():
     end = 'read_meta(file="ontology-user").'
     assert "Required extra_fields by type" in text and end in text
     assert text.index(end) + len(end) <= 2048
+    visible = " ".join(text[:2048].split())
+    assert "ask the user before allow_duplicate=true. Never construct a `url`" in visible
 
 
 def test_propose_save_and_save_asset_say_where_the_required_fields_are():
