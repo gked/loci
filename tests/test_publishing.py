@@ -10,9 +10,11 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 
 from loci import api
+from loci.http_server import build_cli
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -76,6 +78,31 @@ def test_readme_images_use_absolute_urls_so_they_render_on_pypi():
     assert sources
     relative = [s for s in sources if not s.startswith("https://")]
     assert relative == []
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.ru.md"])
+def test_readme_gives_an_installing_agent_every_step(name):
+    """An agent that installs from PyPI has only this page to go on."""
+    text = (REPO_ROOT / name).read_text(encoding="utf-8")
+    block = text.split("<!-- agent-install -->")[1].split("<!-- /agent-install -->")[0]
+
+    for needed in (
+        "https://pypi.org/project/loci-vault/",
+        "uv tool install loci-vault",
+        "uv tool update-shell",
+        "loci setup --target",
+        "set_vault_root",
+    ):
+        assert needed in block, needed
+
+
+def test_loci_help_lists_the_install_steps_on_their_own_lines():
+    """Installing a wheel prints no next step, so `--help` has to."""
+    lines = [line.strip() for line in build_cli().format_help().splitlines()]
+
+    steps = [line[:2] for line in lines if line[:2] in ("1.", "2.", "3.")]
+    assert steps == ["1.", "2.", "3."]
+    assert any("loci setup --target" in line for line in lines)
 
 
 def _workflow() -> dict:

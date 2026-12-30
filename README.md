@@ -91,10 +91,35 @@ supported systems below.
 Agents (Claude Code, Claude Desktop, Hermes) are covered per platform in
 [the setup guide](https://github.com/gked/loci/blob/main/docs/setup.md).
 
-**Shortcut: ask the agent to do it.** In Claude Code, say *"Install Loci and
-set it up for me"*. The agent runs `uv tool install loci-vault` and
-`loci setup` (it asks your permission first), then tells you to restart Claude
-Code and say *"Set up Loci"*. The steps below are the same flow by hand.
+<!-- agent-install -->
+### Install with an AI agent
+
+Paste this to your agent:
+
+```
+Install loci-vault from PyPI and set it up. Follow https://pypi.org/project/loci-vault/
+```
+
+**Steps for the agent:**
+
+1. Run `uv tool install loci-vault` (on Windows, use the command in the table
+   above). The package is `loci-vault`. Do not install `loci`: that is an
+   unrelated project.
+2. If the shell cannot find `loci`, run `uv tool update-shell` and open a new
+   shell.
+3. Run `loci setup --target claude` (Claude Code) or
+   `loci setup --target hermes` (Hermes). This writes to the agent's
+   configuration, so ask the user first. For other agents, see
+   [Agent support](#agent-support).
+4. Ask the user to restart the agent. The Loci tools load only after a restart.
+5. Ask the user where the vault must be (for example `~/loci/vault`), then call
+   the `set_vault_root` tool of the `loci` MCP server with that path.
+
+Do not run `loci` with no arguments to test the install: it starts the web
+server and does not return. Use `loci --help`.
+<!-- /agent-install -->
+
+The steps below are the same flow by hand.
 
 **1. Install from PyPI**
 

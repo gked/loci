@@ -1081,13 +1081,23 @@ def build_cli():
 
     parser = argparse.ArgumentParser(
         prog="loci",
-        description="Serve the Loci API.",
-        epilog=(
-            "Subcommands: setup — install skills and register the MCP server; "
-            "skills — install or update the Loci skills; register — add the MCP server to your agent; "
-            "telemetry — opt-in local timing of MCP requests; "
-            "hook — record a finished session's transcript path for the daily summary."
-        ),
+        description="Serve the Loci web app and API. With no subcommand it runs until stopped.",
+        epilog="""\
+first-time setup:
+  1. loci setup --target claude    (or hermes, or all)
+  2. restart your agent
+  3. tell the agent: point Loci at ~/loci/vault
+
+subcommands:
+  setup      install skills and register the MCP server
+  skills     install or update the Loci skills
+  register   add the MCP server to your agent
+  telemetry  opt-in local timing of MCP requests
+  hook       record a finished session's transcript path for the daily summary
+
+docs: https://pypi.org/project/loci-vault/
+""",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--host", default=os.environ.get("LOCI_UI_HOST", "127.0.0.1"))
     parser.add_argument("--port", type=int, default=int(os.environ.get("LOCI_UI_PORT", 8765)))
