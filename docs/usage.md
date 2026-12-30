@@ -50,7 +50,7 @@ The rest of this page is the mechanics of each; [examples.md](examples.md) is on
 
 ## Teach the agent once
 
-Claude picks a skill from the wording of the request, and a bare "save this"
+The agent picks a skill from the wording of the request, and a bare "save this"
 is ambiguous enough to land in a scratch file, another notes tool, or nowhere.
 You can say "loci" or "my vault" every time, or tell it once what those words
 mean to you. In Claude Code, add a line to `~/.claude/CLAUDE.md` (or type it
@@ -195,7 +195,7 @@ Each skill has two halves. The packaged procedure ships inside Loci and is
 replaced on every upgrade. Your additions live in the vault —
 `<vault>/skills/loci-save.md`, `loci-query.md`, `loci-inbox.md`,
 `loci-ingest-directory.md` — seeded once and never overwritten. Every
-time a skill runs, the MCP server hands Claude the procedure with your file
+time a skill runs, the MCP server hands the agent the procedure with your file
 appended, under a preamble that says how they combine: **your additions win
 wherever they disagree with the procedure, except under headings marked 🔒**,
 which hold no matter what you write. (The locked sections are the safety
@@ -208,7 +208,7 @@ From now on, when saving meeting notes, always tag them #meeting-notes and
 link every attendee who has an entity node.
 ```
 
-Claude writes it to the overlay with `write_skill`, and it is in force on the
+The agent writes it to the overlay with `write_skill`, and it is in force on the
 next save — nothing to reinstall, nothing to restart. Rules that have earned
 their place there look like:
 
@@ -222,7 +222,7 @@ their place there look like:
 The file is plain Markdown, so you can also edit it by hand. Keep each rule
 short and concrete: the model follows them verbatim, and a paragraph of
 context is a paragraph it has to hold in its head on every run. To see what is
-currently in force, ask Claude to read the skill — the additions are the last
+currently in force, ask the agent to read the skill — the additions are the last
 section of what `read_skill` returns.
 
 What goes where:
@@ -231,7 +231,7 @@ What goes where:
 |---|---|
 | Change how a skill behaves for you | the skill's overlay in `<vault>/skills/` |
 | Add a type, relation, or scheme | `ontology-user.yaml` and friends — see below |
-| Teach Claude which words mean "use Loci" | `~/.claude/CLAUDE.md` — see [above](#teach-the-agent-once) |
+| Teach the agent which words mean "use Loci" | `~/.claude/CLAUDE.md` — see [above](#teach-the-agent-once) |
 
 ## Extending the ontology
 
@@ -241,11 +241,11 @@ without touching your work:
 | Layer | Files in `<vault>/meta/` | Who writes it | On upgrade |
 |---|---|---|---|
 | **Canonical** | `ontology.yaml`, `relation-dictionary.yaml`, `scheme-dictionary.yaml` | Loci | Reseeded whenever `META_VERSION` moves — edits are overwritten |
-| **Yours** | `ontology-user.yaml`, `relation-dictionary-user.yaml`, `scheme-dictionary-user.yaml`, `tag-dictionary.md` | You, or Claude on your behalf | Seeded once, never overwritten |
+| **Yours** | `ontology-user.yaml`, `relation-dictionary-user.yaml`, `scheme-dictionary-user.yaml`, `tag-dictionary.md` | You, or the agent on your behalf | Seeded once, never overwritten |
 
 At startup the registries load the canonical file, then layer the user file on
 top. The result is one vocabulary: a type you defined is validated on write,
-checked by `lint_vault`, and offered to Claude exactly like a shipped one.
+checked by `lint_vault`, and offered to the agent exactly like a shipped one.
 
 ### Defining a type
 
@@ -256,7 +256,7 @@ Define a `recipe` type in my loci vault that extends `procedure`, with
 optional `servings` and `cuisine` fields.
 ```
 
-Claude calls `validate_type`, then `define_type`, which appends the entry to
+The agent calls `validate_type`, then `define_type`, which appends the entry to
 `ontology-user.yaml` and reloads the registry — the type is usable in the same
 session, no restart. You can also edit the YAML by hand; it is picked up on
 the next server start.
@@ -332,7 +332,7 @@ make dev          # scratch dev vault:  API on :8765 + Vite dev server on :5173
 `make run` reads `~/.config/loci/config.yml` — the same vault the MCP server
 serves. `make dev` deliberately does not; see [development.md](development.md#running).
 
-The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `src/loci/api.py` facade the MCP server uses, so the UI can never drift onto a separate code path. It is read-only today (the API allows `GET` only); writes go through Claude.
+The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `src/loci/api.py` facade the MCP server uses, so the UI can never drift onto a separate code path. It is read-only today (the API allows `GET` only); writes go through the agent.
 
 ### Links to a note
 

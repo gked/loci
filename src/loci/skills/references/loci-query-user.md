@@ -3,7 +3,7 @@
 Loci appends this file to the `loci-query` skill (the one that answers questions from the vault)
 every time the skill is read. Write your own rules here in plain prose:
 preferences, defaults, exceptions, house conventions. Keep each one short and
-concrete — the model follows them verbatim. Ask Claude to add one ("from now on, …")
+concrete — the model follows them verbatim. Ask the agent to add one ("from now on, …")
 and it lands here via `write_skill`.
 
 Where this file disagrees with the packaged procedure, this file wins — except

@@ -252,7 +252,7 @@ only `brainstorm` on a note that is `about` Product Management.
 
 Loci checks this as you go. Saving a note whose tag names a project, entity, or
 topic — or repeats the note's own type or subtype — comes back with a
-`tag_warnings` line, and Claude offers the edge instead. The linter reports the
+`tag_warnings` line, and the agent offers the edge instead. The linter reports the
 same across the whole vault, plus spellings that differ only by a hyphen or a
 plural (`open-question` / `open-questions`) and a census of tags used once.
 
@@ -299,7 +299,7 @@ never touched by upgrades:
 
 ### Adding a type
 
-Ask Claude: *"I want a `recipe` type that extends `procedure`, with `servings`
+Ask the agent: *"I want a `recipe` type that extends `procedure`, with `servings`
 and `cuisine` fields."* It'll validate and register it.
 
 Three rules constrain what you can define:
@@ -322,7 +322,7 @@ just want to *find* your recipes, a `#recipe` tag on a `procedure` is better.
 ### Adding a relation or scheme
 
 Same idea, same rules: no collisions with canonical names, additive only. Ask
-Claude to define it and it's usable immediately.
+the agent to define it and it's usable immediately.
 
 ---
 
@@ -345,7 +345,7 @@ Deliberately not all at once:
 The third one matters more than it sounds. The ontology evolves — a field
 becomes required, an enum gains a value — and notes written last year can fall
 out of compliance without anyone touching them. That's **ontology drift**, and
-the linter is how you find it. Claude surfaces the count when you save something
+the linter is how you find it. The agent surfaces the count when you save something
 and offers to help fix it.
 
 ---
@@ -392,7 +392,7 @@ you don't have to.
 
 ---
 
-## Asking Claude about it
+## Asking the agent about it
 
 You don't have to read YAML. Any of these work:
 
@@ -402,7 +402,7 @@ You don't have to read YAML. Any of these work:
 - *"Lint my vault and tell me what's broken."*
 - *"Define a `workout` type extending `procedure`."*
 
-Claude reads the same registry files the system enforces, so the answer is
+The agent reads the same registry files the system enforces, so the answer is
 always the live truth rather than a description of it.
 
 ---

@@ -85,7 +85,7 @@ the user decides. For each, ask: skip it → `loci__update_inbox_item(path=..., 
 or save a second copy → `loci__update_inbox_item(path=..., status="pending", allow_duplicate=true)`
 and the next file batch saves it. Never re-queue without asking.
 
-### Content batch (Claude-assisted)
+### Content batch (agent-assisted)
 
 Call `loci__get_inbox_content_batch()`.
 

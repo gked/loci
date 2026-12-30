@@ -1,12 +1,12 @@
 # Examples
 
 One prompt per situation, what Loci writes, and how you get it back. Every
-example assumes you have told Claude once to treat "save", "remember", and
+example assumes you have told the agent once to treat "save", "remember", and
 "what do I know" as vault operations — see
 [Teach the agent once](usage.md#teach-the-agent-once). Until then, say "loci"
 or "my vault" in the request.
 
-Each save ends the same way: Claude classifies the type and links nodes it
+Each save ends the same way: the agent classifies the type and links nodes it
 recognises, flagging anything uncertain for review. A type your
 `behavior.yaml` marks ask-first is previewed before it is written.
 
@@ -41,7 +41,7 @@ Save my notes from today's design review as meeting notes
 ```
 
 → `document` node with `status` and a `subtype` (`meeting-notes`, `essay`,
-`spec`, …). If it reads as a sequence of steps, Claude will suggest
+`spec`, …). If it reads as a sequence of steps, the agent will suggest
 `procedure` instead.
 
 ### A reference to a file you keep elsewhere
@@ -66,7 +66,7 @@ Add this ebook to my library: ~/Books/name-of-the-rose.epub
 
 → `asset` node with `subtype: book` and `storage: physical | digital | both`;
 the ebook form also gets a `has_asset` location. A book you *read* but don't
-own is an `article` with `subtype: book` instead — Claude will ask if it can't
+own is an `article` with `subtype: book` instead — the agent will ask if it can't
 tell.
 
 ### Reading notes on a book
@@ -147,7 +147,7 @@ Create a topic: stoicism. Link the Marcus Aurelius notes and the two reading log
 ```
 
 → `topic` node with `status`; the named nodes get edges to it. If you would
-only ever use the subject as a filter, a tag is better — Claude will say so.
+only ever use the subject as a filter, a tag is better — the agent will say so.
 
 ### A backlog of files
 

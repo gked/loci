@@ -53,14 +53,14 @@ remember.
   that you make by hand.
 - **Saves automatically.** Saves are automatic by default: the note is written
   without a confirmation prompt, except ask-first types (`project` by default)
-  and anything your app's own permission settings still stop. In Claude
-  Desktop, an experimental card (off by default; `review_card: auto` in
+  and anything your app's own permission settings still stop. In an app that
+  can show cards, an experimental card (off by default; `review_card: auto` in
   `config.yml` turns it on, then restart the agent) shows an ask-first note as
   it will be stored. You edit it if you want, and nothing is written until you
   click Save.
 
-**Who it is for.** You use an AI agent every day (Claude Code is fully
-supported). You want one place for what you read, write, and decide, in a
+**Who it is for.** You use an AI agent every day (see
+[Agent support](#agent-support)). You want one place for what you read, write, and decide, in a
 format that no platform owns.
 
 Ask questions that a folder cannot answer: *what do I know about stoicism?*
@@ -88,7 +88,7 @@ supported systems below.
 | Other Windows (Windows 11 on x64 hardware, Windows 10, Home or Server editions) | Not tested | No claim either way. |
 | Linux | Not supported | CI runs the unit and browser suites on it. A manual install of the published package on Ubuntu (arm64) also worked. |
 
-Agents (Claude Code, Claude Desktop, Hermes) are covered per platform in
+Each agent is covered per platform in
 [the setup guide](https://github.com/gked/loci/blob/main/docs/setup.md).
 
 <!-- agent-install -->
@@ -146,7 +146,7 @@ loci setup
 ```
 
 This installs the skills and registers the MCP server in one step. If Loci
-finds one agent (Claude Code or Hermes), it uses it. If it finds several, it
+finds one supported agent, it uses it. If it finds several, it
 asks you which. To skip the question, add `--target claude`,
 `--target hermes`, or `--target all`. It is safe to run again.
 
@@ -160,7 +160,7 @@ Saving feels slow? `loci telemetry on` records timings locally, and
 
 **3. Choose a vault folder**
 
-Restart Claude Code. Then tell it where the vault must be:
+Restart your agent. Then tell it where the vault must be:
 
 ```
 Point Loci at ~/loci/vault
@@ -206,7 +206,7 @@ Loci is a standard MCP server. Any agent that supports MCP can use it.
 | DeepSeek Harness and other agents | Untested. Manual setup, or ask the agent to set itself up. [Steps](https://github.com/gked/loci/blob/main/docs/setup.md#other-agents-deepseek-harness-and-others). |
 | Codex and other MCP clients | Expected to work. Not tested. Do the steps below. |
 
-For an agent other than Claude Code:
+For an agent that `loci setup` does not cover:
 
 1. Register the MCP server with your agent. For Codex:
    `codex mcp add loci -- loci-mcp`. For other agents, see their MCP
