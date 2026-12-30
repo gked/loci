@@ -107,16 +107,23 @@ Install loci-vault from PyPI and set it up. Follow https://pypi.org/project/loci
    unrelated project.
 2. If the shell cannot find `loci`, run `uv tool update-shell` and open a new
    shell.
-3. Run `loci setup --target claude` (Claude Code) or
-   `loci setup --target hermes` (Hermes). This writes to the agent's
-   configuration, so ask the user first. For other agents, see
+3. Ask the user before you go on. `loci setup` changes the agent's settings:
+   it installs the Loci skills and registers the `loci` MCP server. For Claude
+   Code it also adds a `SessionEnd` hook to `~/.claude/settings.json`, which
+   records the path of each finished session's transcript for the daily summary,
+   and it registers the server in Claude Desktop if that is installed.
+4. Run `loci setup --target claude` (Claude Code) or
+   `loci setup --target hermes` (Hermes). For other agents, see
    [Agent support](#agent-support).
-4. Ask the user to restart the agent. The Loci tools load only after a restart.
-5. Ask the user where the vault must be (for example `~/loci/vault`), then call
-   the `set_vault_root` tool of the `loci` MCP server with that path.
+5. Check for a vault: if `~/.config/loci/config.yml` has a `vault_root`, keep
+   it and skip the vault question. If not, ask the user where the vault must be
+   (for example `~/loci/vault`).
+6. Ask the user to restart the agent, because the Loci tools load only after a
+   restart. A new session does not remember these steps, so for a new vault give
+   the user this sentence to send after the restart: `Point Loci at <path>`.
 
-Do not run `loci` with no arguments to test the install: it starts the web
-server and does not return. Use `loci --help`.
+Do not run `loci` with no arguments to test the install: with a vault set, it
+starts the web server and does not return. Use `loci --help`.
 <!-- /agent-install -->
 
 The steps below are the same flow by hand.
