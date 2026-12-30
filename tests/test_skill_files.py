@@ -412,3 +412,10 @@ def test_loci_save_step_2_requires_tag_dictionary_read(
     assert 'loci__find_nodes(type="topic")' in always
     # Mandatory now means the tag-dictionary is no longer in the conditional list.
     assert "tag-dictionary" not in conditional, "tag-dictionary is still listed as conditional"
+
+
+def test_save_skill_has_the_agent_read_a_file_before_saving_it():
+    """save_asset writes a title-only body, so the summary is what a search can match."""
+    skills = Path(__file__).parent.parent / "src" / "loci" / "skills" / "loci-save"
+    assert "**Read the file before saving it.**" in (skills / "SKILL.md").read_text(encoding="utf-8")
+    assert "**Прочитайте файл перед сохранением.**" in (skills / "SKILL.ru-RU.md").read_text(encoding="utf-8")

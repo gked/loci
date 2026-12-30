@@ -2388,7 +2388,9 @@ def save_asset(
         format:      File extension: html, pdf, png, mp4, mp3, mov, etc.
         mime_type:   MIME type: text/html, application/pdf, video/mp4, etc.
         title:       Title for the vault proxy node.
-        summary:     One-paragraph summary.
+        summary:     One-paragraph summary. Read the file first and pass it: a
+                     node with only a title can't be found by its content. If
+                     you can't read the file, say so to the user; don't guess.
         tags:        3-6 freeform lowercase hyphenated tags.
         domains:     One or more domain taxonomy values.
         relations:   List of {uid, type} dicts linking to other vault nodes.
