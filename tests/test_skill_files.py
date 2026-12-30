@@ -416,6 +416,12 @@ def test_loci_save_step_2_requires_tag_dictionary_read(
 
 def test_save_skill_has_the_agent_read_a_file_before_saving_it():
     """save_asset writes a title-only body, so the summary is what a search can match."""
-    skills = Path(__file__).parent.parent / "src" / "loci" / "skills" / "loci-save"
-    assert "**Read the file before saving it.**" in (skills / "SKILL.md").read_text(encoding="utf-8")
-    assert "**Прочитайте файл перед сохранением.**" in (skills / "SKILL.ru-RU.md").read_text(encoding="utf-8")
+    skills = Path(__file__).parent.parent / "src" / "loci" / "skills"
+    for name, needle in (("loci-save/SKILL.md", "**Read the file before saving it.**"),
+                         ("loci-save/SKILL.ru-RU.md", "**Прочитайте файл перед сохранением.**"),
+                         ("loci-ingest-directory/SKILL.md", "read the file and write one sentence"),
+                         ("loci-ingest-directory/SKILL.ru-RU.md", "прочитайте файл и напишите"),
+                         ("loci-inbox/SKILL.md", "saves notes without a summary"),
+                         ("loci-inbox/SKILL.ru-RU.md", "сохраняет заметки без summary")):
+        assert needle in (skills / name).read_text(encoding="utf-8"), name
+    assert "Read the file first" in mcp_server.save_asset.__doc__

@@ -67,8 +67,8 @@ import, or a restart), call it again: the user already approved this list. Then,
 - **format**: the scan's `format` field (file extension without the dot)
 - **type**: the scan's `suggested_type` and `suggested_subtype` — ebooks are `asset` /
   `book`, everything else `document`. Override only when the user says the suggestion is wrong.
-- **summary**: one sentence describing what the file is, based on its name, format, and directory context.
-  Don't fabricate content — describe what can be inferred from the filename and format only.
+- **summary**: read the file and write one sentence in English about its content (no passwords, keys or contact details). If it
+  holds passwords or keys, skip it and say why. If you can't read it, say only what the name, format and directory show, and list it at the end as not read.
 - **tags**: 2–4 lowercase hyphenated tags derived from filename and format.
 - **domains**: infer from directory context and filename. If unclear, omit or use `technology-engineering`.
 
