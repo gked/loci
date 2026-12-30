@@ -1,6 +1,6 @@
 # loci-inbox — your additions
 
-Loci appends this file to the `loci-inbox` skill (the one that processes the loci-stage/ inbox)
+Loci appends this file to the `loci-inbox` skill (the one that processes the loci-inbox/ inbox)
 every time the skill is read. Write your own rules here in plain prose:
 preferences, defaults, exceptions, house conventions. Keep each one short and
 concrete — the model follows them verbatim. Ask Claude to add one ("from now on, …")

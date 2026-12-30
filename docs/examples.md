@@ -54,7 +54,7 @@ Save a reference to the Q3 plan in Google Drive: <link>
 → a node of whatever type the content is (`document`, `article`, `asset`) with
 a `has_asset` entry recording *where* the file is — `scheme: local` with the
 path, `scheme: google-drive` with the file id, and so on. The file stays put.
-To have Loci own the copy instead, drop it in `loci-stage/` and run the inbox
+To have Loci own the copy instead, drop it in `loci-inbox/` and run the inbox
 (below).
 
 ### A book you own — on the shelf or as an ebook
@@ -155,7 +155,7 @@ only ever use the subject as a filter, a tag is better — Claude will say so.
 Process my inbox
 ```
 
-→ scans `loci-stage/`, shows a plan with counts and estimates, and on approval
+→ scans `loci-inbox/`, shows a plan with counts and estimates, and on approval
 ingests in resumable batches. To register a folder in place without moving
 anything: `Ingest ~/Documents/papers into my vault`.
 

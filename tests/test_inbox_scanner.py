@@ -16,8 +16,8 @@ from loci.tools import inbox_scanner as scanner
 
 @pytest.fixture
 def stage_root(tmp_path):
-    """Create a minimal loci-stage/ structure."""
-    root = tmp_path / "loci-stage"
+    """Create a minimal loci-inbox/ structure."""
+    root = tmp_path / "loci-inbox"
     root.mkdir()
     return root
 

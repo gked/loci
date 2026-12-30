@@ -2505,7 +2505,7 @@ def _is_text(data: bytes, mime_type: str | None, format: str | None) -> bool:
 @requires_vault
 def scan_inbox() -> dict:
     """
-    Phase 1 of the inbox workflow: scan loci-stage/, classify all files,
+    Phase 1 of the inbox workflow: scan loci-inbox/, classify all files,
     and write .inbox-plan.yaml. Destructive: it overwrites an existing plan.
 
     Classification: ebooks and PDFs are always "file" (copied as asset nodes);
@@ -2561,11 +2561,11 @@ def execute_inbox_file_batch() -> dict:
     """
     Execute the next batch of file-category items from the approved plan.
     Processes up to budget_per_run.files items. Each item: reads file from
-    loci-stage/, saves as an asset vault node (type=asset, subtype=book),
-    deletes the staging file, updates plan status.
+    loci-inbox/, saves as an asset vault node (type=asset, subtype=book),
+    deletes the inbox file, updates plan status.
 
     An item whose title already exists in the vault is not saved: it is parked
-    with status `duplicate`, its staging file kept, and reported under
+    with status `duplicate`, its inbox file kept, and reported under
     `duplicates` with the existing node's uid and path. The plan stays open
     until each is resolved with update_inbox_item: status="skipped" to drop
     it, or status="pending" with allow_duplicate=True to save a second copy
@@ -2618,7 +2618,7 @@ def update_inbox_item(path: str, status: str, uid: str = None, allow_duplicate: 
     second copy. The plan is not done while an item is still parked.
 
     Args:
-        path: Relative path of the item within loci-stage (as it appears in the plan)
+        path: Relative path of the item within loci-inbox (as it appears in the plan)
         status: 'done' | 'failed' | 'skipped' | 'pending'
         uid: UID of the created vault node (required when status='done')
         allow_duplicate: when true, the file batch saves this item even if its

@@ -290,7 +290,7 @@ def test_ensure_env_vault_does_not_create_siblings(tmp_path):
 
     assert not (vault_root.parent / "assets").exists()
     assert not (vault_root.parent / "asset-registry").exists()
-    assert not (vault_root.parent / "loci-stage").exists()
+    assert not (vault_root.parent / "loci-inbox").exists()
 
 
 def test_ensure_env_vault_no_op_when_current(tmp_path):
@@ -507,7 +507,7 @@ def test_check_meta_version_upgrade_builds_the_sibling_directories(tmp_path, fak
     config mode the siblings live in an ordinary user directory (unlike env-var
     mode, where the operator owns the vault's parent). Skipping them leaves a vault
     whose meta/ reads as current while scan_inbox fails on a missing
-    loci-stage/, and nothing seeds them later.
+    loci-inbox/, and nothing seeds them later.
     """
     vault_root = tmp_path / "loci" / "vault"
     vault_root.mkdir(parents=True)
@@ -519,7 +519,7 @@ def test_check_meta_version_upgrade_builds_the_sibling_directories(tmp_path, fak
     assert check_meta_version() is not None
 
     loci_root = vault_root.parent
-    assert (loci_root / "loci-stage").is_dir()
+    assert (loci_root / "loci-inbox").is_dir()
     assert (loci_root / "assets").is_dir()
     assert (loci_root / "assets" / ".pending").is_dir()
 

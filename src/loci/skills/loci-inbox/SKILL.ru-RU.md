@@ -1,7 +1,7 @@
 ---
 name: loci-inbox
 description: >
-  Process the loci-stage inbox: scan staged files, present a plan to the user,
+  Process the loci-inbox inbox: scan staged files, present a plan to the user,
   then execute file ingestion and content processing in batches. Use whenever
   the user says "process my inbox", "clean up staging", "ingest staged files",
   or "what's in my inbox".
@@ -11,7 +11,7 @@ description: >
 
 Отвечайте пользователю по-русски. Поля frontmatter, имена типов, связей и инструментов оставляйте как есть, на английском.
 
-Разбирает содержимое loci-stage/ в два этапа: сначала разбор, затем исполнение.
+Разбирает содержимое loci-inbox/ в два этапа: сначала разбор, затем исполнение.
 
 ---
 

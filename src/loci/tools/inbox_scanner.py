@@ -1,4 +1,4 @@
-"""Scan loci-stage and classify files for inbox processing."""
+"""Scan loci-inbox and classify files for inbox processing."""
 
 import math
 from pathlib import Path
@@ -35,7 +35,7 @@ def _ingest_asset_item(base: dict) -> dict:
 
 def scan_stage(stage_root: Path) -> dict:
     """
-    Scan loci-stage/ and classify all files.
+    Scan loci-inbox/ and classify all files.
 
     Classification:
       - Ebooks are always "file" (ingest-asset, subtype book).
@@ -61,7 +61,7 @@ def scan_stage(stage_root: Path) -> dict:
     for f in sorted(stage_root.iterdir()):
         if f.is_dir():
             if not f.name.startswith("."):
-                extraction_warnings.append({"path": f.name + "/", "error": "Subdirectory skipped — move files to loci-stage/ root"})
+                extraction_warnings.append({"path": f.name + "/", "error": "Subdirectory skipped — move files to loci-inbox/ root"})
             continue
         if f.name.startswith("."):
             continue  # skip hidden files including .inbox-plan.yaml

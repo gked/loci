@@ -275,7 +275,7 @@ def test_create_false_refuses_a_directory_that_is_not_a_vault(unconfigured, tmp_
 
     assert [p.name for p in photos.iterdir()] == ["beach.jpg"]
     assert not (tmp_path / "home" / "assets").exists()
-    assert not (tmp_path / "home" / "loci-stage").exists()
+    assert not (tmp_path / "home" / "loci-inbox").exists()
 
 
 def test_create_false_adopts_a_vault_that_is_already_there(unconfigured, tmp_path, monkeypatch):
