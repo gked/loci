@@ -242,8 +242,9 @@ def create_vault_structure(vault_root: Path, include_siblings: bool = True) -> l
 
         # The inbox folder lives alongside vault/, not inside it
         stage_root = inbox_dir(loci_root)
-        stage_root.mkdir(parents=True, exist_ok=True)
-        print(f"  Created: {stage_root}")
+        if not stage_root.is_symlink():
+            stage_root.mkdir(parents=True, exist_ok=True)
+            print(f"  Created: {stage_root}")
 
     for filename in META_FILES:
         dest = vault_root / "meta" / filename

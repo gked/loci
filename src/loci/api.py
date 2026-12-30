@@ -1288,6 +1288,18 @@ def save_asset(
 # Inbox API
 # ---------------------------------------------------------------------------
 
+def _leftover_warning(stage_root: Path) -> dict | None:
+    """A warning when the old inbox folder still holds files."""
+    leftovers = legacy_leftovers(stage_root)
+    if not leftovers:
+        return None
+    return {
+        "path": f"{LEGACY_INBOX_DIR}/",
+        "error": f"Not read: {len(leftovers)} item(s) are still in the old folder. "
+                 f"Move them to {stage_root.name}/.",
+    }
+
+
 def scan_inbox() -> dict:
     """
     Scan loci-inbox/, classify files, write .inbox-plan.yaml.
@@ -1308,13 +1320,9 @@ def scan_inbox() -> dict:
     items = scan_result["items"]
     summary = scan_result["summary"]
     extraction_warnings = scan_result["extraction_warnings"]
-    leftovers = legacy_leftovers(stage_root)
-    if leftovers:
-        extraction_warnings.append({
-            "path": f"{LEGACY_INBOX_DIR}/",
-            "error": f"Not scanned: {len(leftovers)} item(s) are still in the old folder. "
-                     f"Move them to {stage_root.name}/.",
-        })
+    leftover = _leftover_warning(stage_root)
+    if leftover:
+        extraction_warnings.append(leftover)
 
     plan = write_plan(stage_root, vault_root, items)
 
@@ -1338,8 +1346,10 @@ def get_inbox_plan() -> dict:
 
     stage_root = _stage_root()
     plan = read_plan(stage_root)
+    leftover = _leftover_warning(stage_root)
+    extra = {"extraction_warnings": [leftover]} if leftover else {}
     if plan is None:
-        return {"status": "no-plan"}
+        return {"status": "no-plan", **extra}
 
     budget = plan.get("budget_per_run", {})
     file_batch = get_pending_batch(plan, "file", budget.get("files", 50))
@@ -1351,6 +1361,7 @@ def get_inbox_plan() -> dict:
         "progress": plan.get("progress"),
         "next_file_items": file_batch[:3],   # preview only
         "next_content_items": content_batch[:3],  # preview only
+        **extra,
     }
 
 

@@ -86,6 +86,10 @@ the latter only exists in a checkout, so `set_vault_root` is the wheel's way in.
 
 ### Upgrading
 
+The inbox folder `loci-stage/` is now `loci-inbox/`, and Loci renames it for you. If
+several computers share the folder, update Loci on all of them, and restart every
+agent so that no older server is still running.
+
 ```bash
 uv tool upgrade loci-vault      # the package name, not `loci`
 ```
