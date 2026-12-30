@@ -244,6 +244,7 @@ script, not background sync.
 
 ### 4. Install the Loci skills
 
+For Hermes the folder is `~/.hermes/skills/`; the example below shows Claude Code.
 `uv run setup.py` already did this — step 2 installs a stub for each of the
 four skills. To reinstall them, or to see which are out of date:
 

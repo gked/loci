@@ -88,7 +88,7 @@ supported systems below.
 | Other Windows (Windows 11 on x64 hardware, Windows 10, Home or Server editions) | Not tested | No claim either way. |
 | Linux | Not supported | CI runs the unit and browser suites on it. A manual install of the published package on Ubuntu (arm64) also worked. |
 
-Each agent is covered per platform in
+Tested platforms and agents are described in
 [the setup guide](https://github.com/gked/loci/blob/main/docs/setup.md).
 
 <!-- agent-install -->
