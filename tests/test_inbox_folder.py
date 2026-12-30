@@ -52,13 +52,14 @@ def test_a_refused_rename_keeps_the_old_folder_in_use(tmp_path, monkeypatch):
 def test_when_both_exist_nothing_moves_and_the_scan_says_so(tmp_path, monkeypatch):
     _old_inbox(tmp_path)
     (tmp_path / "loci-inbox").mkdir()
+    (tmp_path / "loci-inbox" / "other.txt").write_text("new", encoding="utf-8")
     create_vault_structure(tmp_path / "vault")
     monkeypatch.setattr(api, "_vault_root", lambda: tmp_path / "vault")
 
     result = api.scan_inbox()
 
     assert (tmp_path / "loci-stage" / "paper.pdf").exists()
-    assert legacy_leftovers(tmp_path / "loci-inbox") == ["paper.pdf"]
+    assert legacy_leftovers(tmp_path / "loci-inbox") == [".inbox-plan.yaml", "paper.pdf"]
     assert [w["path"] for w in result["extraction_warnings"]] == ["loci-stage/"]
 
 
