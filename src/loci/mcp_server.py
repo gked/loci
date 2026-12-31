@@ -42,6 +42,11 @@ from typing import Any, Callable, Optional
 import anyio
 import yaml
 
+if __name__ == "__main__":      # `python -m` skips loci.launch, so lock before the other imports
+    from loci.tools import update_lock
+
+    update_lock.mark_running()
+
 from loci import api as vault
 from loci import review_gate
 from loci.console import use_utf8_output

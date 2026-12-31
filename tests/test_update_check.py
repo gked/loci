@@ -343,3 +343,15 @@ def test_a_setting_changed_before_setup_does_not_pass_for_a_vault(monkeypatch):
     with pytest.raises(RuntimeError) as error:
         api._vault_root()
     assert str(error.value) == NOT_CONFIGURED_MESSAGE
+
+
+def test_reseeding_with_an_env_vault_keeps_the_settings(tmp_path, monkeypatch):
+    from loci.tools.vault_init import init
+
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "vault"))
+    config_path().write_text("api_token: t\nupdate_check: false\n", encoding="utf-8")
+
+    init(force=True)
+
+    saved = yaml.safe_load(config_path().read_text(encoding="utf-8"))
+    assert saved["api_token"] == "t" and saved["update_check"] is False

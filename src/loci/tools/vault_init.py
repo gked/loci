@@ -940,7 +940,9 @@ def init(force: bool = False) -> dict:
         create_vault_structure(vault_root)
         reseed_meta(vault_root)
         existing["meta_version"] = META_VERSION
-        save_config(existing)
+        # With LOCI_VAULT_ROOT set, load_config() holds only the root: keep the file's other keys.
+        stored = yaml.safe_load(config_path().read_text(encoding="utf-8")) if config_path().exists() else None
+        save_config({**(stored or {}), **existing})
         print("Done.")
         return existing
 
