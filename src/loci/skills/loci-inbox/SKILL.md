@@ -139,6 +139,7 @@ Every session ends here, whether the user stopped after one batch or the plan re
 
 ## 🔒 General rules
 
+- Never put passwords, keys or contact details in a summary.
 - Never execute without an approved plan.
 - Always show batch results before offering to continue — never auto-chain without user confirmation.
 - If a file batch has >20% failures, stop and surface errors before continuing.
