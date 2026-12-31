@@ -117,8 +117,9 @@ def test_skill_frontmatter_is_only_what_the_stub_needs(skill):
 @pytest.mark.parametrize("skill", SKILL_FILES, ids=lambda p: f"{p.parent.name}/{p.name}")
 def test_skill_protects_at_least_one_section(skill):
     """
-    The overlay contract is "the user's additions win, except under 🔒". A
-    procedure with no 🔒 heading has handed the user every rule it has —
+    The overlay contract is "the user's additions win, except under 🔒 and where
+    behavior.yaml says otherwise" — see `_preamble` in skill_assembly.py for the
+    exact wording. A procedure with no 🔒 heading has handed the user every rule it has —
     including "ask before writing" — which is not what the marker is for.
     """
     text = skill.read_text(encoding="utf-8")

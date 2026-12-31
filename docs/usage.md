@@ -194,15 +194,17 @@ Ingest ~/Documents/papers into my loci vault
 Each skill has two halves. The packaged procedure ships inside Loci and is
 replaced on every upgrade. Your additions live in the vault —
 `<vault>/skills/loci-save.md`, `loci-query.md`, `loci-inbox.md`,
-`loci-ingest-directory.md` — seeded once and never overwritten. Every
+`loci-ingest-directory.md`, `loci-daily.md` — seeded once and never overwritten. Every
 time a skill runs, the MCP server hands the agent the procedure with your file
 appended, under a preamble that says how they combine: **your additions win
 wherever they disagree with the procedure, except under headings marked 🔒**,
-which hold no matter what you write. `vault/skills/behavior.yaml` — the
-machine-read save policy — outranks the additions too: an addition that
-contradicts it (asking for confirmation while automatic saving is on, say) is
-reported to you, not obeyed. (The locked sections are the safety
+which hold no matter what you write. (The locked sections are the safety
 rails — verify the vault first, ask before writing, never guess at intent.)
+The save policy — `vault/skills/behavior.yaml` plus any `review_before_save`
+force from settings, as `read_meta(file="behavior")` reports it — outranks the
+additions too: an addition that contradicts it (asking for confirmation while
+automatic saving is on, say) is not obeyed; the agent follows the policy and
+tells you about the conflict in one line.
 
 Add a rule the way you would tell a colleague:
 

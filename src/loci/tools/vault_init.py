@@ -98,9 +98,10 @@ USER_META_FILES = [
 # These are *policy*, not substrate: they say how a procedure should behave, not
 # what the vault contains, and unlike the registry extensions above they are
 # meant to override the packaged half — that is the contract read_skill states,
-# with 🔒 headings as the only exception. Different rules, so a different
-# directory; they lived in meta/ under their seed name until META_VERSION 14,
-# and migrate_skill_overlays() moves any that are still there.
+# with 🔒 headings and the behavior.yaml save policy as the exceptions. Different
+# rules, so a different directory; they lived in meta/ under their seed name
+# until META_VERSION 14, and migrate_skill_overlays() moves any that are still
+# there.
 USER_SKILL_OVERLAYS = [
     "loci-save",
     "loci-query",
