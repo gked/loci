@@ -154,7 +154,7 @@ def save_is_automatic(type, subtype=None) -> bool:
             if isinstance(subtypes, dict):
                 try:
                     sub_rule = subtypes.get(subtype)
-                except TypeError:  # an unhashable subtype fails the real check later
+                except TypeError:  # unhashable: no subtype rule can match; validation rejects the field
                     sub_rule = None
                 sub_override = _automatic_override(sub_rule)
                 if sub_override is not None:

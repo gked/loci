@@ -299,14 +299,23 @@ def test_propose_save_policy_note_follows_a_subtype_rule(tmp_vault):
 
 
 def test_propose_save_survives_a_non_string_subtype(tmp_vault):
-    """A malformed subtype used to reach behavior_rules' dict lookup and raise;
-    propose_save reports such fields in errors instead."""
+    """A malformed subtype used to reach behavior_rules' subtype lookup in a
+    policy with subtype rules and raise; propose_save reports such fields in
+    errors instead."""
     from loci.tools import behavior_rules
 
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.parent.mkdir(parents=True, exist_ok=True)
+    policy.write_text(
+        "automatic_saving: true\n"
+        "types:\n  document:\n    subtypes:\n      note:\n        automatic_saving: false\n",
+        encoding="utf-8", newline="\n",
+    )
     assert behavior_rules.save_is_automatic("document", ["note"]) is True
 
     reply = _call("propose_save", {**GOOD, "extra_fields": {"subtype": ["note"], "status": "evergreen"}})
     assert not reply.isError
+    assert reply.structuredContent["errors"]
     assert "policy_note" not in reply.structuredContent
 
 
