@@ -91,6 +91,8 @@ document (`note` when omitted). `save_asset` returns `{uid, asset_path, vault_pa
 confirm all three to the user. `save_asset` checks for duplicates on a title or `source_url` match (files), unlike `write_vault`, which refuses only on an identical `source_url` and saves a title-only match with a `duplicate` review item:
 on `duplicate: true` nothing was written; ask, and retry with `allow_duplicate=true` for "new".
 
+**Read the file before saving it.** A title-only note can't be found by its content: pass a one-paragraph `summary=` in English (no passwords, keys or contact details). If the file itself holds passwords or keys, don't save it; say why. If you can't read it, summarize only what the user told you about it, or save it without a summary and tell them why — never guess from the filename.
+
 **Books:**
 - An ebook or book the user owns → `asset`, `subtype: book` (no `#book` tag — the subtype is the query key). Call
   `loci__read_meta(file="field-dictionary")` for the body template, summary convention, and genre

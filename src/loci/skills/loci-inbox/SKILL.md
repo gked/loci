@@ -85,6 +85,9 @@ the user decides. For each, ask: skip it → `loci__update_inbox_item(path=..., 
 or save a second copy → `loci__update_inbox_item(path=..., status="pending", allow_duplicate=true)`
 and the next file batch saves it. Never re-queue without asking.
 
+The file batch saves notes without a summary. Tell the user, and offer to read the files and add one
+with `loci__patch_vault` (one English paragraph, no passwords, keys or contact details).
+
 ### Content batch (agent-assisted)
 
 Call `loci__get_inbox_content_batch()`.
