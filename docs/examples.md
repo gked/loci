@@ -1,12 +1,12 @@
 # Examples
 
 One prompt per situation, what Loci writes, and how you get it back. Every
-example assumes you have told Claude once to treat "save", "remember", and
+example assumes you have told the agent once to treat "save", "remember", and
 "what do I know" as vault operations — see
 [Teach the agent once](usage.md#teach-the-agent-once). Until then, say "loci"
 or "my vault" in the request.
 
-Each save ends the same way: Claude classifies the type and links nodes it
+Each save ends the same way: the agent classifies the type and links nodes it
 recognises, flagging anything uncertain for review. A type your
 `behavior.yaml` marks ask-first is previewed before it is written.
 
@@ -41,7 +41,7 @@ Save my notes from today's design review as meeting notes
 ```
 
 → `document` node with `status` and a `subtype` (`meeting-notes`, `essay`,
-`spec`, …). If it reads as a sequence of steps, Claude will suggest
+`spec`, …). If it reads as a sequence of steps, the agent will suggest
 `procedure` instead.
 
 ### A reference to a file you keep elsewhere
@@ -54,7 +54,7 @@ Save a reference to the Q3 plan in Google Drive: <link>
 → a node of whatever type the content is (`document`, `article`, `asset`) with
 a `has_asset` entry recording *where* the file is — `scheme: local` with the
 path, `scheme: google-drive` with the file id, and so on. The file stays put.
-To have Loci own the copy instead, drop it in `loci-stage/` and run the inbox
+To have Loci own the copy instead, drop it in `loci-inbox/` and run the inbox
 (below).
 
 ### A book you own — on the shelf or as an ebook
@@ -66,7 +66,7 @@ Add this ebook to my library: ~/Books/name-of-the-rose.epub
 
 → `asset` node with `subtype: book` and `storage: physical | digital | both`;
 the ebook form also gets a `has_asset` location. A book you *read* but don't
-own is an `article` with `subtype: book` instead — Claude will ask if it can't
+own is an `article` with `subtype: book` instead — the agent will ask if it can't
 tell.
 
 ### Reading notes on a book
@@ -147,7 +147,7 @@ Create a topic: stoicism. Link the Marcus Aurelius notes and the two reading log
 ```
 
 → `topic` node with `status`; the named nodes get edges to it. If you would
-only ever use the subject as a filter, a tag is better — Claude will say so.
+only ever use the subject as a filter, a tag is better — the agent will say so.
 
 ### A backlog of files
 
@@ -155,7 +155,7 @@ only ever use the subject as a filter, a tag is better — Claude will say so.
 Process my inbox
 ```
 
-→ scans `loci-stage/`, shows a plan with counts and estimates, and on approval
+→ scans `loci-inbox/`, shows a plan with counts and estimates, and on approval
 ingests in resumable batches. To register a folder in place without moving
 anything: `Ingest ~/Documents/papers into my vault`.
 

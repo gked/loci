@@ -38,7 +38,7 @@ The same vault, seen from the situations it is meant for:
 | Reading something worth keeping | "Add this article to loci: <url>" | Fetches the metadata, classifies it, suggests links to what you already have, writes an `article` node |
 | Having a thought mid-task | "Save this to my loci vault as a note: …" | Writes a `document` node, links it to the project or topic you were in |
 | Starting or finishing a book | "Log a reading in loci: …" | The book is an `asset`; each reading is its own `log` node, so re-reads and changed opinions stay separate |
-| Sitting on a backlog of files | Drop them in `loci-stage/`, "Process my loci inbox" | Plans the batch, asks for approval, ingests in resumable runs |
+| Sitting on a backlog of files | Drop them in `loci-inbox/`, "Process my loci inbox" | Plans the batch, asks for approval, ingests in resumable runs |
 | Owning a folder you don't want to touch | "Ingest ~/Documents/papers into my loci vault" | Creates nodes that point at the files in place; nothing is copied |
 | Trying to remember | "What does my loci vault know about X?" | Walks the graph and answers with the nodes and the paths between them |
 | Changing your mind | Save the new position and say it supersedes the old one | Both survive; a `supersedes` edge records which way you moved |
@@ -50,7 +50,7 @@ The rest of this page is the mechanics of each; [examples.md](examples.md) is on
 
 ## Teach the agent once
 
-Claude picks a skill from the wording of the request, and a bare "save this"
+The agent picks a skill from the wording of the request, and a bare "save this"
 is ambiguous enough to land in a scratch file, another notes tool, or nowhere.
 You can say "loci" or "my vault" every time, or tell it once what those words
 mean to you. In Claude Code, add a line to `~/.claude/CLAUDE.md` (or type it
@@ -171,13 +171,13 @@ What does my vault know about stoicism? (finds books, reading logs, and connecte
 
 ### Inbox
 
-Drop files into `loci-stage/` and run the inbox skill to process them in batches:
+Drop files into `loci-inbox/` and run the inbox skill to process them in batches:
 
 ```
 Process my loci inbox
 ```
 
-The agent scans the staging folder, presents a plan with cost/time estimates, waits for your approval, then ingests files in configurable batch sizes (default: 50 ebooks per run, 10 text items per run; adjust `DEFAULT_BUDGET_FILES` / `DEFAULT_BUDGET_CONTENT` in `src/loci/tools/inbox_plan.py`). Progress is saved to `.inbox-plan.yaml` so sessions can be interrupted and resumed.
+The agent scans the inbox folder, presents a plan with cost/time estimates, waits for your approval, then ingests files in configurable batch sizes (default: 50 ebooks per run, 10 text items per run; adjust `DEFAULT_BUDGET_FILES` / `DEFAULT_BUDGET_CONTENT` in `src/loci/tools/inbox_plan.py`). Progress is saved to `.inbox-plan.yaml` so sessions can be interrupted and resumed.
 
 ### Ingesting a directory in place
 
@@ -195,7 +195,7 @@ Each skill has two halves. The packaged procedure ships inside Loci and is
 replaced on every upgrade. Your additions live in the vault —
 `<vault>/skills/loci-save.md`, `loci-query.md`, `loci-inbox.md`,
 `loci-ingest-directory.md` — seeded once and never overwritten. Every
-time a skill runs, the MCP server hands Claude the procedure with your file
+time a skill runs, the MCP server hands the agent the procedure with your file
 appended, under a preamble that says how they combine: **your additions win
 wherever they disagree with the procedure, except under headings marked 🔒**,
 which hold no matter what you write. (The locked sections are the safety
@@ -208,7 +208,7 @@ From now on, when saving meeting notes, always tag them #meeting-notes and
 link every attendee who has an entity node.
 ```
 
-Claude writes it to the overlay with `write_skill`, and it is in force on the
+The agent writes it to the overlay with `write_skill`, and it is in force on the
 next save — nothing to reinstall, nothing to restart. Rules that have earned
 their place there look like:
 
@@ -216,13 +216,13 @@ their place there look like:
 - Bookmarks from arxiv.org are articles, not bookmarks — pull the abstract.
 - This vault is work only: default `domains: [work]` unless I say otherwise.
 - When I ask about a person, include their most recent log entries.
-- Anything in `loci-stage/receipts/` is a `document` tagged #receipt; don't ask.
+- Anything in `loci-inbox/receipts/` is a `document` tagged #receipt; don't ask.
 ```
 
 The file is plain Markdown, so you can also edit it by hand. Keep each rule
 short and concrete: the model follows them verbatim, and a paragraph of
 context is a paragraph it has to hold in its head on every run. To see what is
-currently in force, ask Claude to read the skill — the additions are the last
+currently in force, ask the agent to read the skill — the additions are the last
 section of what `read_skill` returns.
 
 What goes where:
@@ -231,7 +231,7 @@ What goes where:
 |---|---|
 | Change how a skill behaves for you | the skill's overlay in `<vault>/skills/` |
 | Add a type, relation, or scheme | `ontology-user.yaml` and friends — see below |
-| Teach Claude which words mean "use Loci" | `~/.claude/CLAUDE.md` — see [above](#teach-the-agent-once) |
+| Teach the agent which words mean "use Loci" | `~/.claude/CLAUDE.md` — see [above](#teach-the-agent-once) |
 
 ## Extending the ontology
 
@@ -241,11 +241,11 @@ without touching your work:
 | Layer | Files in `<vault>/meta/` | Who writes it | On upgrade |
 |---|---|---|---|
 | **Canonical** | `ontology.yaml`, `relation-dictionary.yaml`, `scheme-dictionary.yaml` | Loci | Reseeded whenever `META_VERSION` moves — edits are overwritten |
-| **Yours** | `ontology-user.yaml`, `relation-dictionary-user.yaml`, `scheme-dictionary-user.yaml`, `tag-dictionary.md` | You, or Claude on your behalf | Seeded once, never overwritten |
+| **Yours** | `ontology-user.yaml`, `relation-dictionary-user.yaml`, `scheme-dictionary-user.yaml`, `tag-dictionary.md` | You, or the agent on your behalf | Seeded once, never overwritten |
 
 At startup the registries load the canonical file, then layer the user file on
 top. The result is one vocabulary: a type you defined is validated on write,
-checked by `lint_vault`, and offered to Claude exactly like a shipped one.
+checked by `lint_vault`, and offered to the agent exactly like a shipped one.
 
 ### Defining a type
 
@@ -256,7 +256,7 @@ Define a `recipe` type in my loci vault that extends `procedure`, with
 optional `servings` and `cuisine` fields.
 ```
 
-Claude calls `validate_type`, then `define_type`, which appends the entry to
+The agent calls `validate_type`, then `define_type`, which appends the entry to
 `ontology-user.yaml` and reloads the registry — the type is usable in the same
 session, no restart. You can also edit the YAML by hand; it is picked up on
 the next server start.
@@ -332,7 +332,7 @@ make dev          # scratch dev vault:  API on :8765 + Vite dev server on :5173
 `make run` reads `~/.config/loci/config.yml` — the same vault the MCP server
 serves. `make dev` deliberately does not; see [development.md](development.md#running).
 
-The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `src/loci/api.py` facade the MCP server uses, so the UI can never drift onto a separate code path. It is read-only today (the API allows `GET` only); writes go through Claude.
+The backend is `src/loci/http_server.py`, a thin FastAPI layer over the same `src/loci/api.py` facade the MCP server uses, so the UI can never drift onto a separate code path. It is read-only today (the API allows `GET` only); writes go through the agent.
 
 ### Links to a note
 
@@ -395,11 +395,11 @@ The vault is **flat**: every node is a Markdown file at the vault root, named by
     <uid>.<ext>                 ← one file per asset, named by vault node UID
     .pending/                   ← intent files for crash recovery during writes
 
-  loci-stage/                   ← staging inbox, drop files here for batch ingestion
+  loci-inbox/                   ← inbox, drop files here for batch ingestion
     .inbox-plan.yaml            ← work queue written by scan_inbox, consumed by execution
 ```
 
-`assets/` and `loci-stage/` are **siblings** of the vault, not inside it. Loci creates them in the vault's parent folder — whatever folder that is. So choose a vault path one level inside a folder of its own (`~/loci/vault`, not `~/vault`). The vault directory holds `.md` files only. See [docs/file-saving.md](file-saving.md) for the full write sequence.
+`assets/` and `loci-inbox/` are **siblings** of the vault, not inside it. Loci creates them in the vault's parent folder — whatever folder that is. So choose a vault path one level inside a folder of its own (`~/loci/vault`, not `~/vault`). The vault directory holds `.md` files only. See [docs/file-saving.md](file-saving.md) for the full write sequence.
 
 ### Assets and locations
 

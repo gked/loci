@@ -1,7 +1,7 @@
 ---
 name: loci-inbox
 description: >
-  Process the loci-stage inbox: scan staged files, present a plan to the user,
+  Process the inbox (the loci-inbox folder): scan staged files, present a plan to the user,
   then execute file ingestion and content processing in batches. Use whenever
   the user says "process my inbox", "clean up staging", "ingest staged files",
   or "what's in my inbox".
@@ -11,7 +11,7 @@ description: >
 
 Отвечайте пользователю по-русски. Поля frontmatter, имена типов, связей и инструментов оставляйте как есть, на английском.
 
-Разбирает содержимое loci-stage/ в два этапа: сначала разбор, затем исполнение.
+Разбирает содержимое loci-inbox/ в два этапа: сначала разбор, затем исполнение.
 
 ---
 
@@ -84,7 +84,7 @@ PDF — бинарный файл, поэтому он всегда попада
 Партия файлов сохраняет заметки без summary. Скажите об этом пользователю и предложите прочитать файлы и добавить summary
 через `loci__patch_vault` (один абзац на английском, без паролей, ключей и контактных данных).
 
-### Партия текстов (с участием Claude)
+### Партия текстов (с участием агента)
 
 Вызовите `loci__get_inbox_content_batch()`.
 

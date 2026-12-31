@@ -235,7 +235,7 @@ Loci has no existing icon set. Two systems are used:
 
 **For prototypes & design work in this project**: import `colors_and_type.css` at the top of any HTML file. Pull components from `ui_kits/outer-shell/` for marketing or splash surfaces; from `ui_kits/inner-shell/` for vault-internal screens. Mix carefully — these registers should rarely meet.
 
-**For Claude Code (Agent Skills)**: see `SKILL.md`. Drop this folder into `~/.claude/skills/loci-design/` and Claude can use it to generate brand-aligned artifacts on demand.
+**For Claude Code (Agent Skills)**: see `SKILL.md`. Drop this folder into `~/.claude/skills/loci-design/` and the agent can use it to generate brand-aligned artifacts on demand.
 
 ---
 

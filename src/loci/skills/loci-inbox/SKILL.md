@@ -1,7 +1,7 @@
 ---
 name: loci-inbox
 description: >
-  Process the loci-stage inbox: scan staged files, present a plan to the user,
+  Process the inbox (the loci-inbox folder): scan staged files, present a plan to the user,
   then execute file ingestion and content processing in batches. Use whenever
   the user says "process my inbox", "clean up staging", "ingest staged files",
   or "what's in my inbox".
@@ -9,7 +9,7 @@ description: >
 
 # Loci Inbox Skill
 
-Processes loci-stage/ into the vault in two phases: analysis then execution.
+Processes loci-inbox/ into the vault in two phases: analysis then execution.
 
 ---
 
@@ -80,7 +80,7 @@ Continue with another file batch? [yes / switch to content / stop]
 ```
 
 Items under `duplicates` were not saved — the vault already has a node with that title. Their
-staging files are kept and the plan parks them as `duplicate`, which keeps the plan open until
+inbox files are kept and the plan parks them as `duplicate`, which keeps the plan open until
 the user decides. For each, ask: skip it → `loci__update_inbox_item(path=..., status="skipped")`;
 or save a second copy → `loci__update_inbox_item(path=..., status="pending", allow_duplicate=true)`
 and the next file batch saves it. Never re-queue without asking.
@@ -88,7 +88,7 @@ and the next file batch saves it. Never re-queue without asking.
 The file batch saves notes without a summary. Tell the user, and offer to read the files and add one
 with `loci__patch_vault` (one English paragraph, no passwords, keys or contact details).
 
-### Content batch (Claude-assisted)
+### Content batch (agent-assisted)
 
 Call `loci__get_inbox_content_batch()`.
 

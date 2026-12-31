@@ -14,7 +14,7 @@ loci/
       components/                   ← VaultIndex, NodeDetail, GraphView, CommandPalette, …
       lib/api.js                    ← fetch layer for the FastAPI backend
     design/                         ← design system (tokens, assets, UI kit components)
-      SKILL.md                      ← Claude's instructions for design work
+      SKILL.md                      ← the agent's instructions for design work
       colors_and_type.css
       ui_kits/                      ← outer-shell, instrument-shell, inner-shell
       assets/
@@ -31,7 +31,7 @@ loci/
     skills/
       loci-save/SKILL.md            ← saving content
       loci-query/SKILL.md           ← querying and traversal
-      loci-inbox/SKILL.md           ← processing loci-stage/
+      loci-inbox/SKILL.md           ← processing loci-inbox/
       loci-ingest-directory/SKILL.md ← cataloguing a directory in place
       references/                   ← source of truth for vault/ seed files
         <skill>-user.md             ← skill overlay seeds → vault/skills/<skill>.md
@@ -68,7 +68,7 @@ loci/
         external_resolver.py        ← pass-through pointer for cloud/remote schemes
       asset_registry.py             ← asset path helpers + crash-recovery intent files
       metadata_extractor.py         ← epub OPF parsing, PDF metadata, filename fallback
-      inbox_scanner.py              ← classify files in loci-stage/ by extension and location
+      inbox_scanner.py              ← classify files in loci-inbox/ by extension and location
       inbox_plan.py                 ← read/write/update .inbox-plan.yaml work queue
       directory_scanner.py          ← catalogue an arbitrary directory in place
 
@@ -98,7 +98,7 @@ loci/
     roadmap.md                      ← status table and roadmap
     execution-flows.md
     diagrams.md
-    file-saving.md                  ← assets/, loci-stage/, and the file→node pipeline
+    file-saving.md                  ← assets/, loci-inbox/, and the file→node pipeline
     testing.md
     images/                         ← screenshots (`make screenshots`)
 
@@ -114,7 +114,7 @@ loci/
   dev-vault-seed/                   ← 500 generated nodes dev-vault/ is created from
   Makefile
   pyproject.toml
-  CLAUDE.md                         ← working rules for Claude in this repo
+  CLAUDE.md                         ← working rules for AI agents in this repo
   README.md
 ```
 

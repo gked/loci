@@ -10,9 +10,11 @@ import re
 import tomllib
 from pathlib import Path
 
+import pytest
 import yaml
 
 from loci import api
+from loci.http_server import build_cli
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WORKFLOW = REPO_ROOT / ".github" / "workflows" / "release.yml"
@@ -76,6 +78,52 @@ def test_readme_images_use_absolute_urls_so_they_render_on_pypi():
     assert sources
     relative = [s for s in sources if not s.startswith("https://")]
     assert relative == []
+
+
+def _agent_block(name: str) -> str:
+    text = (REPO_ROOT / name).read_text(encoding="utf-8")
+    return text.split("<!-- agent-install -->")[1].split("<!-- /agent-install -->")[0]
+
+
+@pytest.mark.parametrize("name", ["README.md", "README.ru.md"])
+def test_readme_gives_an_installing_agent_the_steps_in_order(name):
+    """An agent that installs from PyPI has only this page to go on."""
+    block = _agent_block(name)
+    assert "https://pypi.org/project/loci-vault/" in block
+
+    steps = re.findall(r"^(\d)\. (.*?)(?=^\d\. |^\S|\Z)", block, re.M | re.S)
+    assert [number for number, _ in steps] == ["1", "2", "3", "4", "5", "6"]
+
+    needed = [
+        ["uv tool install loci-vault"],
+        ["uv tool update-shell"],
+        # What setup writes, disclosed before the step that runs it.
+        ["loci setup", "SessionEnd", "Claude Desktop"],
+        ["loci setup --target claude", "loci setup --target hermes"],
+        # The vault question comes before the restart ends the session.
+        ["~/.config/loci/config.yml", "vault_root"],
+        ["Point Loci at <path>"],
+    ]
+    for (number, step), expected in zip(steps, needed):
+        for fragment in expected:
+            assert fragment in step, (number, fragment)
+
+
+def test_the_translated_agent_block_runs_the_same_commands():
+    def code(name):
+        return re.findall(r"`([^`\n]+)`", _agent_block(name))
+
+    assert sorted(code("README.md")) == sorted(code("README.ru.md"))
+
+
+def test_loci_help_lists_the_install_steps_on_their_own_lines():
+    """Installing a wheel prints no next step, so `--help` has to."""
+    lines = [line.strip() for line in build_cli().format_help().splitlines()]
+
+    steps = [line[:2] for line in lines if line[:2] in ("1.", "2.", "3.")]
+    assert steps == ["1.", "2.", "3."]
+    for start in ("1. loci setup --target", "2. restart", "3. tell the agent"):
+        assert any(line.startswith(start) for line in lines), start
 
 
 def _workflow() -> dict:

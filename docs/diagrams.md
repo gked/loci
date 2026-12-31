@@ -27,7 +27,7 @@ flowchart TD
             V["vault/\n*.md + meta/"]
             H["vault/.loci/history/\nchange history"]
             A["assets/"]
-            S["loci-stage/\ninbox"]
+            S["loci-inbox/\ninbox"]
         end
     end
 
