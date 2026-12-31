@@ -1113,13 +1113,18 @@ def _settings_text(out: dict) -> str:
             "saving every type."
         )
     lines.append("Types: " + ", ".join(out["types"]) + ".")
+    update = out.get("update")
+    if update:
+        lines.append(f"Daily check for new versions is {'on' if update['update_check'] else 'off'}.")
+        lines.append(f"Automatic install of new versions is {'on' if update['auto_update'] else 'off'}.")
+        lines.append(f"Installed version: {update['installed']}. Change these with set_update_settings.")
     return "\n".join(lines)
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def settings(ctx: Context = None) -> CallToolResult:
     """
-    Show the current save policy on a settings card, or as text where no card
+    Show the current save policy and update settings on a settings card, or as text where no card
     can be shown. Read-only: nothing is changed here.
 
     Call this only when the user asks to see or change their Loci settings. It puts
@@ -1143,6 +1148,8 @@ def settings(ctx: Context = None) -> CallToolResult:
         "ask_first": status["ask_first"],
         "review_forced": status["review_forced"],
         "types": status["types"],
+        "update": {key: value for key, value in update_check.status().items()
+                   if key in ("update_check", "auto_update", "installed")},
     }
     if _client_supports_apps(ctx):
         out["settings"] = "shown"
