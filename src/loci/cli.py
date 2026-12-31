@@ -72,4 +72,7 @@ def main() -> None:  # pragma: no cover
 
 
 if __name__ == "__main__":  # pragma: no cover
+    from loci.tools import update_lock
+
+    update_lock.mark_running()      # `python -m` skips loci.launch
     main()

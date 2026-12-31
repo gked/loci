@@ -266,7 +266,8 @@ def _download(latest: str) -> None:
     """Fill uv's cache with the new version. A failure only makes the install slower."""
     try:
         subprocess.run(
-            [_find_uv(), "tool", "run", "--from", f"loci-vault=={latest}", "loci", "--help"],
+            [_find_uv(), "tool", "run", "--python", sys._base_executable,     # the same wheels
+             "--from", f"loci-vault=={latest}", "loci", "--help"],
             capture_output=True, stdin=subprocess.DEVNULL, timeout=600, cwd=config_path().parent,
         )
     except (OSError, subprocess.SubprocessError):
@@ -374,7 +375,9 @@ def after_session() -> None:
     update_lock.release()           # or the new process would find this one running
     if not get_settings()["update_check"]:
         return
-    detach = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
+    # No window, not "detached": a venv launcher with no console opens a visible one on Windows.
+    detach = ({"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+                                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)}
               if sys.platform == "win32" else {"start_new_session": True})
     home = config_path().parent
     try:

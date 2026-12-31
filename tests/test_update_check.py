@@ -321,3 +321,13 @@ def test_an_old_install_failure_is_not_reported_against_a_newer_version(monkeypa
     assert uc.check(force=True)["install_error"]
     pypi["latest"] = "0.12.0"
     assert uc.check(force=True, install=False)["install_error"] is None
+
+
+def test_on_windows_the_detached_process_opens_no_window(monkeypatch):
+    started = []
+    monkeypatch.setattr(uc.sys, "platform", "win32")
+    monkeypatch.setattr(uc.subprocess, "Popen", lambda cmd, **kw: started.append(kw))
+    uc.after_session()
+    flags = started[0]["creationflags"]
+    assert flags & 0x08000000           # CREATE_NO_WINDOW
+    assert not flags & 0x00000008       # DETACHED_PROCESS would cancel it
