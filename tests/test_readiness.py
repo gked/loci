@@ -437,6 +437,8 @@ def test_set_vault_root_reports_had_vault_true_for_an_existing_vault(unconfigure
 # session queue, or the random number generator. Everything else must refuse
 # until there is a vault.
 VAULT_FREE_TOOLS = {
+    "check_for_updates",     # versions live beside config.yml, not in the vault
+    "set_update_settings",
     "generate_uid",         # random hex, no I/O
     "fetch_url_metadata",   # network only
     "read_skill",           # the packaged procedure; the overlay is optional (see below)

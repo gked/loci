@@ -63,6 +63,7 @@ from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
 from loci.tools.frontmatter import load_frontmatter
 from loci.tools import notice_state
+from loci.tools import update_check
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
@@ -479,7 +480,21 @@ def write_vault(
         # check() reserved it; a refusal leaves it usable. Spent tokens are consumed first, so
         # there is no moment where a written note's token is valid and unreserved.
         review_gate.release(review_token)
-    return _offer_card(_with_url(result), ctx)
+    return _offer_card(_with_update(_with_url(result)), ctx)
+
+
+def _with_update(result):
+    """Mention a new version once, on a finished save, for users who never open
+    the review list. Never inside a batch."""
+    update = update_check.pending()
+    if not (update and isinstance(result, dict) and result.get("uid")) or review_gate.batch_open():
+        return result
+    seen = update["installed"] if update["restart_needed"] else update["latest"]
+    if notice_state.is_shown("update-check", seen):
+        return result
+    notice_state.mark_shown("update-check", seen)
+    return {**result, "update_notice": "Finish the current task first, then tell the user in one line: "
+                                       + update_check.message(update)}
 
 
 def _type_fields_help() -> str:
@@ -773,8 +788,10 @@ def _review_list_text(result: dict) -> str:
     a vault with nothing pending still says so."""
     entries = result.get("entries") or []
     total = result.get("total", 0)
+    update = result.get("update")
+    update_line = f"\n{update['message']}" if update else ""
     if not entries:
-        return "No open review questions."
+        return "No open review questions." + update_line
     lang = get_language()
     lines = [f"{total} open review question{'s' if total != 1 else ''}."]
     for i, entry in enumerate(entries, 1):
@@ -809,7 +826,7 @@ def _review_list_text(result: dict) -> str:
             f"(more follow: call review_list again with offset={result.get('next_offset')} "
             "to see the next page)"
         )
-    return "\n".join(lines)
+    return "\n".join(lines) + update_line
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -841,6 +858,9 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     on the card, or the plain-text list otherwise. Page with offset/limit.
     """
     result = vault.review_list(offset=offset, limit=limit)
+    update = update_check.pending()
+    if update:
+        result = {**result, "update": {**update, "message": update_check.message(update)}}
     if _client_supports_apps(ctx):
         out = dict(result)
         out["review"] = "shown"
@@ -1133,6 +1153,47 @@ def settings(ctx: Context = None) -> CallToolResult:
             _meta={"loci/language": get_language()},
         )
     return CallToolResult(content=[TextContent(type="text", text=_settings_text(out))])
+
+
+@mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+def check_for_updates() -> dict:
+    """
+    Ask PyPI now whether a newer Loci exists. Call it when the user asks about
+    updates or versions. It installs nothing.
+
+    Returns {installed, running, latest, update_available, restart_needed,
+    reached_pypi, update_check, auto_update, notes_url, command, message}.
+    """
+    out = update_check.check(force=True, install=False)
+    if out["restart_needed"] or out["update_available"]:
+        out["message"] = update_check.message(out)
+    elif out["reached_pypi"]:
+        out["message"] = f"Loci {out['installed']} is the latest version."
+    else:
+        out["message"] = "PyPI could not be reached."
+    return out
+
+
+@mcp.tool(annotations=ToolAnnotations(destructiveHint=True))
+def set_update_settings(check: bool | None = None, auto_install: bool | None = None,
+                        user_confirmed: bool = False) -> dict:
+    """
+    Change how Loci handles new versions on this computer. Call it only when the
+    user asks. `check` (default on) looks on PyPI at most once a day.
+    `auto_install` (default off) installs a new version found that way, for a
+    uv tool install on macOS or Linux; it takes effect after a restart.
+
+    Args:
+        check: Turn the daily check on or off. None leaves it as it is.
+        auto_install: Turn automatic install on or off. None leaves it as it is.
+        user_confirmed: True only after the user asked for this change.
+    """
+    if not user_confirmed:
+        return {"error": "Ask the user first, then call again with user_confirmed=true."}
+    try:
+        return update_check.set_settings(check, auto_install)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        return {"error": str(e)}
 
 
 # The throwaway note test_loci writes and removes, so a self-test that leaks is
@@ -2687,6 +2748,7 @@ def main() -> None:  # pragma: no cover
         skills_install.refresh_installed()
     except Exception:  # noqa: BLE001 — a stub refresh must not stop the server
         pass
+    update_check.watch(mcp._tool_manager)
     transport = os.environ.get("LOCI_TRANSPORT", "stdio")
     if transport == "sse":
         import uvicorn
@@ -2694,7 +2756,10 @@ def main() -> None:  # pragma: no cover
         app = _make_auth_app(mcp.sse_app())
         uvicorn.run(app, host="0.0.0.0", port=port)
     elif transport == "stdio":
-        mcp.run(transport="stdio")
+        try:
+            mcp.run(transport="stdio")
+        finally:
+            update_check.after_session()
     else:
         print(f"Unknown LOCI_TRANSPORT={transport!r}. Expected 'sse' or 'stdio'.", file=sys.stderr)
         sys.exit(1)

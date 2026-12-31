@@ -35,7 +35,7 @@ from loci.tools.vault_init import (
     migrate_legacy_config,
 )
 from loci.tools import nx_graph as graph
-from loci.tools import node_merge, vault_history
+from loci.tools import node_merge, update_check, vault_history
 from loci.tools.vault_watcher import VaultWatcher
 from loci.tools.type_registry import get_registry
 from loci.tools.frontmatter import split_frontmatter
@@ -668,7 +668,11 @@ def review_list(
         raise HTTPException(status_code=400, detail="offset must be a non-negative integer")
     if limit < 1:
         raise HTTPException(status_code=400, detail="limit must be a positive integer")
-    return vault_api.review_list(offset=offset, limit=limit)
+    result = vault_api.review_list(offset=offset, limit=limit)
+    update = update_check.pending()
+    if update:
+        result = {**result, "update": update}
+    return result
 
 
 class ReviewAnswer(BaseModel):
@@ -782,6 +786,33 @@ def behavior_update(
         return vault_api.update_behavior(body.automatic_saving, body.ask_first)
     except (OSError, ValueError) as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+
+
+class UpdateSettings(BaseModel):
+    update_check: bool | None = None
+    auto_update: bool | None = None
+
+
+@app.get("/api/update")
+def update_status():
+    """Versions and the two update settings, from disk. No network."""
+    return update_check.status()
+
+
+@app.post("/api/update")
+def update_settings(
+    body: UpdateSettings,
+    origin: str | None = Header(None),
+    x_loci_token: str | None = Header(None),
+    host: str | None = Header(None),
+):
+    """Change the update settings. Same origin and token check as /api/behavior."""
+    _authorize_local_request(origin, x_loci_token, host)
+    try:
+        update_check.set_settings(body.update_check, body.auto_update)
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    return update_check.status()
 
 
 # The throwaway note /api/test writes and removes, so a self-test that leaks is
@@ -1156,6 +1187,7 @@ def main() -> None:  # pragma: no cover
     if note:
         print(f"loci: {note}", file=sys.stderr)
 
+    update_check.mark_running()      # no install under a running web app
     uvicorn.run(app, host=args.host, port=args.port)
 
 

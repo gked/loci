@@ -5,6 +5,7 @@ import { getReview, applyReviewAnswer } from "../lib/api.js";
 import { HeaderStrip } from "./HeaderStrip.jsx";
 import { Meridian } from "./Meridian.jsx";
 import { Corners } from "./Corners.jsx";
+import { UpdateNotice } from "./UpdateNotice.jsx";
 
 const PAGE_SIZE = 5;
 
@@ -329,6 +330,7 @@ export function ReviewList() {
       )}
 
       <div style={{ flex: 1, minHeight: 0, overflowY: "auto", padding: "8px 24px 44px" }}>
+        <UpdateNotice update={data?.update}/>
         {entries.length === 0 && data && !isError && (
           <div data-testid="review-empty" style={{
             padding: "48px 24px", textAlign: "center",

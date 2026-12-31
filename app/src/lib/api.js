@@ -258,6 +258,20 @@ export async function setVaultRoot(path, fetchImpl = fetch) {
   return res.json();
 }
 
+export function getUpdateStatus() {
+  return request(`/update`);
+}
+
+export async function setUpdateSettings(body, fetchImpl = fetch) {
+  const res = await fetchImpl(`${BASE}/update`, {
+    method: "POST",
+    headers: { [TOKEN_HEADER]: getApiToken(), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || res.statusText);
+  return res.json();
+}
+
 // Write the save policy (automatic_saving + ask_first) via POST /api/behavior.
 export async function updateBehavior(body, fetchImpl = fetch) {
   const res = await fetchImpl(`${BASE}/behavior`, {

@@ -128,6 +128,12 @@ starts the web server and does not return. Use `loci --help`.
 
 The steps below are the same flow by hand.
 
+**Updates.** Once a day Loci asks PyPI whether a newer version exists. It sends
+nothing about you or your vault. A new version shows up in your review list, and
+your agent mentions it once. Installing it automatically is off by default. Turn
+either setting on or off in the web app under Settings, or ask your agent.
+`LOCI_UPDATE_CHECK=off` also stops the check.
+
 **1. Install from PyPI**
 
 ```bash

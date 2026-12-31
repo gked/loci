@@ -1,0 +1,191 @@
+"""The daily version check, its two settings, and where a new version is shown."""
+
+import subprocess
+
+import pytest
+import yaml
+
+from loci import mcp_server
+from loci.tools import update_check as uc
+from loci.tools.vault_init import config_path
+
+
+@pytest.fixture(autouse=True)
+def pypi(tmp_path, monkeypatch):
+    """An isolated config, a fixed installed version and a fake PyPI that counts calls."""
+    monkeypatch.setenv("LOCI_CONFIG", str(tmp_path / "config.yml"))
+    monkeypatch.delenv("LOCI_UPDATE_CHECK", raising=False)
+    monkeypatch.setattr(uc, "installed_version", lambda: "0.10.0")
+    monkeypatch.setattr(uc, "RUNNING_VERSION", "0.10.0")
+    state = {"latest": "0.11.0", "calls": 0}
+
+    def fetch():
+        state["calls"] += 1
+        return state["latest"]
+
+    monkeypatch.setattr(uc, "_fetch_latest", fetch)
+    return state
+
+
+def test_check_is_on_and_install_is_off_by_default():
+    assert uc.get_settings() == {"update_check": True, "auto_update": False}
+
+
+def test_pypi_is_asked_once_a_day(pypi):
+    uc.check()
+    uc.check()
+    assert pypi["calls"] == 1
+    assert uc.pending()["latest"] == "0.11.0"
+
+
+def test_an_unreachable_pypi_is_not_asked_again_at_once(pypi):
+    pypi["latest"] = None
+    assert uc.check()["reached_pypi"] is False
+    uc.check()
+    assert pypi["calls"] == 1 and uc.pending() is None
+
+
+def test_turned_off_means_no_request_and_no_notice(pypi):
+    uc.check()
+    uc.set_settings(update_check=False)
+    uc.check()
+    assert pypi["calls"] == 1 and uc.pending() is None
+
+
+def test_the_environment_can_turn_the_check_off(pypi, monkeypatch):
+    monkeypatch.setenv("LOCI_UPDATE_CHECK", "off")
+    uc.check()
+    assert pypi["calls"] == 0
+
+
+def test_saving_a_setting_keeps_the_rest_of_the_config():
+    config_path().write_text("vault_root: /v\napi_token: t\n", encoding="utf-8")
+    uc.set_settings(auto_update=True)
+    saved = yaml.safe_load(config_path().read_text(encoding="utf-8"))
+    assert saved == {"vault_root": "/v", "api_token": "t", "auto_update": True}
+
+
+@pytest.mark.parametrize("latest,newer", [("0.10.1", True), ("1.0.0", True), ("0.9.9", False),
+                                          ("0.10.0", False), ("0.11.0rc1", False), ("", False)])
+def test_only_a_higher_release_counts(latest, newer):
+    assert uc.is_newer(latest, "0.10.0") is newer
+
+
+def _installable(monkeypatch, tmp_path, returncode=0):
+    runs = []
+    monkeypatch.setattr(uc, "_uv_tool_dir", lambda: tmp_path)
+    monkeypatch.setattr(uc, "_find_uv", lambda: "uv")
+    monkeypatch.setattr(uc.sys, "platform", "darwin")
+    monkeypatch.setattr(uc.subprocess, "run", lambda cmd, **kw: runs.append(cmd) or
+                        subprocess.CompletedProcess(cmd, returncode, "", "no network"))
+    return runs
+
+
+def test_install_runs_only_when_chosen_and_once_per_version(monkeypatch, tmp_path):
+    runs = _installable(monkeypatch, tmp_path)
+    uc.check(force=True)
+    assert runs == []
+    uc.set_settings(auto_update=True)
+    uc.check(force=True)
+    uc.check(force=True)
+    assert runs == [["uv", "tool", "upgrade", "loci-vault"]]
+
+
+def test_a_failed_install_is_said_with_the_command(monkeypatch, tmp_path):
+    _installable(monkeypatch, tmp_path, returncode=1)
+    uc.set_settings(auto_update=True)
+    text = uc.message(uc.check(force=True))
+    assert "no network" in text and "uv tool upgrade loci-vault" in text
+
+
+def test_windows_never_installs_over_the_running_program(monkeypatch, tmp_path):
+    runs = _installable(monkeypatch, tmp_path)
+    monkeypatch.setattr(uc.sys, "platform", "win32")
+    uc.set_settings(auto_update=True)
+    uc.check(force=True)
+    assert runs == []
+
+
+def test_an_installed_but_not_running_version_asks_for_a_restart(monkeypatch):
+    monkeypatch.setattr(uc, "installed_version", lambda: "0.11.0")
+    assert "Restart your agent" in uc.message(uc.pending())
+
+
+def test_a_finished_save_mentions_a_version_once():
+    uc.check()
+    first = mcp_server._with_update({"uid": "abc"})
+    assert "0.11.0 is available" in first["update_notice"]
+    assert first["update_notice"].startswith("Finish the current task first")
+    assert mcp_server._with_update({"uid": "def"}) == {"uid": "def"}
+
+
+def test_a_refused_save_carries_no_notice():
+    uc.check()
+    assert mcp_server._with_update({"error": "no"}) == {"error": "no"}
+
+
+def test_the_text_review_list_shows_the_update_even_with_no_questions():
+    text = mcp_server._review_list_text({"entries": [], "total": 0, "update": {"message": "Loci 0.11.0 is available"}})
+    assert "0.11.0 is available" in text
+
+
+def test_changing_settings_needs_the_user(pypi):
+    assert "error" in mcp_server.set_update_settings(auto_install=True)
+    assert uc.get_settings()["auto_update"] is False
+
+
+def test_a_check_that_may_not_install_leaves_that_to_the_next_one(monkeypatch, tmp_path):
+    runs = _installable(monkeypatch, tmp_path)
+    uc.set_settings(auto_update=True)
+    uc.check(force=True, install=False)
+    assert runs == []
+    uc.check()
+    assert len(runs) == 1
+
+
+def test_nothing_is_installed_while_another_loci_runs(monkeypatch, tmp_path):
+    runs = _installable(monkeypatch, tmp_path)
+    uc.set_settings(auto_update=True)
+    (tmp_path / "running").mkdir()
+    (tmp_path / "running" / "4242").touch()
+    monkeypatch.setattr(uc, "_alive", lambda pid: True)
+    uc.check(force=True)
+    assert runs == []
+    monkeypatch.setattr(uc, "_alive", lambda pid: False)      # it has since closed
+    uc.check(force=True)
+    assert len(runs) == 1
+
+
+def test_the_check_waits_for_the_server_to_be_idle(monkeypatch):
+    events = []
+    monkeypatch.setattr(uc, "_arm_timer", lambda: events.append("armed"))
+    monkeypatch.setattr(uc, "_cancel_timer", lambda: events.append("cancelled"))
+    monkeypatch.setattr(uc, "mark_running", lambda: None)
+
+    class Tools:
+        async def call_tool(self, name):
+            events.append(name)
+            return name
+
+    tools = Tools()
+    uc.watch(tools)
+    events.clear()
+
+    with pytest.raises(StopIteration) as done:      # no event loop needed: it never suspends
+        tools.call_tool("write_vault").send(None)
+    assert done.value.value == "write_vault"
+    assert events == ["cancelled", "write_vault", "armed"]
+
+
+def test_closing_the_server_hands_off_to_a_detached_process(monkeypatch, pypi):
+    started = []
+    monkeypatch.setattr(uc.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    uc.after_session()
+    (cmd, kwargs), = started
+    assert cmd[1:] == ["-m", "loci.tools.update_check"]
+    assert kwargs.get("start_new_session") or kwargs.get("creationflags")
+    assert pypi["calls"] == 0                                  # closing does not wait on the network
+
+    uc.set_settings(update_check=False)
+    uc.after_session()
+    assert len(started) == 1
