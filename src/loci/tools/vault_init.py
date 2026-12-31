@@ -217,7 +217,6 @@ def _stored_config() -> dict:
     return data
 
 
-
 def save_config(config: dict) -> None:
     """Save config to the user-level config file, creating its directory."""
     path = config_path()

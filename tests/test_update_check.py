@@ -368,3 +368,18 @@ def test_reseeding_over_a_broken_config_says_so_and_changes_nothing(tmp_path, mo
         init(force=True)
 
     assert config_path().read_bytes() == broken and not (tmp_path / "vault").exists()
+
+
+def test_reseeding_with_an_env_vault_migrates_a_legacy_config_first(tmp_path, monkeypatch):
+    from loci.tools import vault_init
+
+    legacy = tmp_path / "legacy.yml"
+    legacy.write_text("api_token: t\n", encoding="utf-8")
+    monkeypatch.delenv("LOCI_CONFIG", raising=False)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "vault"))
+    monkeypatch.setattr(vault_init, "LEGACY_CONFIG_PATH", legacy)
+
+    vault_init.init(force=True)
+
+    assert yaml.safe_load(config_path().read_text(encoding="utf-8"))["api_token"] == "t"
