@@ -39,6 +39,7 @@ dependencies = [
 [project.urls]
 Homepage = "https://github.com/gked/loci"
 Source = "https://github.com/gked/loci"
+Changelog = "https://github.com/gked/loci/releases"
 Issues = "https://github.com/gked/loci/issues"
 Security = "https://github.com/gked/loci/security/policy"
 
