@@ -126,9 +126,9 @@ def test_read_skill_never_names_a_pre_v14_overlay_path(tmp_vault):
 
 
 def test_read_skill_names_the_override_rule_and_the_lock(tmp_vault):
-    """The preamble is the contract: user wins, except under 🔒. Both halves
-    have to be stated, and the marker in the preamble has to be the one the
-    procedures actually use."""
+    """The preamble is the contract: user wins, except under 🔒 and where the
+    save policy says otherwise. Both exceptions have to be stated, and the
+    marker in the preamble has to be the one the procedures actually use."""
     out = api.read_skill("loci-save")
     preamble = out.split("---", 1)[0]
 

@@ -7,8 +7,9 @@ skill in the vault, `vault/skills/<name>.md`, seeded once from the stub in
 `skills/references/` and never overwritten by an upgrade. `read_skill` returns
 the two joined, with a preamble that says how they combine: the user's file
 wins wherever it disagrees with the packaged procedure, except under headings
-marked 🔒, which hold regardless — and except where the user's machine-read save
-policy in `vault/skills/behavior.yaml` says otherwise.
+marked 🔒, which hold regardless — and except where the user's save policy
+(`vault/skills/behavior.yaml` plus any `review_before_save` force, as
+`read_meta("behavior")` reports it) says otherwise.
 
 The copy Claude Code loads from ~/.claude/skills/ is a stub that does nothing
 but call `read_skill` (see skills_install.py). That is what makes the overlay

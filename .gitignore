@@ -29,5 +29,6 @@ test-results/
 app/.vite/
 
 # Core dumps from a crashed process (a test run, a killed server).
-core
-core.*
+# Anchored: an unanchored `core.*` would ignore a future src/loci/core.py.
+/core
+/core.[0-9]*
