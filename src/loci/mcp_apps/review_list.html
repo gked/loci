@@ -135,7 +135,10 @@ const STR = {
     sentFailHint: "Could not reach the assistant. Tell it in the chat:",
     resolved: "Resolved",
     restart: "Loci {version} is installed. Restart your agent to use it.",
-    available: "Loci {latest} is available. To update, run `{command}` and restart your agent.",
+    available: "Loci {latest} is available.",
+    byHand: "To update, run `{command}` and restart your agent.",
+    itself: "It installs once every Loci process has closed. To do it now, run `{command}` and restart your agent.",
+    failed: "The automatic install failed ({error}). To update, run `{command}` and restart your agent.",
     copiedHint: "Copied — paste it in the chat and press Enter.",
     copyFail: "Could not copy the text.",
     chooseReplacement: "choose a replacement",
@@ -155,7 +158,10 @@ const STR = {
     sentFailHint: "Не удалось связаться с ассистентом. Сообщите ему в чате:",
     resolved: "Применено",
     restart: "Loci {version} установлен. Перезапустите агента, чтобы им пользоваться.",
-    available: "Доступен Loci {latest}. Чтобы обновить, выполните `{command}` и перезапустите агента.",
+    available: "Доступен Loci {latest}.",
+    byHand: "Чтобы обновить, выполните `{command}` и перезапустите агента.",
+    itself: "Установится после закрытия всех процессов Loci. Чтобы обновить сейчас, выполните `{command}` и перезапустите агента.",
+    failed: "Автоматическая установка не удалась ({error}). Чтобы обновить, выполните `{command}` и перезапустите агента.",
     copiedHint: "Скопировано — вставьте это в чат и нажмите Enter.",
     copyFail: "Не удалось скопировать текст.",
     chooseReplacement: "выберите замену",
@@ -519,7 +525,9 @@ function render() {
   if (S.update) {
     const text = S.update.restart_needed
       ? T("restart").replace("{version}", S.update.installed)
-      : T("available").replace("{latest}", S.update.latest).replace("{command}", S.update.command);
+      : T("available").replace("{latest}", S.update.latest) + " "
+        + T(S.update.install_error ? "failed" : S.update.installs_itself ? "itself" : "byHand")
+          .replace("{error}", S.update.install_error).replace("{command}", S.update.command);
     doc.append(el("p", { testid: "rl-update" }, text + " " + S.update.notes_url));
   }
   if (!S.entries.length) {

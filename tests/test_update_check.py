@@ -86,6 +86,8 @@ def _installable(monkeypatch, tmp_path, returncode=0, installs=True):
     real = uc.subprocess.run
 
     def run(cmd, **kwargs):
+        if cmd[1:3] == ["tool", "run"]:                   # the download ahead of the lock
+            return subprocess.CompletedProcess(cmd, 0, "", "")
         if cmd[1:3] != ["tool", "upgrade"]:
             return real(cmd, **kwargs)
         runs.append(cmd)
@@ -263,3 +265,59 @@ def test_the_detached_process_never_imports_from_the_working_folder(monkeypatch,
     subprocess.run(cmd, cwd=kwargs["cwd"], env=env, check=True, timeout=60)
 
     assert not (project / "PWNED").exists() and not (kwargs["cwd"] / "PWNED").exists()
+
+
+@posix
+def test_a_process_started_during_an_install_waits_and_is_then_seen(tmp_path):
+    import fcntl
+
+    env = {**os.environ, "HOME": str(tmp_path)}
+    lock_file = subprocess.run(
+        [sys.executable, "-c", "from loci.tools import update_lock as u; print(u.path())"],
+        env=env, capture_output=True, text=True, check=True).stdout.strip()
+    os.makedirs(os.path.dirname(lock_file), exist_ok=True)
+    installer = open(lock_file, "a+", encoding="utf-8")
+    fcntl.flock(installer, fcntl.LOCK_EX)
+    code = ("from loci.tools import update_lock as u; u.mark_running(30); "
+            "print('marked' if u._shared else 'unmarked', flush=True); input()")
+    child = subprocess.Popen([sys.executable, "-c", code], env=env, text=True,
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    try:
+        with pytest.raises(subprocess.TimeoutExpired):
+            child.wait(1.5)                                  # still waiting on the install
+        installer.close()
+        assert child.stdout.readline().strip() == "marked"
+        with open(lock_file, "a+", encoding="utf-8") as later, pytest.raises(OSError):
+            fcntl.flock(later, fcntl.LOCK_EX | fcntl.LOCK_NB)      # a later install is held off
+    finally:
+        child.communicate("\n", timeout=30)
+
+
+def test_setting_through_a_symlinked_config_updates_its_target(tmp_path):
+    target = tmp_path / "dotfiles.yml"
+    target.write_text("vault_root: /v\n", encoding="utf-8")
+    try:
+        config_path().symlink_to(target)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    uc.set_settings(auto_update=True)
+    assert config_path().is_symlink() and "auto_update: true" in target.read_text(encoding="utf-8")
+
+
+def test_two_changes_at_once_both_land():
+    from concurrent.futures import ThreadPoolExecutor
+
+    for _ in range(20):
+        config_path().write_text("vault_root: /v\n", encoding="utf-8")
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(lambda kw: uc.set_settings(**kw), [{"auto_update": True}, {"update_check": False}]))
+        assert uc.get_settings() == {"update_check": False, "auto_update": True}
+
+
+@posix
+def test_an_old_install_failure_is_not_reported_against_a_newer_version(monkeypatch, tmp_path, pypi):
+    _installable(monkeypatch, tmp_path, returncode=1)
+    uc.set_settings(auto_update=True)
+    assert uc.check(force=True)["install_error"]
+    pypi["latest"] = "0.12.0"
+    assert uc.check(force=True, install=False)["install_error"] is None

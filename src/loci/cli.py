@@ -39,11 +39,6 @@ def main() -> None:  # pragma: no cover
     use_utf8_output()
     command, rest = split_command(sys.argv[1:])
 
-    # So an automatic update never replaces Loci under a running command. Kept
-    # light: the hook has 1.5 seconds.
-    from loci.tools.update_lock import mark_running
-
-    mark_running()
 
     if command == "hook":
         from loci.tools import session_queue

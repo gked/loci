@@ -12,7 +12,7 @@ has been idle for a while. When the agent closes the server, a detached process
 does a due check and, if the user chose it, the install. Every Loci command holds
 a shared lock on the install while it runs, and the install needs that lock to
 itself, so nothing is installed under a live process. A command started during
-the few seconds of the install itself can still fail to launch.
+the few seconds of the install waits for it, or can fail to launch.
 """
 
 from __future__ import annotations
@@ -56,7 +56,8 @@ def installed_version() -> str:
 # on and this does not, which is how "restart your agent" is known.
 RUNNING_VERSION = installed_version()
 
-_lock = threading.Lock()
+_lock = threading.Lock()              # one check at a time
+_settings_lock = threading.Lock()     # its own: a settings click must not wait on an install
 _timer: threading.Timer | None = None
 _calls_in_flight = 0
 
@@ -74,7 +75,9 @@ def _read_state() -> dict:
 
 
 def _replace(path: Path, text: str) -> None:
-    """Write a whole file at once, so no reader sees half of it. Keeps the mode."""
+    """Write a whole file at once, so no reader sees half of it. Keeps the mode,
+    and writes through a symlink rather than replacing it."""
+    path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
@@ -127,6 +130,12 @@ def set_settings(update_check: bool | None = None, auto_update: bool | None = No
     """Change either setting. Only that line of config.yml changes, so the user's
     comments and the other keys (vault path, token) stay as they are."""
     path = config_path()
+    with _settings_lock, update_lock.editing(path):
+        _edit_settings(path, update_check, auto_update)
+    return get_settings()
+
+
+def _edit_settings(path: Path, update_check: bool | None, auto_update: bool | None) -> None:
     # A file that cannot be read is left alone.
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     before = yaml.safe_load(text) or {}
@@ -145,7 +154,6 @@ def set_settings(update_check: bool | None = None, auto_update: bool | None = No
         if yaml.safe_load(text) != wanted:
             raise ValueError(f"Could not edit {path} safely, so it was left unchanged.")
         _replace(path, text)
-    return get_settings()
 
 
 def _numbers(text: str) -> tuple[int, ...] | None:
@@ -174,6 +182,8 @@ def status() -> dict:
     latest = state.get("latest")
     installed = installed_version()
     settings = get_settings()
+    # An old failure says nothing about a newer version, or once install is off.
+    failed = settings["auto_update"] and state.get("attempted") == latest
     return {
         **settings,
         "running": RUNNING_VERSION,
@@ -182,7 +192,7 @@ def status() -> dict:
         "update_available": is_newer(latest, installed),
         "restart_needed": is_newer(installed, RUNNING_VERSION),
         "checked_at": state.get("checked_at"),
-        "install_error": state.get("install_error"),
+        "install_error": state.get("install_error") if failed else None,
         "installs_itself": settings["auto_update"] and _can_install(),
         "notes_url": NOTES_URL,
         "command": UPGRADE_COMMAND,
@@ -252,6 +262,17 @@ def _can_install() -> bool:
     return sys.platform != "win32" and _uv_tool_dir() is not None and _find_uv() is not None
 
 
+def _download(latest: str) -> None:
+    """Fill uv's cache with the new version. A failure only makes the install slower."""
+    try:
+        subprocess.run(
+            [_find_uv(), "tool", "run", "--from", f"loci-vault=={latest}", "loci", "--help"],
+            capture_output=True, stdin=subprocess.DEVNULL, timeout=600, cwd=config_path().parent,
+        )
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _maybe_install() -> None:
     """Try a new version once a day until it is in, only while no Loci runs."""
     info = status()
@@ -262,6 +283,7 @@ def _maybe_install() -> None:
     if (state.get("attempted") == info["latest"] and isinstance(when, (int, float))
             and 0 <= time.time() - when < INTERVAL_SECONDS):
         return
+    _download(info["latest"])       # before the lock, so the swap itself takes seconds
     lock = update_lock.acquire(exclusive=True)
     if lock is None:
         return                      # something is running: the next close tries again
