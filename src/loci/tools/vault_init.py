@@ -29,7 +29,7 @@ from loci import skill_assembly
 LEGACY_CONFIG_PATH = Path(__file__).parent.parent.parent.parent / "config.yml"
 REFERENCES_DIR = Path(__file__).parent.parent / "skills" / "references"
 
-META_VERSION = 25
+META_VERSION = 26
 
 # Records META_VERSION inside the vault. Only env-var mode (LOCI_VAULT_ROOT)
 # relies on it; a config.yml install tracks the same number there.
@@ -131,7 +131,7 @@ POLICY_FILES = [
 # and three of them still told the reader to run `tools/vault_init.py` — a path
 # that exists in no install and, since the package move, in no checkout either.
 HOW_TO_CONFIGURE = (
-    'ask Claude to "point Loci at ~/vault" (the set_vault_root tool), '
+    'ask your agent to "point Loci at ~/vault" (the set_vault_root tool), '
     "or run `uv run setup.py` from a checkout"
 )
 NOT_CONFIGURED_MESSAGE = f"Loci is not configured — {HOW_TO_CONFIGURE}"

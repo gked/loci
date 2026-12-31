@@ -70,7 +70,7 @@ the installed copy never goes stale.
 
 ### 3. Point it at a vault
 
-Restart Claude Code, then tell it where the vault should live — "point Loci at
+Restart your agent, then tell it where the vault should live — "point Loci at
 ~/loci/vault" — which is what the `set_vault_root` tool is for. The vault is
 seeded on first use; nothing is written until you name a path.
 
@@ -242,8 +242,9 @@ Pull the vault from the remote on first setup:
 Read [sync and backup](#sync-and-backup) before relying on this. It is a manual
 script, not background sync.
 
-### 4. Install the Loci skills in Claude Code
+### 4. Install the Loci skills
 
+For Hermes the folder is `~/.hermes/skills/`; the example below shows Claude Code.
 `uv run setup.py` already did this — step 2 installs a stub for each of the
 four skills. To reinstall them, or to see which are out of date:
 
@@ -277,7 +278,7 @@ than `~/.claude/skills`.
 
 ### 5. Restart the MCP server
 
-For Claude Desktop, the server is managed by the app, so just quit and reopen it. For Claude Code, restart the session or toggle the MCP connection. To run the server by hand:
+If a desktop app manages the server, quit and reopen it. In a terminal agent, restart the session or toggle the MCP connection. To run the server by hand:
 
 ```bash
 ./run_server.sh
@@ -287,7 +288,7 @@ uv run loci-mcp
 
 ### 6. Test it
 
-Open Claude Code and say:
+Open your agent and say:
 
 ```
 Save this to my loci vault as a note: Loci is now set up and working.

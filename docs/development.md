@@ -14,7 +14,7 @@ loci/
       components/                   ← VaultIndex, NodeDetail, GraphView, CommandPalette, …
       lib/api.js                    ← fetch layer for the FastAPI backend
     design/                         ← design system (tokens, assets, UI kit components)
-      SKILL.md                      ← Claude's instructions for design work
+      SKILL.md                      ← the agent's instructions for design work
       colors_and_type.css
       ui_kits/                      ← outer-shell, instrument-shell, inner-shell
       assets/
@@ -114,7 +114,7 @@ loci/
   dev-vault-seed/                   ← 500 generated nodes dev-vault/ is created from
   Makefile
   pyproject.toml
-  CLAUDE.md                         ← working rules for Claude in this repo
+  CLAUDE.md                         ← working rules for AI agents in this repo
   README.md
 ```
 

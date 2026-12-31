@@ -28,7 +28,11 @@ def run(argv: list[str] | None = None, stdin=None, stdout=None) -> int:
 
     parser = argparse.ArgumentParser(
         prog="loci setup",
-        description="Install the Loci skills and register the MCP server with your agent(s).",
+        description=(
+            "Install the Loci skills and register the MCP server with your agent(s). "
+            "For Claude Code, also add a SessionEnd hook to its settings.json and "
+            "register the server in Claude Desktop if installed."
+        ),
     )
     parser.add_argument(
         "--target", default=None,

@@ -55,7 +55,7 @@ also flagged where it is documented, so you don't have to remember this table.
 - [x] View card (MCP Apps): a saved note shows as one line with a View button that opens it in the chat (with `review_card: auto`)
 
 ### Next
-- [ ] Agent-neutral setup: install skills and register the MCP server for agents other than Claude (Codex and others) from `loci skills` and `setup.py`
+- [ ] Agent-neutral setup: install skills and register the MCP server for more agents (Codex and others) from `loci skills` and `setup.py`
 - [ ] Streamable HTTP transport (SSE is deprecated in the MCP spec)
 - [ ] Editing from the UI (currently read-only)
 - [ ] Real sync: scheduling, conflict handling, and tests for the rclone layer

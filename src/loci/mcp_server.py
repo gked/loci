@@ -2376,7 +2376,7 @@ def save_asset(
     - Use source_path whenever the file exists on disk. The server reads it
       directly; no file data passes through MCP. Works for any file size.
     - Use content only for material already present in the conversation context:
-      text that Claude just generated, or base64 data returned by another tool
+      text that the agent just generated, or base64 data returned by another tool
       in this same session. Never base64-encode a file yourself just to pass it
       here — use source_path instead.
 
@@ -2586,8 +2586,8 @@ def execute_inbox_file_batch() -> dict:
 @requires_vault
 def get_inbox_content_batch() -> dict:
     """
-    Return the next batch of content-category items for Claude to process.
-    Includes file content for text files. Claude should classify, summarize,
+    Return the next batch of content-category items for the agent to process.
+    Includes file content for text files. The agent should classify, summarize,
     and call loci__write_vault for each, then call update_inbox_item() to
     mark each as done.
 

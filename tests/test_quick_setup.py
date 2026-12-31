@@ -49,7 +49,7 @@ def test_setup_is_a_subcommand():
 
 
 def test_cli_help_lists_setup():
-    assert "setup —" in build_cli().format_help()
+    assert "setup      install skills and register" in build_cli().format_help()
 
 
 def test_target_all_installs_skills_and_registers_both(env):
