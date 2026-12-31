@@ -8,6 +8,11 @@ Run with:
 """
 from __future__ import annotations
 
+if __name__ == "__main__":      # `python -m` skips loci.launch, so lock before the other imports
+    from loci.tools import update_lock
+
+    update_lock.mark_running()
+
 import logging
 import os
 import re
@@ -58,7 +63,7 @@ DEFAULT_ALLOWED_ORIGINS = ["http://localhost:5173", "http://localhost:4173"]
 
 def _resolve_vault_root() -> Path:
     config = load_config()
-    if not config:
+    if not (config or {}).get("vault_root"):
         raise RuntimeError(NOT_CONFIGURED_MESSAGE)
     return Path(config["vault_root"]).expanduser()
 
@@ -1192,7 +1197,4 @@ def main() -> None:  # pragma: no cover
 
 
 if __name__ == "__main__":  # pragma: no cover
-    from loci.tools import update_lock
-
-    update_lock.mark_running()      # `python -m` skips loci.launch
     main()

@@ -13,6 +13,11 @@ from __future__ import annotations
 
 import sys
 
+if __name__ == "__main__":      # `python -m` skips loci.launch, so lock before the other imports
+    from loci.tools import update_lock
+
+    update_lock.mark_running(0.5 if sys.argv[1:2] == ["hook"] else update_lock.WAIT_SECONDS)
+
 from loci.console import use_utf8_output
 
 # Must stay in step with `SUBCOMMANDS` in http_server.py, which still recognises
@@ -38,7 +43,6 @@ def main() -> None:  # pragma: no cover
     """
     use_utf8_output()
     command, rest = split_command(sys.argv[1:])
-
 
     if command == "hook":
         from loci.tools import session_queue
@@ -72,7 +76,4 @@ def main() -> None:  # pragma: no cover
 
 
 if __name__ == "__main__":  # pragma: no cover
-    from loci.tools import update_lock
-
-    update_lock.mark_running()      # `python -m` skips loci.launch
     main()

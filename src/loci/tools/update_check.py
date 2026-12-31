@@ -267,7 +267,7 @@ def _download(latest: str) -> None:
     try:
         subprocess.run(
             [_find_uv(), "tool", "run", "--python", sys._base_executable,     # the same wheels
-             "--from", f"loci-vault=={latest}", "loci", "--help"],
+             "--from", f"loci-vault=={latest}", "python", "-c", "pass"],       # without running Loci
             capture_output=True, stdin=subprocess.DEVNULL, timeout=600, cwd=config_path().parent,
         )
     except (OSError, subprocess.SubprocessError):

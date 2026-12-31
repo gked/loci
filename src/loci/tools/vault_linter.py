@@ -373,7 +373,7 @@ if __name__ == "__main__":  # pragma: no cover
         root = Path(sys.argv[1])
     else:
         config = load_config()
-        if not config:
+        if not (config or {}).get("vault_root"):
             print(NOT_CONFIGURED_MESSAGE, file=sys.stderr)
             sys.exit(1)
         root = Path(config["vault_root"])

@@ -929,7 +929,8 @@ def init(force: bool = False) -> dict:
     """
     existing = load_config()
 
-    if existing and force:
+    configured = bool(existing and existing.get("vault_root"))     # settings alone are not a vault
+    if configured and force:
         # expanduser() for the same reason _check_meta_version() does it: a
         # hand-written `vault_root: ~/vault` otherwise reseeds into a literal
         # ./~/vault/meta relative to the cwd. create_vault_structure() first
@@ -943,7 +944,7 @@ def init(force: bool = False) -> dict:
         print("Done.")
         return existing
 
-    if existing and not force:
+    if configured and not force:
         print(f"Loci already configured. Vault root: {existing['vault_root']}")
         vault_root = Path(existing["vault_root"]).expanduser()
         print("Ensuring vault structure is complete...")
@@ -951,7 +952,7 @@ def init(force: bool = False) -> dict:
         print("Done.")
         return existing
 
-    config = setup_interactive()
+    config = {**(existing or {}), **setup_interactive()}       # keep settings already chosen
 
     # Build the vault before saving the config, not after. A config pointing at
     # a vault that could not be created is worse than no config at all: the next

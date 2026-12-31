@@ -331,3 +331,15 @@ def test_on_windows_the_detached_process_opens_no_window(monkeypatch):
     flags = started[0]["creationflags"]
     assert flags & 0x08000000           # CREATE_NO_WINDOW
     assert not flags & 0x00000008       # DETACHED_PROCESS would cancel it
+
+
+def test_a_setting_changed_before_setup_does_not_pass_for_a_vault(monkeypatch):
+    from loci import api
+    from loci.tools.vault_init import NOT_CONFIGURED_MESSAGE
+
+    monkeypatch.delenv("LOCI_VAULT_ROOT", raising=False)
+    uc.set_settings(auto_update=True)
+
+    with pytest.raises(RuntimeError) as error:
+        api._vault_root()
+    assert str(error.value) == NOT_CONFIGURED_MESSAGE
