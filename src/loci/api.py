@@ -71,7 +71,7 @@ log = logging.getLogger(__name__)
 
 def _vault_root() -> Path:
     config = load_config()
-    if not config:
+    if not (config or {}).get("vault_root"):       # settings alone are not a vault
         raise RuntimeError(NOT_CONFIGURED_MESSAGE)
     return Path(config["vault_root"]).expanduser()
 

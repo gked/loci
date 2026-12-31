@@ -166,6 +166,7 @@ def _settings_result():
         "ask_first": status["ask_first"],
         "review_forced": status["review_forced"],
         "types": status["types"],
+        "update": {"update_check": True, "auto_update": False, "installed": status["version"]},
     }, "_meta": {"loci/language": "en"}}
 
 
@@ -443,3 +444,23 @@ def test_settings_save_reenables_and_retries_after_update_behavior_fails(card, t
     for name in ("document", "project", "task"):
         assert name in args["ask_first"], name
     assert card.errors == []
+
+
+def test_settings_shows_the_update_switches_with_install_off(card, tmp_vault):
+    view = card(settings_html(), _settings_result(), "st-updates")
+
+    expect(view.locator("[data-testid=st-update-check]")).to_be_checked()
+    expect(view.locator("[data-testid=st-auto-update]")).not_to_be_checked()
+
+
+def test_settings_auto_install_switch_calls_the_tool(card, tmp_vault):
+    view = card(settings_html(), _settings_result(), "st-updates")
+
+    view.locator("[data-testid=st-auto-update]").click()
+
+    _wait_for_call(card.page, "set_update_settings")
+    assert _calls(card.page, "set_update_settings")[0]["arguments"] == {
+        "auto_install": True, "user_confirmed": True}
+    expect(view.locator("[data-testid=st-auto-update]")).to_be_checked()
+    view.locator("[data-testid=st-update-check]").click()
+    expect(view.locator("[data-testid=st-auto-update]")).to_be_disabled()

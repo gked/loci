@@ -126,6 +126,10 @@ const STR = {
     dropped: "Dropped unknown ask-first type(s):",
     noChanges: "No changes to save.",
     noTypes: "No types are available.",
+    updates: "Updates",
+    updateCheck: "Check for new versions once a day",
+    autoUpdate: "Install new versions automatically",
+    version: "Installed version:",
   },
   ru: {
     waiting: "Ожидание настроек…",
@@ -142,6 +146,10 @@ const STR = {
     dropped: "Отброшены неизвестные типы «спрашивать сначала»:",
     noChanges: "Нет изменений для сохранения.",
     noTypes: "Нет доступных типов.",
+    updates: "Обновления",
+    updateCheck: "Проверять новые версии раз в день",
+    autoUpdate: "Устанавливать новые версии автоматически",
+    version: "Установленная версия:",
   },
 };
 const T = (k) => STR[lang][k] || STR.en[k] || k;
@@ -168,6 +176,7 @@ function load(p, metaLanguage) {
   S.askFirstBase = new Set(S.askFirst);
   S.reviewForced = p.review_forced === true;
   S.types = clone(p.types || []);
+  S.update = p.update ? clone(p.update) : null;
   S.hydrated = true;
   render();
 }
@@ -226,6 +235,35 @@ function option(name, checked, removed) {
   ]);
 }
 
+// The update switches apply as soon as they are clicked: they are settings of
+// this computer, not part of the save policy the Save button writes.
+function updatesBlock() {
+  const failed = el("div", { class: "sent fail", testid: "st-update-error" });
+  const row = (key, arg, testid, label, disabled) => el("label", { class: "toggle" }, [
+    el("input", {
+      type: "checkbox", testid, checked: S.update[key], disabled,
+      onchange: async (e) => {
+        try {
+          Object.assign(S.update, await callTool("set_update_settings", { [arg]: e.target.checked, user_confirmed: true }));
+          render();
+        } catch (err) {
+          e.target.checked = S.update[key];
+          failed.textContent = err.message;
+          reportHeight();
+        }
+      },
+    }),
+    el("span", {}, T(label)),
+  ]);
+  return el("div", { testid: "st-updates" }, [
+    el("div", { class: "section" }, T("updates")),
+    row("update_check", "check", "st-update-check", "updateCheck", false),
+    row("auto_update", "auto_install", "st-auto-update", "autoUpdate", !S.update.update_check),
+    el("div", { class: "hint", testid: "st-version" }, T("version") + " " + S.update.installed),
+    failed,
+  ]);
+}
+
 function render() {
   card.setAttribute("data-status", S.hydrated ? "loaded" : "waiting");
   card.replaceChildren();
@@ -271,6 +309,8 @@ function render() {
   doc.append(el("div", { class: "actions" }, [
     el("button", { class: "btn primary", testid: "st-save", onclick: save }, T("save")),
   ]));
+
+  if (S.update) doc.append(updatesBlock());
 
   card.append(doc);
   reportHeight();

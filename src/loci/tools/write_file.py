@@ -45,7 +45,7 @@ def serialize_frontmatter(fields: dict) -> str:
 def resolve_vault_root() -> Path:
     """Load vault root from config."""
     config = load_config()
-    if not config:
+    if not (config or {}).get("vault_root"):
         raise RuntimeError(NOT_CONFIGURED_MESSAGE)
     return Path(config["vault_root"])
 

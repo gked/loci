@@ -128,6 +128,16 @@ starts the web server and does not return. Use `loci --help`.
 
 The steps below are the same flow by hand.
 
+**Updates.** At most once a day, while your agent or the web app is using it,
+Loci asks PyPI whether a newer version exists. It sends nothing about you or your
+vault. A new version stays listed in your review list until you have it, and your
+agent also mentions it once after a save. Automatic installation is off by
+default. When on (macOS and Linux, installed with `uv tool`), it installs after
+every Loci process has closed. Loci started during those few seconds waits for
+the install; if a command fails to launch, run it again. Change either setting under Settings in the web app, or ask
+your agent. With the daily check off, Loci asks PyPI only when you ask it to;
+`LOCI_UPDATE_CHECK=off` stops every request.
+
 **1. Install from PyPI**
 
 ```bash

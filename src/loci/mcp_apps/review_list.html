@@ -134,6 +134,11 @@ const STR = {
     moreHint: "More questions follow — ask the assistant to show the next page.",
     sentFailHint: "Could not reach the assistant. Tell it in the chat:",
     resolved: "Resolved",
+    restart: "Loci {version} is installed. Restart your agent to use it.",
+    available: "Loci {latest} is available.",
+    byHand: "To update, run `{command}` and restart your agent.",
+    itself: "It installs once every Loci process has closed. To do it now, run `{command}` and restart your agent.",
+    failed: "The automatic install failed ({error}). To update, run `{command}` and restart your agent.",
     copiedHint: "Copied — paste it in the chat and press Enter.",
     copyFail: "Could not copy the text.",
     chooseReplacement: "choose a replacement",
@@ -152,6 +157,11 @@ const STR = {
     moreHint: "Есть ещё вопросы — попросите ассистента показать следующую страницу.",
     sentFailHint: "Не удалось связаться с ассистентом. Сообщите ему в чате:",
     resolved: "Применено",
+    restart: "Loci {version} установлен. Перезапустите агента, чтобы им пользоваться.",
+    available: "Доступен Loci {latest}.",
+    byHand: "Чтобы обновить, выполните `{command}` и перезапустите агента.",
+    itself: "Установится после закрытия всех процессов Loci. Чтобы обновить сейчас, выполните `{command}` и перезапустите агента.",
+    failed: "Автоматическая установка не удалась ({error}). Чтобы обновить, выполните `{command}` и перезапустите агента.",
     copiedHint: "Скопировано — вставьте это в чат и нажмите Enter.",
     copyFail: "Не удалось скопировать текст.",
     chooseReplacement: "выберите замену",
@@ -205,6 +215,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 function load(p, metaLanguage) {
   if (normalizeLang(metaLanguage)) lang = normalizeLang(metaLanguage);
   S.entries = clone(p.entries || []);
+  S.update = p.update || null;
   S.total = p.total || 0;
   S.nextOffset = p.next_offset != null ? p.next_offset : null;
   render();
@@ -511,6 +522,14 @@ function render() {
   card.append(bar);
 
   const doc = el("div", { class: "doc" });
+  if (S.update) {
+    const text = S.update.restart_needed
+      ? T("restart").replace("{version}", S.update.installed)
+      : T("available").replace("{latest}", S.update.latest) + " "
+        + T(S.update.install_error ? "failed" : S.update.installs_itself ? "itself" : "byHand")
+          .replace("{error}", S.update.install_error).replace("{command}", S.update.command);
+    doc.append(el("p", { testid: "rl-update" }, text + " " + S.update.notes_url));
+  }
   if (!S.entries.length) {
     doc.append(el("p", { class: "empty", testid: "rl-empty" }, T("noOpen")));
   } else {

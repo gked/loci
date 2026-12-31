@@ -5,6 +5,7 @@ import { getSetupStatus, getTypes, updateBehavior } from "../lib/api.js";
 import { HeaderStrip } from "./HeaderStrip.jsx";
 import { Meridian } from "./Meridian.jsx";
 import { Corners } from "./Corners.jsx";
+import { UpdateSettings } from "./UpdateSettings.jsx";
 
 // The save policy: automatic_saving + the ask-first type list. The current
 // policy is read from GET /api/setup-status (the same effective policy the
@@ -242,6 +243,8 @@ export function Settings() {
               </button>
             </div>
           </div>
+
+          <UpdateSettings/>
         </div>
       )}
     </div>

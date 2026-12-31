@@ -203,6 +203,20 @@ def load_config() -> Optional[dict]:
     return None
 
 
+def _stored_config() -> dict:
+    """config.yml as written, or {} when there is none."""
+    path = config_path()
+    if not path.exists():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (ValueError, yaml.YAMLError) as e:
+        raise SystemExit(f"Cannot read {path}, so nothing was changed: {e}") from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path} is not a list of settings, so nothing was changed.")
+    return data
+
+
 def save_config(config: dict) -> None:
     """Save config to the user-level config file, creating its directory."""
     path = config_path()
@@ -929,21 +943,26 @@ def init(force: bool = False) -> dict:
     """
     existing = load_config()
 
-    if existing and force:
+    configured = bool(existing and existing.get("vault_root"))     # settings alone are not a vault
+    if configured and force:
         # expanduser() for the same reason _check_meta_version() does it: a
         # hand-written `vault_root: ~/vault` otherwise reseeds into a literal
         # ./~/vault/meta relative to the cwd. create_vault_structure() first
         # because reseed_meta() writes into meta/ without creating it.
+        # With LOCI_VAULT_ROOT set, load_config() holds only the root: keep the file's other
+        # keys, and read them first, so a broken file stops this before anything is written.
+        migrate_legacy_config()
+        stored = _stored_config()
         vault_root = Path(existing["vault_root"]).expanduser()
         print(f"Re-seeding meta files at {vault_root / 'meta'}...")
         create_vault_structure(vault_root)
         reseed_meta(vault_root)
         existing["meta_version"] = META_VERSION
-        save_config(existing)
+        save_config({**stored, **existing})
         print("Done.")
         return existing
 
-    if existing and not force:
+    if configured and not force:
         print(f"Loci already configured. Vault root: {existing['vault_root']}")
         vault_root = Path(existing["vault_root"]).expanduser()
         print("Ensuring vault structure is complete...")
@@ -951,7 +970,7 @@ def init(force: bool = False) -> dict:
         print("Done.")
         return existing
 
-    config = setup_interactive()
+    config = {**(existing or {}), **setup_interactive()}       # keep settings already chosen
 
     # Build the vault before saving the config, not after. A config pointing at
     # a vault that could not be created is worse than no config at all: the next
