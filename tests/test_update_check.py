@@ -355,3 +355,16 @@ def test_reseeding_with_an_env_vault_keeps_the_settings(tmp_path, monkeypatch):
 
     saved = yaml.safe_load(config_path().read_text(encoding="utf-8"))
     assert saved["api_token"] == "t" and saved["update_check"] is False
+
+
+@pytest.mark.parametrize("broken", [b"a: [", b"- a list", b"\xff\xfe"])
+def test_reseeding_over_a_broken_config_says_so_and_changes_nothing(tmp_path, monkeypatch, broken):
+    from loci.tools.vault_init import init
+
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_path / "vault"))
+    config_path().write_bytes(broken)
+
+    with pytest.raises(SystemExit, match="nothing was changed"):
+        init(force=True)
+
+    assert config_path().read_bytes() == broken and not (tmp_path / "vault").exists()

@@ -39,13 +39,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-import anyio
-import yaml
 
 if __name__ == "__main__":      # `python -m` skips loci.launch, so lock before the other imports
     from loci.tools import update_lock
 
     update_lock.mark_running()
+
+import anyio
+import yaml
 
 from loci import api as vault
 from loci import review_gate

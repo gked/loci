@@ -203,6 +203,21 @@ def load_config() -> Optional[dict]:
     return None
 
 
+def _stored_config() -> dict:
+    """config.yml as written, or {} when there is none."""
+    path = config_path()
+    if not path.exists():
+        return {}
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (ValueError, yaml.YAMLError) as e:
+        raise SystemExit(f"Cannot read {path}, so nothing was changed: {e}") from e
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path} is not a list of settings, so nothing was changed.")
+    return data
+
+
+
 def save_config(config: dict) -> None:
     """Save config to the user-level config file, creating its directory."""
     path = config_path()
@@ -935,14 +950,16 @@ def init(force: bool = False) -> dict:
         # hand-written `vault_root: ~/vault` otherwise reseeds into a literal
         # ./~/vault/meta relative to the cwd. create_vault_structure() first
         # because reseed_meta() writes into meta/ without creating it.
+        # With LOCI_VAULT_ROOT set, load_config() holds only the root: keep the file's other
+        # keys, and read them first, so a broken file stops this before anything is written.
+        migrate_legacy_config()
+        stored = _stored_config()
         vault_root = Path(existing["vault_root"]).expanduser()
         print(f"Re-seeding meta files at {vault_root / 'meta'}...")
         create_vault_structure(vault_root)
         reseed_meta(vault_root)
         existing["meta_version"] = META_VERSION
-        # With LOCI_VAULT_ROOT set, load_config() holds only the root: keep the file's other keys.
-        stored = yaml.safe_load(config_path().read_text(encoding="utf-8")) if config_path().exists() else None
-        save_config({**(stored or {}), **existing})
+        save_config({**stored, **existing})
         print("Done.")
         return existing
 
