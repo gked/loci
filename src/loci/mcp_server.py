@@ -2390,7 +2390,9 @@ def save_asset(
         title:       Title for the vault proxy node.
         summary:     One-paragraph summary in English. Read the file first and pass
                      it: a node with only a title can't be found by its content.
-                     If you can't read the file, say so to the user; don't guess.
+                     Leave out passwords, keys and contact details; don't save a
+                     file holding real passwords or keys (examples are fine;
+                     ask if unsure). If you can't read the file, say so to the user; don't guess.
         tags:        3-6 freeform lowercase hyphenated tags.
         domains:     One or more domain taxonomy values.
         relations:   List of {uid, type} dicts linking to other vault nodes.

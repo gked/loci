@@ -67,8 +67,8 @@ import, or a restart), call it again: the user already approved this list. Then,
 - **format**: the scan's `format` field (file extension without the dot)
 - **type**: the scan's `suggested_type` and `suggested_subtype` — ebooks are `asset` /
   `book`, everything else `document`. Override only when the user says the suggestion is wrong.
-- **summary**: read the file and write one sentence in English about its content (no passwords, keys or contact details). If it
-  holds passwords or keys, skip it and say why. If you can't read it, say only what the name, format and directory show, and list it at the end as not read.
+- **summary**: read the file and write one sentence in English about its content (a non-English book adds one in its own language), without passwords, keys or contact details. If it
+  holds real passwords or keys (examples are fine; ask if unsure), skip it and say why. If you can't read it, say only what the name, format and directory show, and list it at the end as not read.
 - **tags**: 2–4 lowercase hyphenated tags derived from filename and format.
 - **domains**: infer from directory context and filename. If unclear, omit or use `technology-engineering`.
 
@@ -130,6 +130,7 @@ After processing all files:
 
 ## 🔒 Rules
 
+- Never ingest a file holding real passwords or keys, or put them or contact details in a summary.
 - **Never guess on ambiguous filenames.** If the type or title is genuinely unclear, ask the user.
 - **Always show the scan result before writing anything.** The user must confirm.
 - **One node per file.** Do not merge multiple files into one node.

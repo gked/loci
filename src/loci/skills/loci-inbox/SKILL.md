@@ -85,8 +85,12 @@ the user decides. For each, ask: skip it → `loci__update_inbox_item(path=..., 
 or save a second copy → `loci__update_inbox_item(path=..., status="pending", allow_duplicate=true)`
 and the next file batch saves it. Never re-queue without asking.
 
-The file batch saves notes without a summary. Tell the user, and offer to read the files and add one
-with `loci__patch_vault` (one English paragraph, no passwords, keys or contact details).
+The file batch saves notes without a summary. Tell the user, and offer to read each file
+(`loci__resolve_asset(uid)` gives its path) and add one with `loci__patch_vault`: one English paragraph
+(a non-English book adds one in its own language), no passwords, keys or contact details. If a file
+turns out to hold real passwords or keys, don't summarize it: tell the user which one and
+that removing it means deleting both the note and the file at that path. If you can't read a file, leave it without
+a summary and say so — never guess from the filename.
 
 ### Content batch (agent-assisted)
 
@@ -135,6 +139,7 @@ Every session ends here, whether the user stopped after one batch or the plan re
 
 ## 🔒 General rules
 
+- Never put passwords, keys or contact details in a summary.
 - Never execute without an approved plan.
 - Always show batch results before offering to continue — never auto-chain without user confirmation.
 - If a file batch has >20% failures, stop and surface errors before continuing.
