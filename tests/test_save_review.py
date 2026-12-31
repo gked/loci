@@ -229,6 +229,42 @@ def test_propose_save_is_guarded_like_every_tool_that_touches_the_vault():
     assert getattr(fn, "__loci_guarded__", False)
 
 
+def test_propose_save_says_so_when_the_type_saves_automatically(tmp_vault):
+    """The preamble makes behavior.yaml outrank the additions; if an addition
+    still gated an automatic type through propose_save, the result carries a
+    note the model can relay instead of treating the gate as policy."""
+    out = _call("propose_save", GOOD).structuredContent
+
+    note = out["policy_note"]
+    assert "document (note)" in note
+    assert "automatic" in note
+    assert "one line" in note
+
+
+def test_propose_save_has_no_policy_note_for_an_ask_first_type(tmp_vault):
+    """project is in ask_first, so proposing it is the policy working."""
+    out = _call("propose_save", {**GOOD, "type": "project",
+                                 "extra_fields": {"status": "active"}}).structuredContent
+
+    assert "errors" in out and not out["errors"]
+    assert "policy_note" not in out
+
+
+def test_propose_save_has_no_policy_note_when_automatic_saving_is_off(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.parent.mkdir(parents=True, exist_ok=True)
+    policy.write_text("automatic_saving: false\n", encoding="utf-8", newline="\n")
+
+    out = _call("propose_save", GOOD).structuredContent
+
+    assert "policy_note" not in out
+
+
+def test_api_propose_save_keeps_the_policy_note_to_the_tool(tmp_vault):
+    """It is a line for the model about the gate, not part of the draft."""
+    assert "policy_note" not in api.propose_save(**GOOD)
+
+
 def test_write_vault_does_not_carry_the_view():
     """Only the draft shows the card. A direct write_vault must not open one."""
     assert not (_tools()["write_vault"].meta or {}).get("ui")

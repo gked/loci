@@ -680,7 +680,10 @@ def propose_save(
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
-    duplicate, similar, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
+    duplicate, similar, errors, warnings, tag_warnings?, review_token?, policy_note?}.
+    `policy_note` is present when the type saves automatically under the user's policy
+    (`behavior.yaml`): propose_save was not required, and an additions rule asking for
+    review contradicts that policy — say so in one line. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with on an identical source_url; `similar` lists nodes whose title
@@ -696,6 +699,15 @@ def propose_save(
         type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
         author=author, relations=relations, references=references, extra_fields=extra_fields,
     )
+    subtype = (extra_fields or {}).get("subtype")
+    if behavior_rules.save_is_automatic(type, subtype):
+        label = f"{type} ({subtype})" if subtype else type
+        out["policy_note"] = (
+            f"{label} is automatic in the user's save policy (behavior.yaml): "
+            "propose_save was not required. If a rule in the vault's skill "
+            "additions required review, it contradicts the policy — tell the "
+            "user in one line."
+        )
     meta = None
     if _client_supports_apps(ctx):
         # The card's permission to save rides in `_meta`, which a host gives to the view and does
