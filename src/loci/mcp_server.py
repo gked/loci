@@ -39,6 +39,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+import anyio
 import yaml
 
 from loci import api as vault
@@ -63,7 +64,7 @@ from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
 from loci.tools.frontmatter import load_frontmatter
 from loci.tools import notice_state
-from loci.tools import update_check
+from loci.tools import update_check, update_lock
 from loci.tools.node_merge import MergeError
 from loci.tools.vault_history import HistoryError
 from loci.tools import asset_registry as ar
@@ -489,7 +490,8 @@ def _with_update(result):
     update = update_check.pending()
     if not (update and isinstance(result, dict) and result.get("uid")) or review_gate.batch_open():
         return result
-    seen = update["installed"] if update["restart_needed"] else update["latest"]
+    # "Restart to use it" is news of its own, after "it is available".
+    seen = f"restart {update['installed']}" if update["restart_needed"] else update["latest"]
     if notice_state.is_shown("update-check", seen):
         return result
     notice_state.mark_shown("update-check", seen)
@@ -1163,15 +1165,16 @@ def settings(ctx: Context = None) -> CallToolResult:
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
-def check_for_updates() -> dict:
+async def check_for_updates() -> dict:
     """
     Ask PyPI now whether a newer Loci exists. Call it when the user asks about
-    updates or versions. It installs nothing.
+    updates or versions. It installs nothing. It works with the daily check
+    turned off, because the user is asking, but not with LOCI_UPDATE_CHECK=off.
 
     Returns {installed, running, latest, update_available, restart_needed,
     reached_pypi, update_check, auto_update, notes_url, command, message}.
     """
-    out = update_check.check(force=True, install=False)
+    out = await anyio.to_thread.run_sync(functools.partial(update_check.check, force=True, install=False))
     if out["restart_needed"] or out["update_available"]:
         out["message"] = update_check.message(out)
     elif out["reached_pypi"]:
@@ -2755,6 +2758,7 @@ def main() -> None:  # pragma: no cover
         skills_install.refresh_installed()
     except Exception:  # noqa: BLE001 — a stub refresh must not stop the server
         pass
+    update_lock.mark_running()
     update_check.watch(mcp._tool_manager)
     transport = os.environ.get("LOCI_TRANSPORT", "stdio")
     if transport == "sse":

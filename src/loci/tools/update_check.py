@@ -9,19 +9,22 @@ answer) is silent.
 
 Neither step may get in the way of work. A running server checks only after it
 has been idle for a while. When the agent closes the server, a detached process
-does a due check and, if the user chose it, the install, and only while no other
-Loci is running. Nothing is installed under a live process.
+does a due check and, if the user chose it, the install. Every Loci command holds
+a shared lock on the install while it runs, and the install needs that lock to
+itself, so nothing is installed under a live process. A command started during
+the few seconds of the install itself can still fail to launch.
 """
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from importlib.metadata import PackageNotFoundError, version
@@ -30,6 +33,7 @@ from pathlib import Path
 import httpx
 import yaml
 
+from loci.tools import update_lock
 from loci.tools.vault_init import config_path
 
 PYPI_URL = "https://pypi.org/pypi/loci-vault/json"
@@ -37,7 +41,6 @@ NOTES_URL = "https://github.com/gked/loci/releases"
 UPGRADE_COMMAND = "uv tool upgrade loci-vault"
 INTERVAL_SECONDS = 24 * 60 * 60
 STATE_FILENAME = "update-state.json"
-RUNNING_DIRNAME = "running"
 IDLE_SECONDS = 120
 _DEFAULTS = {"update_check": True, "auto_update": False}
 
@@ -70,10 +73,23 @@ def _read_state() -> dict:
     return data if isinstance(data, dict) else {}
 
 
+def _replace(path: Path, text: str) -> None:
+    """Write a whole file at once, so no reader sees half of it. Keeps the mode."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as f:
+            f.write(text)
+        if path.exists():
+            shutil.copymode(path, temporary)
+        os.replace(temporary, path)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
 def _write_state(**changes) -> None:
     try:
-        _state_path().parent.mkdir(parents=True, exist_ok=True)
-        _state_path().write_text(json.dumps({**_read_state(), **changes}), encoding="utf-8")
+        _replace(_state_path(), json.dumps({**_read_state(), **changes}))
     except OSError:
         pass
 
@@ -94,28 +110,41 @@ def _flag(config: dict, key: str) -> bool:
     return bool(value)
 
 
+def _env_off() -> bool:
+    """LOCI_UPDATE_CHECK=off means no request at all, even one that was asked for."""
+    return os.environ.get("LOCI_UPDATE_CHECK", "").strip().lower() in ("off", "false", "no", "0")
+
+
 def get_settings() -> dict:
     config = _read_config()
     check = _flag(config, "update_check")
-    if os.environ.get("LOCI_UPDATE_CHECK", "").strip().lower() in ("off", "false", "no", "0"):
+    if _env_off():
         check = False
     return {"update_check": check, "auto_update": _flag(config, "auto_update")}
 
 
 def set_settings(update_check: bool | None = None, auto_update: bool | None = None) -> dict:
-    """Change either setting, keeping every other key in config.yml."""
+    """Change either setting. Only that line of config.yml changes, so the user's
+    comments and the other keys (vault path, token) stay as they are."""
     path = config_path()
-    config: dict = {}
-    if path.exists():
-        # A file that cannot be read is left alone: it holds the vault path and token.
-        config = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        if not isinstance(config, dict):
-            raise ValueError(f"{path} is not a YAML mapping, so it was left unchanged.")
+    # A file that cannot be read is left alone.
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    before = yaml.safe_load(text) or {}
+    if not isinstance(before, dict):
+        raise ValueError(f"{path} is not a YAML mapping, so it was left unchanged.")
+    wanted = dict(before)
     for key, value in (("update_check", update_check), ("auto_update", auto_update)):
-        if value is not None:
-            config[key] = bool(value)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(yaml.safe_dump(config, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        if value is None:
+            continue
+        wanted[key] = bool(value)
+        line = f"{key}: {'true' if value else 'false'}"
+        text, found = re.subn(rf"(?m)^{key}[ \t]*:[^#\r\n]*?(?=[ \t]*(?:#|\r?$))", line, text)
+        if not found:
+            text += ("" if not text or text.endswith("\n") else "\n") + line + "\n"
+    if wanted != before:
+        if yaml.safe_load(text) != wanted:
+            raise ValueError(f"Could not edit {path} safely, so it was left unchanged.")
+        _replace(path, text)
     return get_settings()
 
 
@@ -144,8 +173,9 @@ def status() -> dict:
     state = _read_state()
     latest = state.get("latest")
     installed = installed_version()
+    settings = get_settings()
     return {
-        **get_settings(),
+        **settings,
         "running": RUNNING_VERSION,
         "installed": installed,
         "latest": latest,
@@ -153,6 +183,7 @@ def status() -> dict:
         "restart_needed": is_newer(installed, RUNNING_VERSION),
         "checked_at": state.get("checked_at"),
         "install_error": state.get("install_error"),
+        "installs_itself": settings["auto_update"] and _can_install(),
         "notes_url": NOTES_URL,
         "command": UPGRADE_COMMAND,
     }
@@ -170,11 +201,15 @@ def message(info: dict) -> str:
     if info["restart_needed"]:
         return (f"Loci {info['installed']} is installed. Restart your agent to use it. "
                 f"What changed: {info['notes_url']}")
-    text = (f"Loci {info['latest']} is available (you have {info['installed']}). "
-            f"To update, run `{info['command']}` and restart your agent. What changed: {info['notes_url']}")
+    head = f"Loci {info['latest']} is available (you have {info['installed']}). "
+    tail = f"What changed: {info['notes_url']}"
+    by_hand = f"run `{info['command']}` and restart your agent. "
     if info["install_error"]:
-        text += f" The automatic install failed: {info['install_error']}"
-    return text
+        return f"{head}The automatic install failed ({info['install_error']}). To update, {by_hand}{tail}"
+    if info.get("installs_itself"):
+        return (f"{head}It installs once every Loci process has closed, including the web app. "
+                f"To do it now, {by_hand}{tail}")
+    return f"{head}To update, {by_hand}{tail}"
 
 
 def check(force: bool = False, install: bool = True) -> dict:
@@ -184,6 +219,8 @@ def check(force: bool = False, install: bool = True) -> dict:
         checked = state.get("checked_at")
         due = not isinstance(checked, (int, float)) or not 0 <= time.time() - checked < INTERVAL_SECONDS
         reached = True
+        if _env_off():
+            return {**status(), "reached_pypi": False}
         if force or (get_settings()["update_check"] and due):
             latest = _fetch_latest()
             reached = latest is not None
@@ -210,62 +247,40 @@ def _find_uv() -> str | None:
     return None
 
 
-def _running_dir() -> Path:
-    return config_path().parent / RUNNING_DIRNAME
-
-
-def mark_running() -> None:
-    """Record that this Loci process is up, so nothing is installed under it."""
-    marker = _running_dir() / str(os.getpid())
-    try:
-        marker.parent.mkdir(parents=True, exist_ok=True)
-        marker.touch()
-    except OSError:
-        return
-    atexit.register(marker.unlink, missing_ok=True)
-
-
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)          # POSIX only: this is never reached on Windows
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
-
-
-def _others_running() -> bool:
-    for marker in _running_dir().glob("*"):
-        if not marker.name.isdigit() or int(marker.name) == os.getpid():
-            continue
-        if _alive(int(marker.name)):
-            return True
-        marker.unlink(missing_ok=True)      # left by a process that was killed
-    return False
+def _can_install() -> bool:
+    """Only a uv tool install, and not on Windows, where files in use are locked."""
+    return sys.platform != "win32" and _uv_tool_dir() is not None and _find_uv() is not None
 
 
 def _maybe_install() -> None:
-    """One attempt per new version: only for a uv tool install, not on Windows
-    (the program's files may be locked), and only while no other Loci runs."""
+    """Try a new version once a day until it is in, only while no Loci runs."""
     info = status()
-    if not (info["update_check"] and info["auto_update"] and info["update_available"]):
+    if not (info["update_check"] and info["auto_update"] and info["update_available"]) or not _can_install():
         return
-    tool_dir, uv = _uv_tool_dir(), _find_uv()
-    if sys.platform == "win32" or tool_dir is None or uv is None or _others_running():
+    state = _read_state()
+    when = state.get("attempted_at")
+    if (state.get("attempted") == info["latest"] and isinstance(when, (int, float))
+            and 0 <= time.time() - when < INTERVAL_SECONDS):
         return
-    if _read_state().get("attempted") == info["latest"]:
-        return
-    _write_state(attempted=info["latest"], install_error=None)
+    lock = update_lock.acquire(exclusive=True)
+    if lock is None:
+        return                      # something is running: the next close tries again
     try:
-        result = subprocess.run(
-            [uv, "tool", "upgrade", "loci-vault"], capture_output=True, text=True,
-            stdin=subprocess.DEVNULL, timeout=600, env={**os.environ, "UV_TOOL_DIR": str(tool_dir)},
-        )
-        error = None if result.returncode == 0 else result.stderr.strip()[-300:]
-    except (OSError, subprocess.SubprocessError) as e:
-        error = str(e)[-300:]
-    _write_state(install_error=error)
+        _write_state(attempted=info["latest"], attempted_at=time.time(), install_error=None)
+        try:
+            result = subprocess.run(
+                [_find_uv(), "tool", "upgrade", "loci-vault"], capture_output=True, text=True,
+                stdin=subprocess.DEVNULL, timeout=600,
+                env={**os.environ, "UV_TOOL_DIR": str(_uv_tool_dir())},
+            )
+            error = None if result.returncode == 0 else result.stderr.strip()[-300:]
+            if error is None and is_newer(info["latest"], installed_version()):
+                error = "uv reported success but changed nothing; the version may be pinned"
+        except (OSError, subprocess.SubprocessError) as e:
+            error = str(e)[-300:]
+        _write_state(install_error=error)
+    finally:
+        lock.close()
 
 
 def _check_quietly() -> None:
@@ -290,9 +305,18 @@ def _arm_timer() -> None:
     _timer.start()
 
 
+def keep_checking() -> None:
+    """For the web app, which makes no tool calls: check now and once a day."""
+    def run() -> None:
+        while True:
+            _check_quietly()
+            time.sleep(INTERVAL_SECONDS)
+
+    threading.Thread(target=run, name="loci-update-check", daemon=True).start()
+
+
 def watch(tool_manager) -> None:
     """Called once by the MCP server at start-up: check only between tasks."""
-    mark_running()
     original = tool_manager.call_tool
 
     async def call_tool(*args, **kwargs):
@@ -309,20 +333,35 @@ def watch(tool_manager) -> None:
     tool_manager.call_tool = call_tool
     _arm_timer()
 
+    # A client may end the server with SIGTERM instead of closing its input.
+    if sys.platform != "win32" and threading.current_thread() is threading.main_thread():
+        previous = signal.getsignal(signal.SIGTERM)
+
+        def on_term(signum, frame):
+            after_session()
+            signal.signal(signum, previous if previous is not None else signal.SIG_DFL)
+            os.kill(os.getpid(), signum)
+
+        signal.signal(signal.SIGTERM, on_term)
+
 
 def after_session() -> None:
     """The agent closed the server: hand the check and install to a process
     that outlives it, so closing is not delayed."""
     _cancel_timer()
+    update_lock.release()           # or the new process would find this one running
     if not get_settings()["update_check"]:
         return
     detach = ({"creationflags": subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP}
               if sys.platform == "win32" else {"start_new_session": True})
+    home = config_path().parent
     try:
-        (_running_dir() / str(os.getpid())).unlink(missing_ok=True)
+        home.mkdir(parents=True, exist_ok=True)
+        # -I and a directory of our own: `-m` would otherwise import from whatever
+        # folder the agent was working in.
         subprocess.Popen(
-            [sys.executable, "-m", "loci.tools.update_check"], stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach,
+            [sys.executable, "-I", "-m", "loci.tools.update_check"], cwd=home,
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach,
         )
     except OSError:
         pass

@@ -462,3 +462,5 @@ def test_settings_auto_install_switch_calls_the_tool(card, tmp_vault):
     assert _calls(card.page, "set_update_settings")[0]["arguments"] == {
         "auto_install": True, "user_confirmed": True}
     expect(view.locator("[data-testid=st-auto-update]")).to_be_checked()
+    view.locator("[data-testid=st-update-check]").click()
+    expect(view.locator("[data-testid=st-auto-update]")).to_be_disabled()

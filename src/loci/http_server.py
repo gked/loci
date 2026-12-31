@@ -1187,7 +1187,7 @@ def main() -> None:  # pragma: no cover
     if note:
         print(f"loci: {note}", file=sys.stderr)
 
-    update_check.mark_running()      # no install under a running web app
+    update_check.keep_checking()
     uvicorn.run(app, host=args.host, port=args.port)
 
 

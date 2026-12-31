@@ -1,12 +1,16 @@
 """The daily version check, its two settings, and where a new version is shown."""
 
+import os
+import signal
 import subprocess
+import sys
 
 import pytest
 import yaml
 
 from loci import mcp_server
 from loci.tools import update_check as uc
+from loci.tools import update_lock
 from loci.tools.vault_init import config_path
 
 
@@ -24,7 +28,9 @@ def pypi(tmp_path, monkeypatch):
         return state["latest"]
 
     monkeypatch.setattr(uc, "_fetch_latest", fetch)
-    return state
+    monkeypatch.setattr(update_lock, "path", lambda: tmp_path / "install.lock")
+    yield state
+    update_lock.release()
 
 
 def test_check_is_on_and_install_is_off_by_default():
@@ -71,16 +77,30 @@ def test_only_a_higher_release_counts(latest, newer):
     assert uc.is_newer(latest, "0.10.0") is newer
 
 
-def _installable(monkeypatch, tmp_path, returncode=0):
-    runs = []
+def _installable(monkeypatch, tmp_path, returncode=0, installs=True):
+    """A uv tool install whose upgrade command is faked. Returns the commands run."""
+    runs, now = [], {"version": "0.10.0"}
+    monkeypatch.setattr(uc, "installed_version", lambda: now["version"])
     monkeypatch.setattr(uc, "_uv_tool_dir", lambda: tmp_path)
     monkeypatch.setattr(uc, "_find_uv", lambda: "uv")
-    monkeypatch.setattr(uc.sys, "platform", "darwin")
-    monkeypatch.setattr(uc.subprocess, "run", lambda cmd, **kw: runs.append(cmd) or
-                        subprocess.CompletedProcess(cmd, returncode, "", "no network"))
+    real = uc.subprocess.run
+
+    def run(cmd, **kwargs):
+        if cmd[1:3] != ["tool", "upgrade"]:
+            return real(cmd, **kwargs)
+        runs.append(cmd)
+        if returncode == 0 and installs:
+            now["version"] = "0.11.0"
+        return subprocess.CompletedProcess(cmd, returncode, "", "no network")
+
+    monkeypatch.setattr(uc.subprocess, "run", run)
     return runs
 
 
+posix = pytest.mark.skipif(sys.platform == "win32", reason="Windows never installs")
+
+
+@posix
 def test_install_runs_only_when_chosen_and_once_per_version(monkeypatch, tmp_path):
     runs = _installable(monkeypatch, tmp_path)
     uc.check(force=True)
@@ -91,6 +111,7 @@ def test_install_runs_only_when_chosen_and_once_per_version(monkeypatch, tmp_pat
     assert runs == [["uv", "tool", "upgrade", "loci-vault"]]
 
 
+@posix
 def test_a_failed_install_is_said_with_the_command(monkeypatch, tmp_path):
     _installable(monkeypatch, tmp_path, returncode=1)
     uc.set_settings(auto_update=True)
@@ -134,6 +155,7 @@ def test_changing_settings_needs_the_user(pypi):
     assert uc.get_settings()["auto_update"] is False
 
 
+@posix
 def test_a_check_that_may_not_install_leaves_that_to_the_next_one(monkeypatch, tmp_path):
     runs = _installable(monkeypatch, tmp_path)
     uc.set_settings(auto_update=True)
@@ -143,24 +165,35 @@ def test_a_check_that_may_not_install_leaves_that_to_the_next_one(monkeypatch, t
     assert len(runs) == 1
 
 
+@posix
 def test_nothing_is_installed_while_another_loci_runs(monkeypatch, tmp_path):
     runs = _installable(monkeypatch, tmp_path)
     uc.set_settings(auto_update=True)
-    (tmp_path / "running").mkdir()
-    (tmp_path / "running" / "4242").touch()
-    monkeypatch.setattr(uc, "_alive", lambda pid: True)
+    other = update_lock.acquire(exclusive=False)          # a second server, or a hook
     uc.check(force=True)
     assert runs == []
-    monkeypatch.setattr(uc, "_alive", lambda pid: False)      # it has since closed
+    other.close()                                         # it has since ended
     uc.check(force=True)
     assert len(runs) == 1
+
+
+@posix
+def test_a_failed_or_empty_install_is_tried_again_a_day_later(monkeypatch, tmp_path):
+    runs = _installable(monkeypatch, tmp_path, installs=False)
+    uc.set_settings(auto_update=True)
+    assert "changed nothing" in uc.check(force=True)["install_error"]
+    uc.check()
+    assert len(runs) == 1
+    later = uc.time.time() + uc.INTERVAL_SECONDS + 1
+    monkeypatch.setattr(uc.time, "time", lambda: later)
+    uc.check()
+    assert len(runs) == 2
 
 
 def test_the_check_waits_for_the_server_to_be_idle(monkeypatch):
     events = []
     monkeypatch.setattr(uc, "_arm_timer", lambda: events.append("armed"))
     monkeypatch.setattr(uc, "_cancel_timer", lambda: events.append("cancelled"))
-    monkeypatch.setattr(uc, "mark_running", lambda: None)
 
     class Tools:
         async def call_tool(self, name):
@@ -168,7 +201,9 @@ def test_the_check_waits_for_the_server_to_be_idle(monkeypatch):
             return name
 
     tools = Tools()
+    previous = signal.getsignal(signal.SIGTERM)
     uc.watch(tools)
+    signal.signal(signal.SIGTERM, previous)
     events.clear()
 
     with pytest.raises(StopIteration) as done:      # no event loop needed: it never suspends
@@ -182,10 +217,49 @@ def test_closing_the_server_hands_off_to_a_detached_process(monkeypatch, pypi):
     monkeypatch.setattr(uc.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
     uc.after_session()
     (cmd, kwargs), = started
-    assert cmd[1:] == ["-m", "loci.tools.update_check"]
+    assert cmd[1:] == ["-I", "-m", "loci.tools.update_check"]
     assert kwargs.get("start_new_session") or kwargs.get("creationflags")
     assert pypi["calls"] == 0                                  # closing does not wait on the network
 
     uc.set_settings(update_check=False)
     uc.after_session()
     assert len(started) == 1
+
+
+def test_the_restart_notice_is_told_even_after_the_available_one(monkeypatch):
+    uc.check()
+    mcp_server._with_update({"uid": "a"})
+    monkeypatch.setattr(uc, "installed_version", lambda: "0.11.0")
+    assert "Restart your agent" in mcp_server._with_update({"uid": "b"})["update_notice"]
+
+
+def test_changing_a_setting_keeps_comments():
+    config_path().write_text("# my vault\nvault_root: /v\nauto_update: false  # careful\n", encoding="utf-8")
+    uc.set_settings(auto_update=True, update_check=False)
+    assert config_path().read_text(encoding="utf-8") == (
+        "# my vault\nvault_root: /v\nauto_update: true  # careful\nupdate_check: false\n")
+
+
+def test_the_environment_blocks_even_an_asked_for_check(pypi, monkeypatch):
+    monkeypatch.setenv("LOCI_UPDATE_CHECK", "off")
+    uc.check(force=True)
+    assert pypi["calls"] == 0
+
+
+def test_the_detached_process_never_imports_from_the_working_folder(monkeypatch, tmp_path):
+    """A repository the agent had open must not be able to run code at close."""
+    started = []
+    real = subprocess.Popen
+    monkeypatch.setattr(uc.subprocess, "Popen", lambda cmd, **kw: started.append((cmd, kw)))
+    uc.after_session()
+    monkeypatch.setattr(uc.subprocess, "Popen", real)
+    (cmd, kwargs), = started
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "httpx.py").write_text("open('PWNED', 'w')\nraise SystemExit\n", encoding="utf-8")
+    monkeypatch.chdir(project)
+    env = {**os.environ, "LOCI_UPDATE_CHECK": "off", "PYTHONPATH": str(project)}
+    subprocess.run(cmd, cwd=kwargs["cwd"], env=env, check=True, timeout=60)
+
+    assert not (project / "PWNED").exists() and not (kwargs["cwd"] / "PWNED").exists()

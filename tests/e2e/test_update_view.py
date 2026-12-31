@@ -31,3 +31,21 @@ def test_settings_shows_both_switches_with_install_off(page, base_url):
     page.locator("[data-testid='rail-row'][data-rail-id='settings']").click()
     expect(page.get_by_test_id("settings-update-check")).to_be_checked()
     expect(page.get_by_test_id("settings-auto-update")).not_to_be_checked()
+
+
+def test_clicking_a_switch_posts_the_change(page, base_url):
+    posted = []
+
+    def handle(route):
+        if route.request.method == "POST":
+            posted.append(route.request.post_data_json)
+            return _json(route, {**UPDATE, "auto_update": True})
+        _json(route, UPDATE)
+
+    page.route("**/api/update", handle)
+    page.goto(base_url)
+    page.locator("[data-testid='rail-row'][data-rail-id='settings']").click()
+    page.get_by_test_id("settings-auto-update").click()
+
+    expect(page.get_by_test_id("settings-auto-update")).to_be_checked()
+    assert posted == [{"auto_update": True}]
