@@ -235,10 +235,12 @@ def test_propose_save_says_so_when_the_type_saves_automatically(tmp_vault):
     note the model can relay instead of treating the gate as policy."""
     out = _call("propose_save", GOOD).structuredContent
 
-    note = out["policy_note"]
-    assert "document (note)" in note
-    assert "automatic" in note
-    assert "one line" in note
+    assert out["policy_note"] == (
+        "document (note) is automatic in the user's save policy (behavior.yaml), so a "
+        "policy-driven review was not required; a preview the user asked for is "
+        "still valid. If a rule in the vault's skill additions required review, "
+        "it contradicts the policy — tell the user in one line."
+    )
 
 
 def test_propose_save_has_no_policy_note_for_an_ask_first_type(tmp_vault):
@@ -258,6 +260,54 @@ def test_propose_save_has_no_policy_note_when_automatic_saving_is_off(tmp_vault)
     out = _call("propose_save", GOOD).structuredContent
 
     assert "policy_note" not in out
+
+
+def test_propose_save_has_no_policy_note_when_review_is_forced(tmp_vault, monkeypatch):
+    """review_before_save makes write_vault demand a token for every type, so
+    the note must not tell the model the review was unnecessary."""
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+
+    out = _call("propose_save", GOOD).structuredContent
+
+    assert "policy_note" not in out
+
+
+def test_propose_save_has_no_policy_note_on_a_draft_with_errors(tmp_vault):
+    unknown = _call("propose_save", {**GOOD, "type": "no-such-type"}).structuredContent
+    assert unknown["errors"]
+    assert "policy_note" not in unknown
+
+    incomplete = _call("propose_save", {**GOOD, "extra_fields": {"status": "evergreen"}}).structuredContent
+    assert incomplete["errors"]
+    assert "policy_note" not in incomplete
+
+
+def test_propose_save_policy_note_follows_a_subtype_rule(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.parent.mkdir(parents=True, exist_ok=True)
+    policy.write_text(
+        "automatic_saving: true\nask_first: [project]\n"
+        "types:\n  document:\n    subtypes:\n      note:\n        automatic_saving: false\n",
+        encoding="utf-8", newline="\n",
+    )
+
+    asked = _call("propose_save", GOOD).structuredContent
+    assert "policy_note" not in asked
+
+    other = _call("propose_save", {**GOOD, "extra_fields": {"subtype": "essay", "status": "evergreen"}}).structuredContent
+    assert "document (essay)" in other["policy_note"]
+
+
+def test_propose_save_survives_a_non_string_subtype(tmp_vault):
+    """A malformed subtype used to reach behavior_rules' dict lookup and raise;
+    propose_save reports such fields in errors instead."""
+    from loci.tools import behavior_rules
+
+    assert behavior_rules.save_is_automatic("document", ["note"]) is True
+
+    reply = _call("propose_save", {**GOOD, "extra_fields": {"subtype": ["note"], "status": "evergreen"}})
+    assert not reply.isError
+    assert "policy_note" not in reply.structuredContent
 
 
 def test_api_propose_save_keeps_the_policy_note_to_the_tool(tmp_vault):

@@ -193,7 +193,7 @@ title, present candidates grouped by type, and patch the topic with the confirme
 An **automatic** type saves straight through `loci__write_vault` — no
 `loci__propose_save`, no token. Before you treat a type as automatic, read `loci__read_meta(file="behavior")` and confirm its most-specific rule does not say ask-first — resolve in the Step 1 order (subtype rule, type rule, `ask_first`, then each parent, then the global). An **ask-first** type still
 uses `loci__propose_save` (same fields as `loci__write_vault`; writes nothing) and the review
-token it returns. If it carries `policy_note`, say in one line that the type saves automatically — information, not a refusal. On `review: "shown"` the card is the preview, not chat text: say the draft is
+token it returns. If it carries `policy_note`, relay its point in one line: the type saves automatically under the user's policy, and an additions rule that required review contradicts that policy — information, not a refusal. On `review: "shown"` the card is the preview, not chat text: say the draft is
 ready and stop — never call `loci__write_vault` yourself. On `review: "unsupported"` (every client
 while the review card is off) confirm in chat: show the draft from `draft` (title, type, summary,
 tags, relations, body), plus the draft's `similar` list as a heads-up (not a blocking question),
