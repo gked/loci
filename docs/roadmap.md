@@ -40,7 +40,7 @@ also flagged where it is documented, so you don't have to remember this table.
 - [x] Type and relation registries: machine-readable ontology, validated on write, linted after
 - [x] Assets: crash-safe write sequence, resolver layer, startup recovery
 - [x] Library support: `asset` nodes with `subtype: book`; `log` canonical type (one per read, supports re-reads)
-- [x] Inbox: `loci-stage/` staging folder, two-phase scan → execute, per-category budgets, resumable plan file
+- [x] Inbox: `loci-inbox/` inbox folder, two-phase scan → execute, per-category budgets, resumable plan file
 - [x] `scan_directory` + `loci-ingest-directory`: catalogue files where they already live
 - [x] Locations refactor Phase 1: `has_asset` list schema, scheme dictionary, SchemeRegistry, local resolver + dispatcher, lint, `find_nodes` scheme filters
 - [x] Locations refactor Phase 2: external scheme resolvers (`url`, `google-drive`, `nextcloud`, `gmail`, and the rest)

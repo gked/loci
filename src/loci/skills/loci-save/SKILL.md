@@ -81,7 +81,7 @@ crash-safe sequence. Pick the path by where the bytes are:
    `loci__save_asset(content=<content>, is_base64=true, ...)`. Text you write is a note: Step 4.
 3. **Dropped into the conversation and large** (video, audio, raw images, anything truncated or
    said to be large) — don't attempt inline. Tell the user: "This file is too large to save
-   directly from the conversation. Please drop it into your `loci-stage/` folder, then ask me to
+   directly from the conversation. Please drop it into your `loci-inbox/` folder, then ask me to
    run the inbox scan." Then the inbox skill takes over.
 
 **Never** base64-encode a file yourself. Set `node_type` (`asset` for media the user owns,

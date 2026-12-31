@@ -26,6 +26,7 @@ import yaml
 from loci import web_link
 from loci import skill_assembly
 from loci.language import get_language
+from loci.tools.inbox_folder import LEGACY_INBOX_DIR, inbox_dir, legacy_leftovers
 from loci.tools.uid_generator import generate_uid as _generate_uid
 from loci.tools.vault_init import (
     NON_NODE_DIRS,
@@ -115,8 +116,8 @@ def _loci_root() -> Path:
 
 
 def _stage_root() -> Path:
-    """Stage root is a sibling of vault root's parent — loci-stage/."""
-    return _vault_root().parent / "loci-stage"
+    """The inbox folder, a sibling of the vault folder."""
+    return inbox_dir(_vault_root().parent)
 
 
 _UID_RE = re.compile(r"[0-9a-f]{8}")
@@ -1287,9 +1288,21 @@ def save_asset(
 # Inbox API
 # ---------------------------------------------------------------------------
 
+def _leftover_warning(stage_root: Path) -> dict | None:
+    """A warning when the old inbox folder still holds files."""
+    leftovers = legacy_leftovers(stage_root)
+    if not leftovers:
+        return None
+    return {
+        "path": f"{LEGACY_INBOX_DIR}/",
+        "error": f"Not read: {len(leftovers)} item(s) are still in the old folder. "
+                 f"Move them to {stage_root.name}/.",
+    }
+
+
 def scan_inbox() -> dict:
     """
-    Scan loci-stage/, classify files, write .inbox-plan.yaml.
+    Scan loci-inbox/, classify files, write .inbox-plan.yaml.
     Returns plan summary.
 
     Classification: ebooks and PDFs are always "file" (copied as asset nodes);
@@ -1307,6 +1320,9 @@ def scan_inbox() -> dict:
     items = scan_result["items"]
     summary = scan_result["summary"]
     extraction_warnings = scan_result["extraction_warnings"]
+    leftover = _leftover_warning(stage_root)
+    if leftover:
+        extraction_warnings.append(leftover)
 
     plan = write_plan(stage_root, vault_root, items)
 
@@ -1330,8 +1346,10 @@ def get_inbox_plan() -> dict:
 
     stage_root = _stage_root()
     plan = read_plan(stage_root)
+    leftover = _leftover_warning(stage_root)
+    extra = {"extraction_warnings": [leftover]} if leftover else {}
     if plan is None:
-        return {"status": "no-plan"}
+        return {"status": "no-plan", **extra}
 
     budget = plan.get("budget_per_run", {})
     file_batch = get_pending_batch(plan, "file", budget.get("files", 50))
@@ -1343,6 +1361,7 @@ def get_inbox_plan() -> dict:
         "progress": plan.get("progress"),
         "next_file_items": file_batch[:3],   # preview only
         "next_content_items": content_batch[:3],  # preview only
+        **extra,
     }
 
 
@@ -1360,11 +1379,11 @@ def approve_inbox_plan() -> dict:
 def execute_inbox_file_batch() -> dict:
     """
     Process next file-category batch from approved plan.
-    For each item: read file from staging, save as asset node, delete staging file,
+    For each item: read file from the inbox, save as asset node, delete the inbox file,
     update plan item to done.
 
     An item whose title already exists in the vault is parked as `duplicate`
-    (staging file kept, nothing written) unless the plan item carries
+    (inbox file kept, nothing written) unless the plan item carries
     `allow_duplicate: true`; the caller re-queues it with update_inbox_item.
     Returns {processed: [...], failed: [...], duplicates: [...], remaining: int}.
     """
@@ -1406,7 +1425,7 @@ def execute_inbox_file_batch() -> dict:
 
         try:
             if not file_path.exists():
-                raise FileNotFoundError(f"Staging file not found: {file_path}")
+                raise FileNotFoundError(f"Inbox file not found: {file_path}")
 
             content = file_path.read_bytes()
             title = item.get("title", file_path.stem)
@@ -1450,7 +1469,7 @@ def execute_inbox_file_batch() -> dict:
                 "done",
                 {"uid": result["uid"], "vault_path": result["vault_path"], "asset_path": result["asset_path"]},
             )
-            # Delete staging file after plan is updated; if unlink fails the
+            # Delete the inbox file after plan is updated; if unlink fails the
             # item is already marked done so a retry won't re-process it.
             try:
                 file_path.unlink()

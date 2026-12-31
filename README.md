@@ -168,7 +168,7 @@ Point Loci at ~/loci/vault
 
 Use a folder that is one level inside a folder of its own, as in this example.
 Loci puts two more folders next to the vault: `assets/` (files that you add)
-and `loci-stage/` (an inbox for batch import). With `~/loci/vault`, all three
+and `loci-inbox/` (an inbox for batch import). With `~/loci/vault`, all three
 are in `~/loci/`. With `~/vault`, they go directly into your home folder.
 
 **4. Use it**

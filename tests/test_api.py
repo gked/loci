@@ -1389,7 +1389,7 @@ def test_save_asset_intent_records_the_path_the_node_takes(tmp_vault, monkeypatc
 
 def _stage_same_ebook(tmp_vault):
     from loci.tools.inbox_plan import write_plan, approve_plan
-    stage_root = tmp_vault.parent / "loci-stage"
+    stage_root = tmp_vault.parent / "loci-inbox"
     stage_root.mkdir()
     (stage_root / "same-ebook.pdf").write_bytes(b"%PDF-2")
     write_plan(stage_root, tmp_vault, [{
@@ -1443,7 +1443,7 @@ def test_inbox_file_batch_does_not_tag_an_asset_with_its_own_subtype(tmp_vault):
     assert [p["title"] for p in result["processed"]] == ["Same Ebook"]
     assert "tag_warnings" not in result["processed"][0]
     from loci.tools.inbox_plan import read_plan
-    vault_path = read_plan(tmp_vault.parent / "loci-stage")["items"][0]["result"]["vault_path"]
+    vault_path = read_plan(tmp_vault.parent / "loci-inbox")["items"][0]["result"]["vault_path"]
     fm = yaml.safe_load(split_frontmatter((tmp_vault / vault_path).read_text())[0])
     assert fm["subtype"] == "book" and not fm.get("tags")
     assert not any(w["code"] == "tag-repeats-type" for w in api.lint_vault()["warnings"])

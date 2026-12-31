@@ -38,7 +38,7 @@ The same vault, seen from the situations it is meant for:
 | Reading something worth keeping | "Add this article to loci: <url>" | Fetches the metadata, classifies it, suggests links to what you already have, writes an `article` node |
 | Having a thought mid-task | "Save this to my loci vault as a note: …" | Writes a `document` node, links it to the project or topic you were in |
 | Starting or finishing a book | "Log a reading in loci: …" | The book is an `asset`; each reading is its own `log` node, so re-reads and changed opinions stay separate |
-| Sitting on a backlog of files | Drop them in `loci-stage/`, "Process my loci inbox" | Plans the batch, asks for approval, ingests in resumable runs |
+| Sitting on a backlog of files | Drop them in `loci-inbox/`, "Process my loci inbox" | Plans the batch, asks for approval, ingests in resumable runs |
 | Owning a folder you don't want to touch | "Ingest ~/Documents/papers into my loci vault" | Creates nodes that point at the files in place; nothing is copied |
 | Trying to remember | "What does my loci vault know about X?" | Walks the graph and answers with the nodes and the paths between them |
 | Changing your mind | Save the new position and say it supersedes the old one | Both survive; a `supersedes` edge records which way you moved |
@@ -171,13 +171,13 @@ What does my vault know about stoicism? (finds books, reading logs, and connecte
 
 ### Inbox
 
-Drop files into `loci-stage/` and run the inbox skill to process them in batches:
+Drop files into `loci-inbox/` and run the inbox skill to process them in batches:
 
 ```
 Process my loci inbox
 ```
 
-The agent scans the staging folder, presents a plan with cost/time estimates, waits for your approval, then ingests files in configurable batch sizes (default: 50 ebooks per run, 10 text items per run; adjust `DEFAULT_BUDGET_FILES` / `DEFAULT_BUDGET_CONTENT` in `src/loci/tools/inbox_plan.py`). Progress is saved to `.inbox-plan.yaml` so sessions can be interrupted and resumed.
+The agent scans the inbox folder, presents a plan with cost/time estimates, waits for your approval, then ingests files in configurable batch sizes (default: 50 ebooks per run, 10 text items per run; adjust `DEFAULT_BUDGET_FILES` / `DEFAULT_BUDGET_CONTENT` in `src/loci/tools/inbox_plan.py`). Progress is saved to `.inbox-plan.yaml` so sessions can be interrupted and resumed.
 
 ### Ingesting a directory in place
 
@@ -216,7 +216,7 @@ their place there look like:
 - Bookmarks from arxiv.org are articles, not bookmarks — pull the abstract.
 - This vault is work only: default `domains: [work]` unless I say otherwise.
 - When I ask about a person, include their most recent log entries.
-- Anything in `loci-stage/receipts/` is a `document` tagged #receipt; don't ask.
+- Anything in `loci-inbox/receipts/` is a `document` tagged #receipt; don't ask.
 ```
 
 The file is plain Markdown, so you can also edit it by hand. Keep each rule
@@ -395,11 +395,11 @@ The vault is **flat**: every node is a Markdown file at the vault root, named by
     <uid>.<ext>                 ← one file per asset, named by vault node UID
     .pending/                   ← intent files for crash recovery during writes
 
-  loci-stage/                   ← staging inbox, drop files here for batch ingestion
+  loci-inbox/                   ← inbox, drop files here for batch ingestion
     .inbox-plan.yaml            ← work queue written by scan_inbox, consumed by execution
 ```
 
-`assets/` and `loci-stage/` are **siblings** of the vault, not inside it. Loci creates them in the vault's parent folder — whatever folder that is. So choose a vault path one level inside a folder of its own (`~/loci/vault`, not `~/vault`). The vault directory holds `.md` files only. See [docs/file-saving.md](file-saving.md) for the full write sequence.
+`assets/` and `loci-inbox/` are **siblings** of the vault, not inside it. Loci creates them in the vault's parent folder — whatever folder that is. So choose a vault path one level inside a folder of its own (`~/loci/vault`, not `~/vault`). The vault directory holds `.md` files only. See [docs/file-saving.md](file-saving.md) for the full write sequence.
 
 ### Assets and locations
 

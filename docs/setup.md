@@ -75,7 +75,7 @@ Restart your agent, then tell it where the vault should live â€” "point Loci at
 seeded on first use; nothing is written until you name a path.
 
 Choose a vault folder that sits inside a folder of its own. Loci creates
-`assets/` and `loci-stage/` as **siblings** of the vault, in its parent folder
+`assets/` and `loci-inbox/` as **siblings** of the vault, in its parent folder
 (see [vault structure](usage.md#vault-structure)). With `~/loci/vault` the three
 sit together in `~/loci/`; with `~/vault` they land directly in your home
 folder.
@@ -85,6 +85,10 @@ start. The error it prints names `set_vault_root` first and `setup.py` second â€
 the latter only exists in a checkout, so `set_vault_root` is the wheel's way in.
 
 ### Upgrading
+
+The inbox folder `loci-stage/` is now `loci-inbox/`, and Loci renames it for you. If
+several computers share the folder, update Loci on all of them, and restart every
+agent so that no older server is still running.
 
 ```bash
 uv tool upgrade loci-vault      # the package name, not `loci`

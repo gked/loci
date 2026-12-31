@@ -25,7 +25,7 @@ User restarts Claude Code and says "point Loci at ~/loci/vault"
   │
   └─ set_vault_root(path, create)      # records the path in ~/.config/loci/config.yml,
                                        #   creates + seeds the vault, and creates
-                                       #   assets/ and loci-stage/ in the vault's
+                                       #   assets/ and loci-inbox/ in the vault's
                                        #   parent folder, in one call
 Claude Code spawns:  loci-mcp  (stdio transport)
 ```

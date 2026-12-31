@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 from loci import skill_assembly
+from loci.tools.inbox_folder import inbox_dir
 
 
 # Where config lived before it moved out of the checkout. A uvx install has no
@@ -214,7 +215,7 @@ def save_config(config: dict) -> None:
 def create_vault_structure(vault_root: Path, include_siblings: bool = True) -> list[str]:
     """Create vault folder structure, asset storage, and seed meta files.
 
-    include_siblings=False skips the assets/ and loci-stage/ directories that
+    include_siblings=False skips the assets/ and loci-inbox/ directories that
     normally sit next to the vault. In env-var mode (LOCI_VAULT_ROOT) the
     operator owns the vault directory and its parent is not ours to populate.
 
@@ -239,10 +240,11 @@ def create_vault_structure(vault_root: Path, include_siblings: bool = True) -> l
             p.mkdir(parents=True, exist_ok=True)
             print(f"  Created: {p}")
 
-        # Staging folder lives alongside vault/, not inside it
-        stage_root = loci_root / "loci-stage"
-        stage_root.mkdir(parents=True, exist_ok=True)
-        print(f"  Created: {stage_root}")
+        # The inbox folder lives alongside vault/, not inside it
+        stage_root = inbox_dir(loci_root)
+        if not stage_root.is_symlink():
+            stage_root.mkdir(parents=True, exist_ok=True)
+            print(f"  Created: {stage_root}")
 
     for filename in META_FILES:
         dest = vault_root / "meta" / filename
@@ -629,7 +631,7 @@ def _check_meta_version() -> str | None:
         # vault's parent. Here the parent is an ordinary user directory, and
         # init()/set_vault_root() seed it the same way —
         # skipping them would leave a vault whose meta/ is current but whose
-        # loci-stage/ and assets/ never get built, and since config now reads as
+        # loci-inbox/ and assets/ never get built, and since config now reads as
         # current nothing seeds them later: the first scan_inbox fails with a
         # bare errno.
         moved = create_vault_structure(vault_root)
