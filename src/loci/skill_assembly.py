@@ -7,7 +7,9 @@ skill in the vault, `vault/skills/<name>.md`, seeded once from the stub in
 `skills/references/` and never overwritten by an upgrade. `read_skill` returns
 the two joined, with a preamble that says how they combine: the user's file
 wins wherever it disagrees with the packaged procedure, except under headings
-marked 🔒, which hold regardless.
+marked 🔒 (which hold regardless of it). The user's save policy
+(`vault/skills/behavior.yaml` plus any `review_before_save` force, as
+`read_meta("behavior")` reports it) outranks the user's file as well.
 
 The copy Claude Code loads from ~/.claude/skills/ is a stub that does nothing
 but call `read_skill` (see skills_install.py). That is what makes the overlay
@@ -136,7 +138,13 @@ def _preamble(skill: str, language: str | None = None) -> str:
             "двух частей: поставляемая процедура, а затем **Your additions** — правила "
             f"пользователя из {overlay_display(skill)}. Если они расходятся, главнее "
             "дополнения пользователя; исключение — разделы под заголовками с меткой "
-            f"{PROTECTED}, они действуют всегда. Чтобы изменить дополнения, вызовите "
+            f"{PROTECTED}, они действуют всегда. Политика сохранения — "
+            "`vault/skills/behavior.yaml` плюс принудительный `review_before_save` из "
+            "настроек, в том виде, как её отдаёт `loci__read_meta(file=\"behavior\")`, — "
+            "тоже главнее дополнений: если правило ей противоречит (например, требует "
+            "подтверждения новой записи, которую политика сохраняет автоматически), "
+            "действуйте по политике и одной строкой скажите пользователю, что правило и "
+            "политика расходятся. Чтобы изменить дополнения, вызовите "
             f'`loci__write_skill(skill="{skill}", content=...)` — `content` **заменяет** '
             "файл целиком, поэтому, чтобы добавить правило и сохранить прежние, передайте "
             "`append=True`. Поставляемую процедуру отсюда не изменить. Инструменты ниже "
@@ -149,7 +157,12 @@ def _preamble(skill: str, language: str | None = None) -> str:
         "packaged procedure, then **Your additions** — the rules the user keeps in "
         f"{overlay_display(skill)}. Where the two disagree, the user's "
         f"additions win, except under headings marked {PROTECTED}: those hold no "
-        "matter what the additions say. To change the additions, call "
+        "matter what the additions say. The user's save policy, as "
+        "`loci__read_meta(file=\"behavior\")` reports it (`vault/skills/behavior.yaml` "
+        "plus any `review_before_save` force), outranks the additions too: where an "
+        "addition contradicts the policy (asking to confirm a new save the policy "
+        "makes automatic, say), follow the policy and tell the user in one line "
+        "that the two disagree. To change the additions, call "
         f'`loci__write_skill(skill="{skill}", content=...)` — `content` **replaces** '
         "the whole file, so pass `append=True` to add a rule and keep the ones "
         "already there. The packaged procedure is not editable from here. Tools "

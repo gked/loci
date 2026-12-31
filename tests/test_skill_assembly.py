@@ -126,15 +126,41 @@ def test_read_skill_never_names_a_pre_v14_overlay_path(tmp_vault):
 
 
 def test_read_skill_names_the_override_rule_and_the_lock(tmp_vault):
-    """The preamble is the contract: user wins, except under 🔒. Both halves
-    have to be stated, and the marker in the preamble has to be the one the
-    procedures actually use."""
+    """The preamble is the contract: user wins, except under 🔒 and where the
+    save policy says otherwise. Both exceptions have to be stated, and the
+    marker in the preamble has to be the one the procedures actually use."""
     out = api.read_skill("loci-save")
     preamble = out.split("---", 1)[0]
 
     assert "additions win" in preamble
     assert skill_assembly.PROTECTED in preamble
     assert f"## {skill_assembly.PROTECTED} Ground rule" in out
+
+
+def test_read_skill_puts_behavior_yaml_above_the_additions(tmp_vault):
+    """The additions win over the packaged procedure, but not over the user's
+    effective save policy — behavior.yaml plus any review_before_save force, as
+    read_meta(file="behavior") reports it. An addition that contradicts the
+    policy (asking to confirm a new save the policy makes automatic) is the
+    failure this sentence resolves: follow the policy, report the conflict."""
+    preamble = api.read_skill("loci-save").split("---", 1)[0]
+
+    assert "`vault/skills/behavior.yaml`" in preamble
+    assert 'loci__read_meta(file="behavior")' in preamble
+    assert "outranks the additions" in preamble
+    assert "follow the policy" in preamble
+    assert "tell the user in one line" in preamble
+
+
+def test_read_skill_puts_behavior_yaml_above_the_additions_in_russian(tmp_vault, monkeypatch):
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+    preamble = api.read_skill("loci-save").split("---", 1)[0]
+
+    assert "`vault/skills/behavior.yaml`" in preamble
+    assert 'loci__read_meta(file="behavior")' in preamble
+    assert "главнее дополнений" in preamble
+    assert "действуйте по политике" in preamble
+    assert "одной строкой" in preamble
 
 
 def test_read_skill_points_at_write_skill_with_the_right_name(tmp_vault):
@@ -244,6 +270,17 @@ def test_overlay_seed_carries_no_rules(skill):
     assert rules == "_None yet._"
     assert skill in seed
     assert skill_assembly.PROTECTED in seed
+
+
+@pytest.mark.parametrize("skill", SKILLS)
+def test_overlay_seed_says_the_save_policy_outranks_it(skill):
+    """The seed lands verbatim in the user's vault file, so its header states
+    the same contract as the preamble: this file loses to the save policy."""
+    seed = (REFERENCES_DIR / skill_assembly.seed_filename(skill)).read_text(encoding="utf-8")
+
+    assert "`vault/skills/behavior.yaml`" in seed
+    assert "outranks this file" in seed
+    assert "review_before_save" in seed
 
 
 def test_preamble_says_tool_names_vary_by_client():
