@@ -85,8 +85,10 @@ the user decides. For each, ask: skip it → `loci__update_inbox_item(path=..., 
 or save a second copy → `loci__update_inbox_item(path=..., status="pending", allow_duplicate=true)`
 and the next file batch saves it. Never re-queue without asking.
 
-The file batch saves notes without a summary. Tell the user, and offer to read the files and add one
-with `loci__patch_vault` (one English paragraph, no passwords, keys or contact details).
+The file batch saves notes without a summary. Tell the user, and offer to read each file
+(`loci__resolve_asset(uid)` gives its path) and add one with `loci__patch_vault`: one English paragraph
+(a non-English book adds one in its own language), no passwords, keys or contact details. If a file
+turns out to hold real passwords or keys, tell the user which one so they can decide whether to keep it.
 
 ### Content batch (agent-assisted)
 
