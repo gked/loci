@@ -684,7 +684,8 @@ def propose_save(
     `policy_note` is present only when the draft has no `errors` and the type saves
     automatically under the user's policy (`behavior.yaml`) with review not forced by
     `review_before_save`: no policy-driven review was required. An additions rule that
-    demands review contradicts that policy — say so in one line. `message` says what to do next.
+    demands review contradicts that policy — when such a rule is why propose_save was
+    called, say so in one line. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with on an identical source_url; `similar` lists nodes whose title
@@ -708,8 +709,9 @@ def propose_save(
         out["policy_note"] = (
             f"{label} is automatic in the user's save policy (behavior.yaml), so a "
             "policy-driven review was not required; a preview the user asked for is "
-            "still valid. If a rule in the vault's skill additions required review, "
-            "it contradicts the policy — tell the user in one line."
+            "still valid. If you called propose_save because a rule in the vault's "
+            "skill additions required review, that rule contradicts the policy — tell "
+            "the user in one line; otherwise say nothing about it."
         )
     meta = None
     if _client_supports_apps(ctx):

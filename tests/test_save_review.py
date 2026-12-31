@@ -238,8 +238,9 @@ def test_propose_save_says_so_when_the_type_saves_automatically(tmp_vault):
     assert out["policy_note"] == (
         "document (note) is automatic in the user's save policy (behavior.yaml), so a "
         "policy-driven review was not required; a preview the user asked for is "
-        "still valid. If a rule in the vault's skill additions required review, "
-        "it contradicts the policy — tell the user in one line."
+        "still valid. If you called propose_save because a rule in the vault's "
+        "skill additions required review, that rule contradicts the policy — tell "
+        "the user in one line; otherwise say nothing about it."
     )
 
 
