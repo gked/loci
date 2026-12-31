@@ -431,5 +431,15 @@ def test_save_skill_has_the_agent_read_a_file_before_saving_it():
                          ("loci-inbox/SKILL.md", "loci__resolve_asset(uid)"),
                          ("loci-inbox/SKILL.ru-RU.md", "loci__resolve_asset(uid)")):
         assert needle in (skills / name).read_text(encoding="utf-8"), name
+    for name, needle in (("loci-save/SKILL.md", "holding real passwords or keys"),
+                         ("loci-save/SKILL.ru-RU.md", "с настоящими паролями или ключами"),
+                         ("loci-inbox/SKILL.md", "real passwords or keys"),
+                         ("loci-inbox/SKILL.md", "non-English book"),
+                         ("loci-inbox/SKILL.md", "never guess from the filename"),
+                         ("loci-inbox/SKILL.ru-RU.md", "настоящие пароли или ключи"),
+                         ("loci-inbox/SKILL.ru-RU.md", "на языке оригинала"),
+                         ("loci-inbox/SKILL.ru-RU.md", "не угадывайте по имени файла")):
+        assert needle in (skills / name).read_text(encoding="utf-8"), name
+    assert "file holding real passwords or keys" in " ".join(mcp_server.save_asset.__doc__.split())
     assert "Read the file first" in mcp_server.save_asset.__doc__
     assert "Leave out passwords, keys and contact details" in mcp_server.save_asset.__doc__
