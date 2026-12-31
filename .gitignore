@@ -27,3 +27,7 @@ test-results/
 
 # Vite's dependency pre-bundle cache. Regenerated on every dev start.
 app/.vite/
+
+# Core dumps from a crashed process (a test run, a killed server).
+core
+core.*

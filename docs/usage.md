@@ -197,9 +197,10 @@ replaced on every upgrade. Your additions live in the vault —
 `loci-ingest-directory.md`, `loci-daily.md` — seeded once and never overwritten. Every
 time a skill runs, the MCP server hands the agent the procedure with your file
 appended, under a preamble that says how they combine: **your additions win
-wherever they disagree with the procedure, except under headings marked 🔒**,
-which hold no matter what you write. (The locked sections are the safety
-rails — verify the vault first, ask before writing, never guess at intent.)
+wherever they disagree with the procedure — except under headings marked 🔒
+and where the save policy says otherwise**. (The locked sections hold no matter
+what you write and are the safety rails — verify the vault first, ask before
+writing, never guess at intent.)
 The save policy — `vault/skills/behavior.yaml` plus any `review_before_save`
 force from settings, as `read_meta(file="behavior")` reports it — outranks the
 additions too: an addition that contradicts it (asking for confirmation while
