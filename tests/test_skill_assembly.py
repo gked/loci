@@ -141,7 +141,7 @@ def test_read_skill_puts_behavior_yaml_above_the_additions(tmp_vault):
     """The additions win over the packaged procedure, but not over the user's
     effective save policy — behavior.yaml plus any review_before_save force, as
     read_meta(file="behavior") reports it. An addition that contradicts the
-    policy (asking for confirmation while automatic_saving is true) is the
+    policy (asking to confirm a new save the policy makes automatic) is the
     failure this sentence resolves: follow the policy, report the conflict."""
     preamble = api.read_skill("loci-save").split("---", 1)[0]
 

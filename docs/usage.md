@@ -203,8 +203,8 @@ what you write and are the safety rails — verify the vault first, ask before
 writing, never guess at intent.)
 The save policy — `vault/skills/behavior.yaml` plus any `review_before_save`
 force from settings, as `read_meta(file="behavior")` reports it — outranks the
-additions too: an addition that contradicts it (asking for confirmation while
-automatic saving is on, say) is not obeyed; the agent follows the policy and
+additions too: an addition that contradicts it (asking to confirm a new save the
+policy makes automatic, say) is not obeyed; the agent follows the policy and
 tells you about the conflict in one line.
 
 Add a rule the way you would tell a colleague:
