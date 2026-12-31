@@ -137,6 +137,29 @@ def test_read_skill_names_the_override_rule_and_the_lock(tmp_vault):
     assert f"## {skill_assembly.PROTECTED} Ground rule" in out
 
 
+def test_read_skill_puts_behavior_yaml_above_the_additions(tmp_vault):
+    """The additions win over the packaged procedure, but not over the user's
+    machine-read save policy: an addition that contradicts behavior.yaml — say,
+    asking for confirmation while automatic_saving is true — is the failure
+    this sentence resolves, and the model must report it rather than pick."""
+    preamble = api.read_skill("loci-save").split("---", 1)[0]
+
+    assert "`vault/skills/behavior.yaml`" in preamble
+    assert "outranks the additions" in preamble
+    assert "follow `behavior.yaml`" in preamble
+    assert "one line" in preamble
+    assert preamble.index("additions win") < preamble.index("behavior.yaml")
+
+
+def test_read_skill_puts_behavior_yaml_above_the_additions_in_russian(tmp_vault, monkeypatch):
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+    preamble = api.read_skill("loci-save").split("---", 1)[0]
+
+    assert "`vault/skills/behavior.yaml`" in preamble
+    assert "главнее дополнений" in preamble
+    assert "следуйте `behavior.yaml`" in preamble
+
+
 def test_read_skill_points_at_write_skill_with_the_right_name(tmp_vault):
     out = api.read_skill("loci-query")
 

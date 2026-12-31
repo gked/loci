@@ -7,7 +7,8 @@ skill in the vault, `vault/skills/<name>.md`, seeded once from the stub in
 `skills/references/` and never overwritten by an upgrade. `read_skill` returns
 the two joined, with a preamble that says how they combine: the user's file
 wins wherever it disagrees with the packaged procedure, except under headings
-marked 🔒, which hold regardless.
+marked 🔒, which hold regardless — and except where the user's machine-read save
+policy in `vault/skills/behavior.yaml` says otherwise.
 
 The copy Claude Code loads from ~/.claude/skills/ is a stub that does nothing
 but call `read_skill` (see skills_install.py). That is what makes the overlay
@@ -136,7 +137,11 @@ def _preamble(skill: str, language: str | None = None) -> str:
             "двух частей: поставляемая процедура, а затем **Your additions** — правила "
             f"пользователя из {overlay_display(skill)}. Если они расходятся, главнее "
             "дополнения пользователя; исключение — разделы под заголовками с меткой "
-            f"{PROTECTED}, они действуют всегда. Чтобы изменить дополнения, вызовите "
+            f"{PROTECTED}, они действуют всегда. Политика сохранения пользователя в "
+            "`vault/skills/behavior.yaml` тоже главнее дополнений: если дополнение ей "
+            "противоречит (например, требует подтверждения, а в `behavior.yaml` включено "
+            "`automatic_saving: true`), следуйте `behavior.yaml` и одной строкой скажите "
+            "пользователю, что правила расходятся. Чтобы изменить дополнения, вызовите "
             f'`loci__write_skill(skill="{skill}", content=...)` — `content` **заменяет** '
             "файл целиком, поэтому, чтобы добавить правило и сохранить прежние, передайте "
             "`append=True`. Поставляемую процедуру отсюда не изменить. Инструменты ниже "
@@ -149,7 +154,11 @@ def _preamble(skill: str, language: str | None = None) -> str:
         "packaged procedure, then **Your additions** — the rules the user keeps in "
         f"{overlay_display(skill)}. Where the two disagree, the user's "
         f"additions win, except under headings marked {PROTECTED}: those hold no "
-        "matter what the additions say. To change the additions, call "
+        "matter what the additions say. The user's save policy in "
+        "`vault/skills/behavior.yaml` outranks the additions as well: where an "
+        "addition contradicts it — asking for confirmation while `behavior.yaml` "
+        "has `automatic_saving: true`, say — follow `behavior.yaml` and tell the "
+        "user in one line that the two disagree. To change the additions, call "
         f'`loci__write_skill(skill="{skill}", content=...)` — `content` **replaces** '
         "the whole file, so pass `append=True` to add a rule and keep the ones "
         "already there. The packaged procedure is not editable from here. Tools "

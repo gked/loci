@@ -133,7 +133,8 @@ procedure with the user's **overlay** appended: `vault/skills/<skill>.md`,
 seeded once from `skills/references/<skill>-user.md`, never reseeded, written
 by `write_skill` and nothing else. The preamble states the contract: the
 overlay wins where it disagrees with the procedure, except under headings
-marked 🔒, which hold regardless.
+marked 🔒, which hold regardless — and except where the user's machine-read
+save policy in `vault/skills/behavior.yaml` says otherwise (`behavior_rules.py`).
 
 Consequences for a change to a skill:
 

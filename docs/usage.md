@@ -198,7 +198,10 @@ replaced on every upgrade. Your additions live in the vault —
 time a skill runs, the MCP server hands the agent the procedure with your file
 appended, under a preamble that says how they combine: **your additions win
 wherever they disagree with the procedure, except under headings marked 🔒**,
-which hold no matter what you write. (The locked sections are the safety
+which hold no matter what you write. `vault/skills/behavior.yaml` — the
+machine-read save policy — outranks the additions too: an addition that
+contradicts it (asking for confirmation while automatic saving is on, say) is
+reported to you, not obeyed. (The locked sections are the safety
 rails — verify the vault first, ask before writing, never guess at intent.)
 
 Add a rule the way you would tell a colleague:

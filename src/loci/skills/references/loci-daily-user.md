@@ -9,7 +9,9 @@ on, also collect …") and it lands here via `write_skill`.
 
 Where this file disagrees with the packaged procedure, this file wins — except
 under headings marked 🔒 in the procedure, which hold no matter what is written
-here.
+here. `vault/skills/behavior.yaml` outranks this file too: where a rule here
+contradicts the save policy there, follow behavior.yaml and tell the user in one
+line.
 
 ## Rules
 
