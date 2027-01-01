@@ -240,6 +240,35 @@ can be checked against the new wording. Additions written before this existed
 carry no stamp and get no notice; a hand edit after a `write_skill` keeps the
 stamp of the last write. A note never changes which procedure is served.
 
+A rule that knowingly departs from the save policy can declare it in the
+file's frontmatter, so the conflict is reported rather than silently losing to
+the policy:
+
+```
+---
+overrides: [review_before_save]
+---
+```
+
+Declaring a knob asserts the stance the file's rules rest on; a line above the
+additions appears when the effective save policy — judged at the top level,
+per-type `types:` rules are not consulted — lacks it:
+
+| knob | the declaration asserts | flagged when |
+|---|---|---|
+| `review_before_save` | every save is reviewed before it is written | `automatic_saving` is on and review is not forced |
+| `automatic_saving` | saves go straight through without review | `automatic_saving` is off, or `review_before_save` is forced |
+| `ask_first` | the global policy asks before saving something | `automatic_saving` is on, `ask_first` is empty and review is not forced |
+
+A known declaration that agrees with the policy shows nothing; only the
+leading block counts, and a file that starts with something else (another
+key, malformed YAML) is shown exactly as written. Replacing the additions
+without an `overrides:` block keeps the declaration the file already has;
+`overrides: []` clears it, and an appended addition that carries its own
+`overrides:` block joins the top one (or clears them when its list is
+empty). An unknown name is ignored on read, a malformed block is shown as
+written, and the MCP `write_skill` tool's returned text carries a warning.
+
 What goes where:
 
 | You want to… | Put it in |
