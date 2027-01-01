@@ -256,6 +256,104 @@ def test_write_skill_unknown_skill_raises_and_writes_nothing(tmp_vault):
 
 
 # ---------------------------------------------------------------------------
+# Declared overrides in the overlay frontmatter
+# ---------------------------------------------------------------------------
+
+OVERRIDE_FM = "---\noverrides: [review_before_save]\n---\n\n- Ask before saving a new note.\n"
+
+
+def _write_overlay(tmp_vault, text):
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
+    _overlay(tmp_vault).write_text(text, encoding="utf-8", newline="\n")
+
+
+def test_an_overlay_override_frontmatter_is_not_shown_as_prose(tmp_vault):
+    _write_overlay(tmp_vault, OVERRIDE_FM)
+
+    out = api.read_skill("loci-save")
+
+    assert "- Ask before saving a new note." in out
+    assert "overrides: [review_before_save]" not in out
+
+
+def test_a_declared_override_that_disagrees_with_the_policy_is_flagged(tmp_vault, monkeypatch):
+    """review_before_save off with automatic_saving on: the file says it overrides
+    a knob the policy does not have on, and the policy outranks the file."""
+    from loci import review_gate
+
+    monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
+    _write_overlay(tmp_vault, OVERRIDE_FM)
+
+    out = api.read_skill("loci-save")
+
+    assert "declares an override of `review_before_save`" in out
+    assert "tell the user in one line" in out
+
+
+def test_a_declared_override_that_agrees_shows_no_line(tmp_vault, monkeypatch):
+    from loci import review_gate
+
+    monkeypatch.setenv(review_gate.ENV_VAR, "1")
+    _write_overlay(tmp_vault, OVERRIDE_FM)
+
+    out = api.read_skill("loci-save")
+
+    assert "declares an override" not in out
+    assert "- Ask before saving a new note." in out
+
+
+def test_a_declared_override_is_flagged_in_russian(tmp_vault, monkeypatch):
+    from loci import review_gate
+
+    monkeypatch.delenv(review_gate.ENV_VAR, raising=False)
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+    _write_overlay(tmp_vault, OVERRIDE_FM)
+
+    out = api.read_skill("loci-save")
+
+    assert "переопределение `review_before_save` расходится" in out
+    assert "одной строкой" in out
+
+
+def test_a_declared_automatic_saving_override_is_flagged_while_saving_is_automatic(tmp_vault):
+    _write_overlay(tmp_vault, "---\noverrides: [automatic_saving]\n---\n\n- Never save automatically.\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "declares an override of `automatic_saving`" in out
+
+
+def test_a_declared_automatic_saving_override_is_silent_when_saving_is_off(tmp_vault):
+    policy = tmp_vault / "skills" / "behavior.yaml"
+    policy.write_text("automatic_saving: false\n", encoding="utf-8", newline="\n")
+    _write_overlay(tmp_vault, "---\noverrides: [automatic_saving]\n---\n\n- Never save automatically.\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "declares an override" not in out
+
+
+def test_an_unknown_override_knob_is_reported_and_ignored(tmp_vault):
+    _write_overlay(tmp_vault, "---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "Unknown override knob `not_a_knob`" in out
+    assert "automatic_saving, ask_first, review_before_save" in out
+    assert "- a rule" in out
+
+
+def test_write_skill_append_keeps_the_override_frontmatter_first(tmp_vault):
+    api.write_skill(OVERRIDE_FM, "loci-save")
+    api.write_skill("- Second rule\n", "loci-save", append=True)
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+
+    assert text.startswith("---\noverrides: [review_before_save]\n---")
+    assert text.rstrip().endswith("- Second rule")
+
+
+# ---------------------------------------------------------------------------
 # The seeds
 # ---------------------------------------------------------------------------
 

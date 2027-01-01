@@ -24,6 +24,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from loci.language import DEFAULT_LANGUAGE
 from loci.tools import fs_retry
 
@@ -46,6 +48,85 @@ OVERLAY_DIR = "skills"
 PROTECTED = "🔒"
 
 OVERLAY_HEADING = "Your additions"
+
+# Policy knobs an overlay may declare it overrides, in an optional frontmatter
+# block at the top of the file: `overrides: [review_before_save]`. A declared
+# override is compared with the current save policy on every read_skill; when
+# the policy does not do what the declaration means (review_before_save — review
+# is enforced; automatic_saving — saving is not automatic; ask_first — some type
+# asks first) a line above the additions says so. The save policy outranks the
+# file, so a disagreeing override is a contradiction the user should hear about.
+OVERRIDE_KNOBS = ("automatic_saving", "ask_first", "review_before_save")
+
+
+def split_overlay(text: str) -> tuple[list[str], list[str], str]:
+    """(known knobs the overlay declares it overrides, unknown knobs, text without frontmatter)."""
+    frontmatter, body = split_frontmatter(text)
+    if not frontmatter:
+        return [], [], text
+    inner = "\n".join(frontmatter.splitlines()[1:-1])
+    try:
+        data = yaml.safe_load(inner)
+    except yaml.YAMLError:
+        data = None
+    raw = data.get("overrides") if isinstance(data, dict) else None
+    if not isinstance(raw, list):
+        return [], [], body
+    names = [str(name) for name in raw]
+    return (
+        [name for name in names if name in OVERRIDE_KNOBS],
+        [name for name in names if name not in OVERRIDE_KNOBS],
+        body,
+    )
+
+
+def _policy_lacks(knob: str) -> bool:
+    """True when the current save policy does not do what declaring `knob` means."""
+    from loci import review_gate
+    from loci.tools import behavior_rules
+
+    if knob == "review_before_save":
+        return not review_gate.review_required()
+    policy = behavior_rules.load()
+    if knob == "automatic_saving":
+        value = policy.get("automatic_saving", False)
+        if isinstance(value, str):
+            return value.strip().lower() in {"1", "true", "on", "yes"}
+        return bool(value)
+    if knob == "ask_first":
+        asked = policy.get("ask_first")
+        return not (isinstance(asked, list) and asked)
+    return False
+
+
+def _override_lines(text: str, language: str | None) -> tuple[list[str], str]:
+    """(lines shown above the additions, the overlay without its frontmatter)."""
+    known, unknown, body = split_overlay(text)
+    russian = language == "ru-RU"
+    lines = []
+    for knob in known:
+        if _policy_lacks(knob):
+            lines.append(
+                (
+                    f"Объявленное в этом файле переопределение `{knob}` расходится с "
+                    "текущей политикой сохранения — скажите об этом пользователю одной "
+                    "строкой."
+                    if russian
+                    else f"This file declares an override of `{knob}`, but the current "
+                    "save policy does not do that — tell the user in one line."
+                )
+            )
+    for knob in unknown:
+        lines.append(
+            (
+                f"Неизвестный ключ переопределения `{knob}` (известные: "
+                f"{', '.join(OVERRIDE_KNOBS)}) — проигнорирован."
+                if russian
+                else f"Unknown override knob `{knob}` (known: "
+                f"{', '.join(OVERRIDE_KNOBS)}) — ignored."
+            )
+        )
+    return lines, body
 
 
 def canonical_path(skill: str, language: str | None = None) -> Path:
@@ -197,6 +278,7 @@ def assemble(skill: str, vault_root: Path | None, language: str | None = None) -
         )
     else:
         text, from_vault = overlay
+        notes, text = _override_lines(text, served)
         where = overlay_display(skill)
         if not from_vault:
             where = (
@@ -206,7 +288,10 @@ def assemble(skill: str, vault_root: Path | None, language: str | None = None) -
                 else f"packaged default — {where} is not in the vault yet, so the "
                 "user may have rules that could not be loaded"
             )
-        parts.append(f"# {OVERLAY_HEADING} ({where})\n\n" + text.strip("\n") + "\n")
+        note_block = "".join(f"- {line}\n" for line in notes) + ("\n" if notes else "")
+        parts.append(
+            f"# {OVERLAY_HEADING} ({where})\n\n" + note_block + text.strip("\n") + "\n"
+        )
     return "\n".join(parts)
 
 

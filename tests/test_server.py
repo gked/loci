@@ -213,6 +213,21 @@ def test_write_skill_returns_error_string_when_missing(tmp_vault):
     assert "no skill" in result
 
 
+def test_write_skill_warns_about_an_unknown_override_knob_but_writes(tmp_vault):
+    result = write_skill("---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+
+    assert "Warning: unknown override knob(s): not_a_knob" in result
+    assert "review_before_save" in result
+    overlay = tmp_vault / "skills" / "loci-save.md"
+    assert "not_a_knob" in overlay.read_text(encoding="utf-8")
+
+
+def test_write_skill_is_quiet_for_a_known_override_knob(tmp_vault):
+    result = write_skill("---\noverrides: [review_before_save]\n---\n\n- a rule\n")
+
+    assert "Warning" not in result
+
+
 # ---------------------------------------------------------------------------
 # _make_auth_app
 # ---------------------------------------------------------------------------

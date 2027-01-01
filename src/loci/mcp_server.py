@@ -68,6 +68,7 @@ from loci.mcp_apps import (
 )
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
+from loci import skill_assembly
 from loci.tools.frontmatter import load_frontmatter
 from loci.tools import notice_state
 from loci.tools import update_check, update_lock
@@ -2050,12 +2051,21 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     (the tail of read_skill) before rewriting them. The packaged procedure is
     not writable: it ships inside Loci and is replaced on upgrade, while the
     additions live in the vault and survive one. Nothing to reinstall — the
-    next read_skill call returns the change.
+    next read_skill call returns the change. An unknown override knob still
+    writes the file; the returned path is followed by a warning naming it.
     """
     try:
-        return vault.write_skill(content, skill, append=append)
+        path = vault.write_skill(content, skill, append=append)
     except (FileNotFoundError, HistoryError) as e:
         return str(e)
+    _, unknown, _ = skill_assembly.split_overlay(content)
+    if not unknown:
+        return path
+    return (
+        f"{path}\n\nWarning: unknown override knob(s): {', '.join(unknown)} "
+        f"(known: {', '.join(skill_assembly.OVERRIDE_KNOBS)}). The file was written; "
+        "unknown names are ignored."
+    )
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))

@@ -231,6 +231,22 @@ context is a paragraph it has to hold in its head on every run. To see what is
 currently in force, ask the agent to read the skill — the additions are the last
 section of what `read_skill` returns.
 
+A rule that knowingly departs from the save policy can declare it in the
+file's frontmatter, so the conflict is reported rather than silently losing to
+the policy:
+
+```
+---
+overrides: [review_before_save]
+---
+```
+
+The knobs are `automatic_saving`, `ask_first` and `review_before_save`. On
+every `read_skill` each declared override is checked against the current
+policy; when the policy does not do what the declaration means, a line above
+the additions tells the agent to say so in one line. An unknown name is
+ignored, and `write_skill` warns about it.
+
 What goes where:
 
 | You want to… | Put it in |
