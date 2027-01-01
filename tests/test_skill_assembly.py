@@ -419,6 +419,8 @@ def test_version_newer_ignores_prerelease_and_local_suffixes():
     assert not skill_assembly._version_newer("0.11.0rc1", "0.11.0")
     assert not skill_assembly._version_newer("0.11.0+local", "0.11.0")
     assert not skill_assembly._version_newer("dev", "0.11.0")
+    assert not skill_assembly._version_newer("0.11.0", "0.11")
+    assert not skill_assembly._version_newer("0.11", "0.11.0")
 
 
 def test_a_wrong_shaped_stamp_does_not_crash_or_suppress_the_notice(tmp_vault, isolated_config):

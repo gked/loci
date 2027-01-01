@@ -156,6 +156,9 @@ def _version_newer(a: str, b: str) -> bool:
         return False
     ta = [int(x) for x in ma.group().split(".")]
     tb = [int(x) for x in mb.group().split(".")]
+    width = max(len(ta), len(tb))
+    ta += [0] * (width - len(ta))
+    tb += [0] * (width - len(tb))
     return ta > tb
 
 
