@@ -2031,6 +2031,9 @@ def read_skill(skill: str = "loci-save") -> str:
 
     Answers without a vault too — the procedure is what tells the model to
     ask for one — but the additions only load once a vault is configured.
+    When the packaged procedure changed since the additions were written, a
+    single note line appears above them (once per change, recorded in the
+    state file beside config.yml — the one file this read may write).
     """
     try:
         return vault.read_skill(skill)

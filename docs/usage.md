@@ -231,10 +231,14 @@ context is a paragraph it has to hold in its head on every run. To see what is
 currently in force, ask the agent to read the skill — the additions are the last
 section of what `read_skill` returns.
 
-Loci remembers, in its own state folder beside `config.yml` rather than in the
-vault, which packaged procedure your additions were written against. When an
-upgrade changes that procedure, the next `read_skill` says so once — naming the
-sections that changed — so the rules can be checked against the new wording.
+For additions written through `write_skill`, Loci remembers on this computer —
+in its own state folder beside `config.yml`, never in the vault — which
+packaged procedure they were written against (per language it ships in). When
+an upgrade changes that procedure, the next `read_skill` on this computer says
+so once, naming the headings added or removed, so the rules can be checked
+against the new wording. Additions written before this existed, or edited by
+hand, carry no stamp and get no notice. A note never changes which procedure
+is served.
 
 What goes where:
 

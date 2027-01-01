@@ -9,7 +9,11 @@ the two joined, with a preamble that says how they combine: the user's file
 wins wherever it disagrees with the packaged procedure, except under headings
 marked 🔒 (which hold regardless of it). The user's save policy
 (`vault/skills/behavior.yaml` plus any `review_before_save` force, as
-`read_meta("behavior")` reports it) outranks the user's file as well.
+`read_meta("behavior")` reports it) outranks the user's file as well. A stamp
+in the state dir beside config.yml records which packaged procedure (per
+shipped language) an overlay was last written against by `write_skill`; when
+it differs, `read_skill` adds one staleness note above the additions. The
+stamp is informational and never gates what is served.
 
 The copy Claude Code loads from ~/.claude/skills/ is a stub that does nothing
 but call `read_skill` (see skills_install.py). That is what makes the overlay
@@ -24,6 +28,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 from pathlib import Path
 
 from loci.language import DEFAULT_LANGUAGE
@@ -72,29 +78,55 @@ def _read_stamps() -> dict:
 
 
 def _write_stamps(data: dict) -> None:
+    """Atomic replace, so a concurrent reader never sees a half-written file.
+    No lock: two processes writing at once can still lose one update, and the
+    cost is only a repeated or missed staleness note — never user content."""
+    path = stamps_path()
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
     try:
-        stamps_path().parent.mkdir(parents=True, exist_ok=True)
-        with open(stamps_path(), "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False)
-    except (OSError, ValueError):  # pragma: no cover — read-only config dir / full disk
-        pass
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:  # pragma: no cover — read-only config dir / full disk
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
-def _packaged_body(skill: str) -> str:
-    _, body = split_frontmatter(canonical_path(skill).read_text(encoding="utf-8"))
+def _packaged_body(skill: str, language: str | None = None) -> str:
+    _, body = split_frontmatter(canonical_path(skill, language).read_text(encoding="utf-8"))
     return body.strip("\n")
 
 
-def procedure_digest(skill: str) -> str:
-    """sha256 of the packaged procedure's text, frontmatter excluded."""
-    return hashlib.sha256(_packaged_body(skill).encode("utf-8")).hexdigest()
+def _variants(skill: str) -> dict[str, str | None]:
+    """The packaged procedure variants that ship for a skill: language tag ->
+    the argument canonical_path takes to serve it (None for the English SKILL.md)."""
+    variants: dict[str, str | None] = {DEFAULT_LANGUAGE: None}
+    for p in sorted((SKILLS_DIR / skill).glob("SKILL.*.md")):
+        tag = p.name[len("SKILL."):-len(".md")]
+        variants[tag] = tag
+    return variants
 
 
-def procedure_sections(skill: str) -> list[str]:
-    """The packaged procedure's headings, in order — enough to name what changed."""
-    return [
-        line.strip() for line in _packaged_body(skill).splitlines() if line.startswith("#")
-    ]
+def procedure_digest(skill: str, language: str | None = None) -> str:
+    """sha256 of the packaged procedure's text for `language`, frontmatter excluded."""
+    return hashlib.sha256(_packaged_body(skill, language).encode("utf-8")).hexdigest()
+
+
+def procedure_sections(skill: str, language: str | None = None) -> list[str]:
+    """The packaged procedure's headings for `language`, in order — enough to name
+    what changed. Lines inside fenced code blocks are skipped."""
+    sections = []
+    in_fence = False
+    for line in _packaged_body(skill, language).splitlines():
+        stripped = line.strip()
+        if stripped.startswith("```"):
+            in_fence = not in_fence
+            continue
+        if not in_fence and stripped.startswith("#"):
+            sections.append(stripped)
+    return sections
 
 
 def _loci_version() -> str:
@@ -106,46 +138,93 @@ def _loci_version() -> str:
         return "unknown"
 
 
+def _version_newer(a: str, b: str) -> bool:
+    """True when `a` is a later dotted version than `b`; anything unreadable is False."""
+    def parts(value):
+        return [int(p) if p.isdigit() else p for p in re.split(r"[.\-+]", str(value))]
+
+    try:
+        pa, pb = parts(a), parts(b)
+        for x, y in zip(pa, pb):
+            if x == y:
+                continue
+            if isinstance(x, int) and isinstance(y, int):
+                return x > y
+            return str(x) > str(y)
+        return len(pa) > len(pb)
+    except Exception:
+        return False
+
+
 def record_stamp(skill: str) -> None:
-    """Remember the procedure the overlay was just written against."""
+    """Remember the packaged procedures the overlay was just written against,
+    one record per shipped variant: key `skill|language-tag`."""
+    version = _loci_version()
     data = _read_stamps()
-    data[skill] = {
-        "loci_version": _loci_version(),
-        "procedure_sha": procedure_digest(skill),
-        "sections": procedure_sections(skill),
-    }
+    for tag, lang in _variants(skill).items():
+        data[f"{skill}|{tag}"] = {
+            "loci_version": version,
+            "procedure_sha": procedure_digest(skill, lang),
+            "sections": procedure_sections(skill, lang),
+        }
     _write_stamps(data)
 
 
 def _stale_notice(skill: str, language: str | None) -> str | None:
-    """A line for read_skill when the procedure changed since the overlay was
-    written. Said once per changed procedure (notified_sha), not every read."""
+    """A line for read_skill when the served procedure changed since the overlay
+    was written. Said once per changed procedure (notified_sha), not every read.
+    A stamp from a newer Loci version is a downgrade, not a change: silent."""
+    tag = language or DEFAULT_LANGUAGE
+    lang = None if tag == DEFAULT_LANGUAGE else tag
+    key = f"{skill}|{tag}"
     records = _read_stamps()
-    record = records.get(skill)
+    record = records.get(key)
     if not isinstance(record, dict):
         return None
     old_sha = record.get("procedure_sha")
-    new_sha = procedure_digest(skill)
+    new_sha = procedure_digest(skill, lang)
     if not old_sha or old_sha == new_sha or record.get("notified_sha") == new_sha:
+        return None
+    recorded_version = record.get("loci_version")
+    current_version = _loci_version()
+    if (
+        isinstance(recorded_version, str)
+        and recorded_version not in ("", "unknown")
+        and current_version != "unknown"
+        and _version_newer(recorded_version, current_version)
+    ):
         return None
     old_sections = record.get("sections")
     if not isinstance(old_sections, list):
         old_sections = []
-    new_sections = procedure_sections(skill)
-    changed = [s for s in new_sections if s not in old_sections]
-    changed += [s for s in old_sections if s not in new_sections]
+    new_sections = procedure_sections(skill, lang)
+    added = [s for s in new_sections if s not in old_sections]
+    removed = [s for s in old_sections if s not in new_sections]
     record["notified_sha"] = new_sha
-    records[skill] = record
+    records[key] = record
     _write_stamps(records)
-    named = ", ".join(changed)
     if language == "ru-RU":
-        detail = f" (изменившиеся разделы: {named})" if named else ""
+        detail = ""
+        if added or removed:
+            bits = []
+            if added:
+                bits.append(f"добавлены: {', '.join(added)}")
+            if removed:
+                bits.append(f"удалены: {', '.join(removed)}")
+            detail = f" ({'; '.join(bits)})"
         return (
             f"Примечание: поставляемая процедура `{skill}` изменилась с тех пор, как "
             f"были написаны эти дополнения{detail}. Просмотрите дополнения — не устарели "
             "ли какие-то правила."
         )
-    detail = f" (changed sections: {named})" if named else ""
+    detail = ""
+    if added or removed:
+        bits = []
+        if added:
+            bits.append(f"added: {', '.join(added)}")
+        if removed:
+            bits.append(f"removed: {', '.join(removed)}")
+        detail = f" ({'; '.join(bits)})"
     return (
         f"Note: the packaged `{skill}` procedure changed since these additions were "
         f"written{detail}. Skim the additions for rules the new procedure supersedes."
@@ -336,5 +415,8 @@ def write_overlay(vault_root: Path, skill: str, content: str, append: bool = Fal
             existing += "\n"
         content = existing + "\n" + content
     fs_retry.write_utf8(p, content)
-    record_stamp(skill)
+    try:
+        record_stamp(skill)
+    except Exception:  # a stamp failure must never fail a completed write
+        pass
     return p
