@@ -99,8 +99,10 @@ agent that already has Loci installed. It never adds Loci to an agent that does
 not have it. To turn this off, set `LOCI_SKIP_SKILL_REFRESH=1`. You can still run
 `loci skills` by hand.
 
-Every release's notes open with whatever the upgrade asks of you, because
-`scripts/release_notes.py` works it out by diffing against the previous tag:
+A release's notes may open with a short preface — a couple of sentences on
+what the release is about — written in the bump PR and printed above the
+upgrade section. Below it comes whatever the upgrade asks of you, which
+`scripts/release_notes.py` works out by diffing against the previous tag:
 
 - **`META_VERSION` moved** — the files under `vault/meta/` are reseeded on the
   next start. Nothing to do, but your vault changes underneath you. Your own

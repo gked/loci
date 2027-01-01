@@ -1,10 +1,17 @@
 """
 scripts/release_notes.py
-Compose the "Upgrading" section that opens a release's notes.
+Compose what opens a release's notes: an optional hand-written preface and
+the "Upgrading" section.
 
 GitHub already assembles the list of merged PRs, and that is the body of the
-notes. What it cannot know is which of those PRs changed something the user has
-to act on after upgrading. Two things qualify:
+notes. This script prints what goes above it: the optional preface, then the
+"Upgrading" section.
+
+  * The preface is RELEASE_PREFACE.md on the release commit — a short text
+    written for this release in the bump PR, saying what it is about. Absent
+    or blank prints nothing, so no boilerplate preface ever appears.
+  * The "Upgrading" section names changes the user has to act on after
+    upgrading. Two things qualify:
 
   * META_VERSION moved — the seeded files under vault/meta/ are reseeded on the
     next start, without the user doing anything. Worth stating, because their
@@ -40,6 +47,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 VAULT_INIT = "src/loci/tools/vault_init.py"
 SKILLS_GLOB = "src/loci/skills"
+PREFACE_PATH = "RELEASE_PREFACE.md"
 
 _META_RE = re.compile(r"^META_VERSION\s*=\s*(\d+)\s*$", re.MULTILINE)
 
@@ -108,6 +116,22 @@ def skill_lines(previous: Snapshot, current: Snapshot) -> list[str]:
     ]
 
 
+def preface_block(text: str | None) -> str:
+    """The hand-written release preface as notes-ready Markdown, or "".
+
+    It is RELEASE_PREFACE.md on the release commit, written in the bump PR.
+    Absent or blank means no preface at all — never a generic one."""
+    if not text:
+        return ""
+    body = text.strip()
+    return f"{body}\n\n" if body else ""
+
+
+def read_preface(ref: str) -> str:
+    """The preface for `ref`'s release, read from that commit's tree."""
+    return preface_block(_show(ref, PREFACE_PATH))
+
+
 def upgrade_section(previous: Snapshot, current: Snapshot) -> str:
     """The whole section, or "" when nothing needs saying.
 
@@ -133,6 +157,7 @@ class GitError(RuntimeError):
 def _git(*args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
 
 
@@ -189,13 +214,15 @@ def main(argv: list[str] | None = None) -> int:
 
     previous_ref, current_ref = args
     try:
-        section = upgrade_section(snapshot(previous_ref), snapshot(current_ref))
+        notes = read_preface(current_ref) + upgrade_section(
+            snapshot(previous_ref), snapshot(current_ref)
+        )
     except GitError as error:
         # Better to fail the release than to publish notes that quietly leave
         # out "run `loci skills`".
         print(f"release_notes: {error}", file=sys.stderr)
         return 1
-    print(section, end="")
+    print(notes, end="")
     return 0
 
 
