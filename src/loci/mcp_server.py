@@ -2051,7 +2051,7 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     (the tail of read_skill) before rewriting them. The packaged procedure is
     not writable: it ships inside Loci and is replaced on upgrade, while the
     additions live in the vault and survive one. Nothing to reinstall — the
-    next read_skill call returns the change. Replacing without a frontmatter
+    next read_skill call returns the change. Replacing without an `overrides:`
     block keeps the file's existing `overrides:` declaration; an unknown or
     malformed override still writes the file and is reported in the result.
     """
