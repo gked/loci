@@ -2068,9 +2068,12 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
             written = f.read()
     except OSError:
         return path
+    content_warnings = [
+        w for w in skill_assembly.override_warnings(content)
+        if not w.startswith("unknown override knob(s):")
+    ]
     warnings = list(dict.fromkeys(
-        skill_assembly.override_warnings(written)
-        + skill_assembly.override_warnings(content)
+        skill_assembly.override_warnings(written) + content_warnings
     ))
     if not warnings:
         return path

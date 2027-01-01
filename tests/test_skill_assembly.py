@@ -395,10 +395,22 @@ def test_an_invalid_yaml_value_in_a_leading_block_does_not_crash(tmp_vault):
 
 
 def test_mixed_overrides_block_is_warned_about(tmp_vault):
-    api.write_skill("---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n", "loci-save")
+    text = "---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n"
+    api.write_skill(text, "loci-save")
 
-    out = api.read_skill("loci-save")
-    assert "tags: [x]" in out
+    assert "tags: [x]" in api.read_skill("loci-save")
+    assert skill_assembly.override_warnings(text) == [
+        "`overrides` must be the only key in its frontmatter block"
+    ]
+
+
+def test_clearing_overrides_with_a_leading_blank_line_still_clears(tmp_vault):
+    api.write_skill(OVERRIDE_FM, "loci-save")
+    api.write_skill("\n---\noverrides: []\n---\n\n- rule\n", "loci-save")
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert "review_before_save" not in text
+    assert "declares an override" not in api.read_skill("loci-save")
 
 
 def test_stances_are_judged_at_the_top_level_not_per_type(tmp_vault):
