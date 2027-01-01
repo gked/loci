@@ -68,6 +68,7 @@ from loci.mcp_apps import (
 )
 from loci.tools import nx_graph as graph
 from loci.tools import behavior_rules
+from loci import skill_assembly
 from loci.tools.frontmatter import load_frontmatter
 from loci.tools import notice_state
 from loci.tools import update_check, update_lock
@@ -2050,12 +2051,37 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     (the tail of read_skill) before rewriting them. The packaged procedure is
     not writable: it ships inside Loci and is replaced on upgrade, while the
     additions live in the vault and survive one. Nothing to reinstall — the
-    next read_skill call returns the change.
+    next read_skill call returns the change. An overlay may start with
+    frontmatter `overrides: [knob, ...]` — knobs: automatic_saving,
+    ask_first, review_before_save — declaring the save-policy stance its rules
+    rest on; read_skill flags a disagreement in one line. Replacing without an
+    `overrides:` block keeps the file's existing declaration; `overrides: []`
+    clears it; an appended `overrides:` block joins the top one. An unknown or
+    malformed override still writes the file and is reported in the result.
     """
     try:
-        return vault.write_skill(content, skill, append=append)
+        path = vault.write_skill(content, skill, append=append)
     except (FileNotFoundError, HistoryError) as e:
         return str(e)
+    try:
+        with open(path, encoding="utf-8") as f:
+            written = f.read()
+    except OSError:
+        return path
+    content_warnings = [
+        w for w in skill_assembly.override_warnings(skill_assembly.clean_leading(content))
+        if not w.startswith("unknown override knob(s):")
+    ]
+    warnings = list(dict.fromkeys(
+        skill_assembly.override_warnings(written) + content_warnings
+    ))
+    if not warnings:
+        return path
+    return (
+        f"{path}\n\nWarning: {'; '.join(warnings)}. The file was written; an "
+        "unknown name is ignored on read, and a malformed overrides block is "
+        "shown as written."
+    )
 
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))

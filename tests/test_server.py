@@ -213,6 +213,84 @@ def test_write_skill_returns_error_string_when_missing(tmp_vault):
     assert "no skill" in result
 
 
+def test_write_skill_warns_about_an_unknown_override_knob_but_writes(tmp_vault):
+    result = write_skill("---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+
+    assert "Warning: unknown override knob(s): not_a_knob" in result
+    assert "review_before_save" in result
+    overlay = tmp_vault / "skills" / "loci-save.md"
+    assert "not_a_knob" in overlay.read_text(encoding="utf-8")
+
+
+def test_write_skill_is_quiet_for_a_known_override_knob(tmp_vault):
+    result = write_skill("---\noverrides: [review_before_save]\n---\n\n- a rule\n")
+
+    assert "Warning" not in result
+
+
+def test_write_skill_warns_about_an_unknown_knob_already_in_the_file_on_append(tmp_vault):
+    write_skill("---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+    result = write_skill("- another rule\n", append=True)
+
+    assert "unknown override knob(s): not_a_knob" in result
+
+
+def test_write_skill_warns_about_a_scalar_overrides_value(tmp_vault):
+    result = write_skill("---\noverrides: not_a_knob\n---\n\n- a rule\n")
+
+    assert "`overrides` must be a list of knob names" in result
+
+
+def test_write_skill_dedups_unknown_knob_warning_on_append(tmp_vault):
+    write_skill("---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+
+    result = write_skill("---\noverrides: [other_knob]\n---\n\n- another\n", append=True)
+
+    assert result.count("unknown override knob(s):") == 1
+    assert "not_a_knob" in result and "other_knob" in result
+
+
+def test_write_skill_warns_about_a_malformed_block_after_a_leading_blank_line(tmp_vault):
+    write_skill("- old\n")
+
+    result = write_skill("\n---\noverrides: [unclosed\n---\n\n- new\n", append=True)
+
+    assert "could not be read" in result
+
+
+def test_write_skill_warns_about_mixed_overrides_block(tmp_vault):
+    result = write_skill("---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n")
+
+    assert "`overrides` must be the only key in its frontmatter block" in result
+
+
+def test_write_skill_warns_about_malformed_overrides_yaml(tmp_vault):
+    result = write_skill("---\noverrides: [unclosed\n---\n\n- a rule\n")
+
+    assert "could not be read (malformed YAML)" in result
+    assert (tmp_vault / "skills" / "loci-save.md").exists()
+
+
+def test_replacing_with_malformed_overrides_warns_and_keeps_it_leading(tmp_vault):
+    write_skill("---\noverrides: [review_before_save]\n---\n\n- a rule\n")
+
+    result = write_skill("---\noverrides: not_a_knob\n---\n\n- new rule\n")
+
+    assert "`overrides` must be a list of knob names" in result
+    text = (tmp_vault / "skills" / "loci-save.md").read_text(encoding="utf-8")
+    assert text.startswith("---\noverrides: not_a_knob\n---")
+
+
+def test_write_skill_warns_about_malformed_overrides_in_an_appended_block(tmp_vault):
+    write_skill("- old rule\n")
+
+    malformed = write_skill("---\noverrides: [unclosed\n---\n\n- new rule\n", append=True)
+    assert "could not be read (malformed YAML)" in malformed
+
+    scalar = write_skill("---\noverrides: not_a_knob\n---\n\n- another\n", append=True)
+    assert "`overrides` must be a list of knob names" in scalar
+
+
 # ---------------------------------------------------------------------------
 # _make_auth_app
 # ---------------------------------------------------------------------------

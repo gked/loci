@@ -4217,6 +4217,15 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     Only that file. The packaged procedure ships inside the wheel and is
     replaced on upgrade, so an edit there was lost on the next install; the
     overlay lives in the vault, which is the user's, and is never reseeded.
+
+    The file may start with frontmatter declaring policy overrides:
+    `overrides: [review_before_save]` — knobs: automatic_saving, ask_first,
+    review_before_save. read_skill compares each declared override with the
+    current save policy and states a disagreement above the additions; an
+    unknown name is reported on read and by the write_skill tool, and a
+    malformed block is shown as written. Replacing the file without an
+    `overrides:` block keeps the declaration it already has; `overrides: []`
+    clears it, and appending an `overrides:` block joins the top.
     """
     _before_write(skill_assembly.overlay_path(_vault_root(), skill))
     p = skill_assembly.write_overlay(_vault_root(), skill, content, append=append)

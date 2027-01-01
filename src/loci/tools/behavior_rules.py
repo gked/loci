@@ -44,6 +44,13 @@ def _packaged_default() -> dict:
     return data or {}
 
 
+def packaged_ask_first() -> list:
+    """The packaged default `ask_first` list — what save_is_automatic falls back
+    to for a hand-edited non-list value."""
+    asked = _packaged_default().get("ask_first")
+    return asked if isinstance(asked, list) else []
+
+
 def _vault_root() -> Path | None:
     """The vault root, the same way api._vault_root() finds it: LOCI_VAULT_ROOT
     wins, else the configured vault_root. None when Loci has no vault yet, which
@@ -137,10 +144,8 @@ def save_is_automatic(type, subtype=None) -> bool:
     if not isinstance(ask_first, list):
         # A hand-edited non-list (e.g. `ask_first: 5`) must not make the
         # membership test below raise; treat it as "not overridden" and fall
-        # back to the packaged default, or to no ask-first types at all.
-        ask_first = _packaged_default().get("ask_first")
-        if not isinstance(ask_first, list):
-            ask_first = []
+        # back to the packaged default.
+        ask_first = packaged_ask_first()
     chain = _inheritance_chain(type)
 
     # Walk from the concrete type up through its parents. Each element is
