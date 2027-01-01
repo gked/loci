@@ -227,13 +227,13 @@ BUMP ?=
 PREFACE ?=
 release:
 	@test -n "$(BUMP)" || { echo "usage: make release BUMP=patch|minor|major [PREFACE=file.md]" >&2; exit 1; }
-	uv run python scripts/release.py release $(BUMP) $(if $(PREFACE),--preface-file $(PREFACE))
+	uv run python scripts/release.py release $(BUMP) $(if $(PREFACE),--preface-file "$(PREFACE)")
 
 # The same thing in halves, for when CI wants watching by hand or a one-step
 # run died partway: open the PR, then tag the merged result.
 release-bump:
 	@test -n "$(BUMP)" || { echo "usage: make release-bump BUMP=patch|minor|major [PREFACE=file.md]" >&2; exit 1; }
-	uv run python scripts/release.py bump $(BUMP) $(if $(PREFACE),--preface-file $(PREFACE))
+	uv run python scripts/release.py bump $(BUMP) $(if $(PREFACE),--preface-file "$(PREFACE)")
 
 # The tag is what .github/workflows/release.yml fires on.
 release-publish:

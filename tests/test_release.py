@@ -23,6 +23,17 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import release  # noqa: E402  (must follow sys.path insert)
 from scripts import release_notes  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _sandbox_release_preface(tmp_path, monkeypatch):
+    """Point RELEASE_PREFACE at tmp and never let a test touch the repo's own."""
+    real = release.RELEASE_PREFACE
+    before = real.read_text(encoding="utf-8") if real.exists() else None
+    monkeypatch.setattr(release, "RELEASE_PREFACE", tmp_path / "RELEASE_PREFACE.md")
+    yield
+    after = real.read_text(encoding="utf-8") if real.exists() else None
+    assert after == before, "a test touched the repository's RELEASE_PREFACE.md"
 from scripts.release import (  # noqa: E402
     ReleaseError,
     bump_version,
@@ -272,7 +283,7 @@ def fake_repo(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "PYPROJECT", recorder.pyproject)
     monkeypatch.setattr(release, "UV_LOCK", recorder.lock)
     monkeypatch.setattr(release, "RELEASE_PREFACE", tmp_path / "RELEASE_PREFACE.md")
-    monkeypatch.setattr(release, "require_clean_main", lambda: None)
+    monkeypatch.setattr(release, "require_clean_main", lambda **_kw: None)
     monkeypatch.setattr(release, "last_tag", lambda: "v0.4.1")
     monkeypatch.setattr(release, "changes_since", lambda tag: ["fix: a thing"])
     monkeypatch.setattr(release, "time", _NoSleep())
@@ -300,7 +311,7 @@ def test_a_failed_gh_pr_create_says_what_is_left_half_done(tmp_path, monkeypatch
 
     monkeypatch.setattr(release, "PYPROJECT", pyproject)
     monkeypatch.setattr(release, "UV_LOCK", tmp_path / "uv.lock")
-    monkeypatch.setattr(release, "require_clean_main", lambda: None)
+    monkeypatch.setattr(release, "require_clean_main", lambda **_kw: None)
     monkeypatch.setattr(release, "git", lambda *args, **kwargs: "")
     monkeypatch.setattr(release, "uv_lock", lambda: None)
     monkeypatch.setattr(
@@ -373,9 +384,28 @@ def test_a_bump_without_a_preface_removes_the_previous_one(fake_repo):
     assert ("add", "-A", "--", str(release.RELEASE_PREFACE)) in fake_repo.git
 
 
-def test_a_missing_preface_file_stops_before_the_branch(fake_repo, tmp_path):
+def test_a_new_preface_replaces_the_previous_one(fake_repo, tmp_path):
+    release.RELEASE_PREFACE.write_text("old preface\n", encoding="utf-8")
+    preface = tmp_path / "new.md"
+    preface.write_text("new preface\n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 0
+
+    assert release.RELEASE_PREFACE.read_text(encoding="utf-8") == "new preface\n"
+
+
+def test_an_untracked_preface_in_the_checkout_is_not_a_dirty_tree(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
+    preface = tmp_path / "notes.md"
+
+    assert release.dirty_entries("?? notes.md\n?? other.md\n", preface) == ["?? other.md"]
+    assert release.dirty_entries(" M pyproject.toml\n", preface) == [" M pyproject.toml"]
+    assert release.dirty_entries("?? notes.md\n") == ["?? notes.md"]
+
+
+def test_a_missing_preface_file_stops_before_branching_or_asking(fake_repo, tmp_path):
     assert release.main(
-        ["bump", "patch", "--yes", "--preface-file", str(tmp_path / "nope.md")]
+        ["bump", "patch", "--preface-file", str(tmp_path / "nope.md")]
     ) == 1
 
     assert not [args for args in fake_repo.git if args[:1] == ("switch",)]
@@ -533,15 +563,20 @@ def test_snapshot_of_history_composes_the_real_section(history):
     assert "Run `loci skills`" in section
 
 
-def test_read_preface_reads_the_file_from_the_release_commit(history):
+def test_read_preface_reads_the_file_from_the_release_commit(history, capsys):
     assert release_notes.read_preface("v0.1.0") == ""
 
     (history / "RELEASE_PREFACE.md").write_text("\nWhat this release is about.\n")
     _git(history, "add", "RELEASE_PREFACE.md")
     _git(history, "commit", "-qm", "preface")
 
+    # the file is in HEAD's tree, not in v0.1.0 — the old tag must stay silent
+    assert release_notes.read_preface("v0.1.0") == ""
     assert release_notes.read_preface("HEAD") == "What this release is about.\n\n"
+
     assert release_notes.main(["v0.1.0", "HEAD"]) == 0
+    out = capsys.readouterr().out
+    assert out.index("What this release is about.") < out.index("## Upgrading")
 
 
 def test_empty_previous_ref_is_the_first_release(history):

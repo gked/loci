@@ -85,7 +85,7 @@ loci/
 
   scripts/
     release.py                      ← make release / release-bump / release-publish
-    release_notes.py                ← the "Upgrading" section of a release's notes
+    release_notes.py                ← the preface and "Upgrading" section of a release's notes
     run_preflight.py                ← config checks make run does before starting
 
   docs/

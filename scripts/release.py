@@ -141,13 +141,32 @@ def current_branch() -> str:
     return git("rev-parse", "--abbrev-ref", "HEAD")
 
 
-def require_clean_main() -> None:
-    """Both phases start from an up-to-date main with nothing uncommitted."""
+def dirty_entries(status: str, ignore: Path | None = None) -> list[str]:
+    """Porcelain lines that make the tree dirty, leaving out an untracked file
+    the release is about to commit (this release's preface)."""
+    dirty = []
+    for line in status.splitlines():
+        if not line.strip():
+            continue
+        if ignore is not None and line.startswith("?? "):
+            listed = line[3:].strip().strip('"')
+            if (REPO_ROOT / listed).resolve() == ignore.resolve():
+                continue
+        dirty.append(line)
+    return dirty
+
+
+def require_clean_main(ignore: Path | None = None) -> None:
+    """Both phases start from an up-to-date main with nothing uncommitted.
+
+    `ignore` is a preface file the release is about to commit: the user writes
+    it into the checkout and points --preface-file at it, so it shows up as an
+    untracked file and must not count as a dirty tree."""
     branch = current_branch()
     if branch != MAIN_BRANCH:
         raise ReleaseError(f"on branch {branch} — releases start from {MAIN_BRANCH}")
 
-    if git("status", "--porcelain"):
+    if dirty_entries(git("status", "--porcelain"), ignore):
         raise ReleaseError("working tree is dirty — commit or stash first")
 
     git("fetch", "origin", MAIN_BRANCH)
@@ -349,7 +368,10 @@ def open_bump_pr(new: str, tag: str, preface: str | None = None) -> tuple[str, s
 
 def cmd_bump(args: argparse.Namespace) -> int:
     """Half one on its own: leave the PR open for a human to merge."""
-    require_clean_main()
+    require_clean_main(
+        ignore=Path(args.preface_file).expanduser() if args.preface_file else None
+    )
+    preface = read_preface_file(args.preface_file)
     current, new, tag = plan_bump(args.part)
     announce(current, new, args.part)
 
@@ -357,7 +379,7 @@ def cmd_bump(args: argparse.Namespace) -> int:
         print("Nothing done.")
         return 1
 
-    open_bump_pr(new, tag, read_preface_file(args.preface_file))
+    open_bump_pr(new, tag, preface)
     print(f"\nNext: merge the PR, then `git checkout main && git pull && make release-publish`.")
     if not args.preface_file:
         print("No preface: pass --preface-file <file.md> to put one at the top of the notes.")
@@ -376,7 +398,10 @@ def cmd_release(args: argparse.Namespace) -> int:
     has no branch protection, so nothing server-side would stop a tag from
     being cut on a failing build. That gate is this function.
     """
-    require_clean_main()
+    require_clean_main(
+        ignore=Path(args.preface_file).expanduser() if args.preface_file else None
+    )
+    preface = read_preface_file(args.preface_file)
     current, new, tag = plan_bump(args.part)
     announce(current, new, args.part)
 
@@ -388,7 +413,7 @@ def cmd_release(args: argparse.Namespace) -> int:
         print("Nothing done.")
         return 1
 
-    branch, url = open_bump_pr(new, tag, read_preface_file(args.preface_file))
+    branch, url = open_bump_pr(new, tag, preface)
     pr = url or branch
 
     print(f"\nWaiting for checks on {pr} …")

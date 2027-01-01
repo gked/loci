@@ -130,8 +130,8 @@ jobs:
           PREVIOUS="$(git describe --tags --abbrev=0 --match 'v*' "${TAG}^" 2>/dev/null || true)"
           echo "Previous release: ${PREVIOUS:-none}"
 
-          # The upgrade section first — it is the part that asks something of
-          # the reader — then GitHub's own list of merged PRs beneath it.
+          # The preface and upgrade section first — the parts written for
+          # this release — then GitHub's own list of merged PRs beneath them.
           uv run --no-project python scripts/release_notes.py "${PREVIOUS}" "${TAG}" > notes.md
           gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" \
             -f tag_name="${TAG}" \
