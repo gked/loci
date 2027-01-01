@@ -242,13 +242,14 @@ overrides: [review_before_save]
 ```
 
 Declaring a knob asserts the stance the file's rules rest on; a line above the
-additions appears when the effective save policy (judged globally) lacks it:
+additions appears when the effective save policy — judged at the top level,
+per-type `types:` rules are not consulted — lacks it:
 
 | knob | the declaration asserts | flagged when |
 |---|---|---|
 | `review_before_save` | every save is reviewed before it is written | `automatic_saving` is on and review is not forced |
 | `automatic_saving` | saves go straight through without review | `automatic_saving` is off, or `review_before_save` is forced |
-| `ask_first` | some type asks before saving | `automatic_saving` is on, `ask_first` is empty and review is not forced |
+| `ask_first` | the global policy asks before saving something | `automatic_saving` is on, `ask_first` is empty and review is not forced |
 
 A known declaration that agrees with the policy shows nothing; only the
 leading block counts, and a file that starts with something else (another

@@ -55,19 +55,22 @@ OVERLAY_HEADING = "Your additions"
 # knob asserts the stance the file's rules rest on; a line above the additions
 # appears when the effective save policy lacks that stance — the policy
 # outranks the file, so a disagreeing override is a contradiction the user
-# should hear about. All three are judged at the top level (the global knob):
+# should hear about. All three are judged at the top level (the global knob;
+# per-type `types:` rules are not consulted):
 #   review_before_save — every save is reviewed before it is written;
 #   automatic_saving   — saves go straight through without review;
-#   ask_first          — some type asks before saving.
+#   ask_first          — the global policy asks before saving something.
 OVERRIDE_KNOBS = ("automatic_saving", "ask_first", "review_before_save")
+
+_PARSE_FAILED = object()
 
 
 def _frontmatter_data(frontmatter: str):
     inner = "\n".join(frontmatter.splitlines()[1:-1])
     try:
         return yaml.safe_load(inner)
-    except yaml.YAMLError:
-        return None
+    except Exception:  # malformed YAML — PyYAML constructors raise more than YAMLError
+        return _PARSE_FAILED
 
 
 _OVERRIDES_KEY = re.compile(r"^\s*['\"]?overrides['\"]?\s*:", re.MULTILINE)
@@ -82,7 +85,7 @@ def _wants_overrides(frontmatter: str) -> bool:
     data = _frontmatter_data(frontmatter)
     if isinstance(data, dict):
         return set(data) == {"overrides"}
-    return data is None and bool(_OVERRIDES_KEY.search(frontmatter))
+    return data is _PARSE_FAILED and bool(_OVERRIDES_KEY.search(frontmatter))
 
 
 def _override_list(frontmatter: str) -> list[str] | None:
@@ -132,9 +135,10 @@ def _truthy(value) -> bool:
 
 def _knob_missing(knob: str, policy: dict, review_forced: bool) -> bool:
     """True when the effective save policy does not have the stance that
-    declaring `knob` asserts (see OVERRIDE_KNOBS). A manual policy
-    (`automatic_saving: false`) reviews every save, so it satisfies the
-    review_before_save and ask_first stances too."""
+    declaring `knob` asserts (see OVERRIDE_KNOBS). Judged at the top level:
+    per-type `types:` rules are not consulted. A manual policy
+    (`automatic_saving: false`) reviews every save at the top level, so it
+    satisfies the review_before_save and ask_first stances too."""
     automatic = _truthy(policy.get("automatic_saving", False))
     asked = policy.get("ask_first")
     if isinstance(asked, list):
@@ -195,19 +199,15 @@ def override_warnings(text: str) -> list[str]:
     frontmatter, _ = split_frontmatter(text)
     if not frontmatter:
         return []
-    inner = "\n".join(frontmatter.splitlines()[1:-1])
-    try:
-        data = yaml.safe_load(inner)
-        yaml_failed = False
-    except yaml.YAMLError:
-        data = None
-        yaml_failed = True
+    data = _frontmatter_data(frontmatter)
     if not isinstance(data, dict):
-        if yaml_failed and _OVERRIDES_KEY.search(frontmatter):
+        if data is _PARSE_FAILED and _OVERRIDES_KEY.search(frontmatter):
             return ["the `overrides` frontmatter could not be read (malformed YAML)"]
         return []
-    if set(data) != {"overrides"}:
+    if "overrides" not in data:
         return []
+    if set(data) != {"overrides"}:
+        return ["`overrides` must be the only key in its frontmatter block"]
     raw = data["overrides"]
     if not isinstance(raw, list):
         return ["`overrides` must be a list of knob names"]

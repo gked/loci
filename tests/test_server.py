@@ -241,6 +241,12 @@ def test_write_skill_warns_about_a_scalar_overrides_value(tmp_vault):
     assert "`overrides` must be a list of knob names" in result
 
 
+def test_write_skill_warns_about_mixed_overrides_block(tmp_vault):
+    result = write_skill("---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n")
+
+    assert "`overrides` must be the only key in its frontmatter block" in result
+
+
 def test_write_skill_warns_about_malformed_overrides_yaml(tmp_vault):
     result = write_skill("---\noverrides: [unclosed\n---\n\n- a rule\n")
 

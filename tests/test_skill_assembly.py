@@ -381,6 +381,37 @@ def test_malformed_or_scalar_overrides_are_shown_as_prose(tmp_vault):
     assert "overrides: review_before_save" in api.read_skill("loci-save")
 
 
+def test_an_invalid_yaml_value_in_a_leading_block_does_not_crash(tmp_vault):
+    """PyYAML constructors raise ValueError on a bad date; the overlay is prose."""
+    raw = "---\ndate: 2026-02-30\n---\n\n- a rule\n"
+    _write_overlay(tmp_vault, raw)
+
+    out = api.read_skill("loci-save")
+    assert "date: 2026-02-30" in out
+
+    api.write_skill("- replaced\n", "loci-save")
+    api.write_skill("- appended\n", "loci-save", append=True)
+    assert "- appended" in _overlay(tmp_vault).read_text(encoding="utf-8")
+
+
+def test_mixed_overrides_block_is_warned_about(tmp_vault):
+    api.write_skill("---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n", "loci-save")
+
+    out = api.read_skill("loci-save")
+    assert "tags: [x]" in out
+
+
+def test_stances_are_judged_at_the_top_level_not_per_type(tmp_vault):
+    (tmp_vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: true\nask_first: []\n"
+        "types:\n  document:\n    subtypes:\n      note:\n        automatic_saving: false\n",
+        encoding="utf-8", newline="\n",
+    )
+    _write_overlay(tmp_vault, "---\noverrides: [ask_first]\n---\n\n- a rule\n")
+
+    assert "declares an override of `ask_first`" in api.read_skill("loci-save")
+
+
 def test_prose_that_starts_with_a_horizontal_rule_is_not_eaten(tmp_vault):
     text = "---\n- a rule between rules\n---\n\n- another rule\n"
     _write_overlay(tmp_vault, text)

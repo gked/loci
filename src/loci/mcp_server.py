@@ -2051,8 +2051,12 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     (the tail of read_skill) before rewriting them. The packaged procedure is
     not writable: it ships inside Loci and is replaced on upgrade, while the
     additions live in the vault and survive one. Nothing to reinstall — the
-    next read_skill call returns the change. Replacing without an `overrides:`
-    block keeps the file's existing `overrides:` declaration; an unknown or
+    next read_skill call returns the change. An overlay may start with
+    frontmatter `overrides: [knob, ...]` — knobs: automatic_saving,
+    ask_first, review_before_save — declaring the save-policy stance its rules
+    rest on; read_skill flags a disagreement in one line. Replacing without an
+    `overrides:` block keeps the file's existing declaration; `overrides: []`
+    clears it; an appended `overrides:` block joins the top one. An unknown or
     malformed override still writes the file and is reported in the result.
     """
     try:
@@ -2066,7 +2070,7 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
         return path
     warnings = list(dict.fromkeys(
         skill_assembly.override_warnings(written)
-        + (skill_assembly.override_warnings(content) if append else [])
+        + skill_assembly.override_warnings(content)
     ))
     if not warnings:
         return path
