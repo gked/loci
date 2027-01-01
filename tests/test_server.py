@@ -258,6 +258,16 @@ def test_replacing_with_malformed_overrides_warns_and_keeps_it_leading(tmp_vault
     assert text.startswith("---\noverrides: not_a_knob\n---")
 
 
+def test_write_skill_warns_about_malformed_overrides_in_an_appended_block(tmp_vault):
+    write_skill("- old rule\n")
+
+    malformed = write_skill("---\noverrides: [unclosed\n---\n\n- new rule\n", append=True)
+    assert "could not be read (malformed YAML)" in malformed
+
+    scalar = write_skill("---\noverrides: not_a_knob\n---\n\n- another\n", append=True)
+    assert "`overrides` must be a list of knob names" in scalar
+
+
 # ---------------------------------------------------------------------------
 # _make_auth_app
 # ---------------------------------------------------------------------------

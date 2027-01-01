@@ -74,13 +74,14 @@ _OVERRIDES_KEY = re.compile(r"^\s*['\"]?overrides['\"]?\s*:", re.MULTILINE)
 
 
 def _wants_overrides(frontmatter: str) -> bool:
-    """True when a frontmatter block looks like an overrides declaration, valid
-    or not — so a malformed one is reported instead of silently replaced."""
+    """True when a frontmatter block looks like a pure overrides declaration,
+    valid or not — so a malformed one is reported instead of silently replaced.
+    A block that mixes `overrides` with other keys is prose, not an attempt."""
     if not frontmatter:
         return False
     data = _frontmatter_data(frontmatter)
-    if isinstance(data, dict) and "overrides" in data:
-        return True
+    if isinstance(data, dict):
+        return set(data) == {"overrides"}
     return data is None and bool(_OVERRIDES_KEY.search(frontmatter))
 
 
@@ -433,6 +434,8 @@ def _appended_overlay(existing: str, addition: str) -> str:
     """An appended addition that carries an overrides block: its names join the
     top frontmatter instead of landing mid-file, where it would be prose. An
     explicitly empty list (`overrides: []`) clears the declaration."""
+    if existing.startswith("\ufeff"):
+        existing = existing[1:]
     add_fm, add_body = split_frontmatter(addition)
     add_names = _override_list(add_fm) if add_fm else None
     if add_names is None:

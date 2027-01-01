@@ -533,6 +533,27 @@ def test_replacing_with_another_frontmatter_block_keeps_the_declaration(tmp_vaul
     assert "tags: [a]" in text
 
 
+def test_replacing_with_a_mixed_block_keeps_the_declaration(tmp_vault):
+    api.write_skill(OVERRIDE_FM, "loci-save")
+    api.write_skill("---\noverrides: [ask_first]\ntags: [x]\n---\n\n- rule\n", "loci-save")
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+
+    assert text.startswith("---\noverrides: [review_before_save]\n---\n")
+    assert "tags: [x]" in text
+
+
+def test_appending_overrides_to_a_bom_prefixed_overlay_drops_the_bom(tmp_vault):
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
+    _overlay(tmp_vault).write_bytes("\ufeff- existing\n".encode("utf-8"))
+
+    api.write_skill("---\noverrides: [ask_first]\n---\n\n- new\n", "loci-save", append=True)
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert text.startswith("---\noverrides: [ask_first]\n---\n")
+    assert "\ufeff" not in text
+
+
 def test_appending_an_empty_overrides_list_clears_the_declaration(tmp_vault):
     api.write_skill(OVERRIDE_FM, "loci-save")
     api.write_skill("---\noverrides: []\n---\n\n- Second rule\n", "loci-save", append=True)

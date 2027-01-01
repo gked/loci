@@ -253,7 +253,7 @@ additions appears when the effective save policy (judged globally) lacks it:
 A known declaration that agrees with the policy shows nothing; only the
 leading block counts, and a file that starts with something else (another
 key, malformed YAML) is shown exactly as written. Replacing the additions
-without a frontmatter block keeps the declaration the file already has;
+without an `overrides:` block keeps the declaration the file already has;
 `overrides: []` clears it, and an appended addition that carries its own
 `overrides:` block joins the top one (or clears them when its list is
 empty). An unknown name is ignored on read, a malformed block is shown as
