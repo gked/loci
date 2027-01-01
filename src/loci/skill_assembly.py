@@ -69,11 +69,6 @@ def stamps_path() -> Path:
     return config_path().parent / STAMP_FILENAME
 
 
-def _read_stamps() -> dict:
-    data, _ = _read_stamps_state()
-    return data
-
-
 def _read_stamps_state() -> tuple[dict, bool]:
     """(stamps, readable). readable is False only when the file exists but
     could not be read at all (a transient lock); a corrupt file counts as
@@ -228,7 +223,7 @@ def record_stamp(skill: str, vault_root=None, keep_pending: bool = False) -> Non
             keep_pending
             and isinstance(old, dict)
             and old.get("procedure_sha") != new["procedure_sha"]
-            and old.get("notified_sha") != old.get("procedure_sha")
+            and old.get("notified_sha") != new["procedure_sha"]
         ):
             continue  # unannounced change stays pending across an append
         data[key] = new

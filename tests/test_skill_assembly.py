@@ -474,6 +474,41 @@ def test_an_append_does_not_drop_a_pending_notice(tmp_vault, isolated_config):
     assert _note(api.read_skill("loci-save"))
 
 
+def test_an_append_after_the_notice_moves_the_baseline(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    _age(_key(tmp_vault), current, sha="f" * 64)
+    assert _note(api.read_skill("loci-save"))
+
+    api.write_skill("- appended rule\n", "loci-save", append=True)
+
+    record = _stamps()[_key(tmp_vault)]
+    assert record["procedure_sha"] == skill_assembly.procedure_digest("loci-save")
+    assert "notified_sha" not in record
+
+
+def test_an_unreadable_stamp_file_is_not_overwritten(tmp_vault, isolated_config, monkeypatch):
+    import builtins
+
+    api.write_skill("- one\n", "loci-save")
+    before = skill_assembly.stamps_path().read_text(encoding="utf-8")
+    real_open = builtins.open
+
+    def locked(file, *args, **kwargs):
+        if str(file).endswith("skill-stamps.json"):
+            raise PermissionError("held by another process")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", locked)
+
+    api.write_skill("- two\n", "loci-save")
+    out = api.read_skill("loci-save")
+
+    assert skill_assembly.stamps_path().read_text(encoding="utf-8") == before
+    assert "- two" in _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert "procedure changed" not in out
+
+
 def test_a_stamp_failure_does_not_fail_write_skill_or_leave_a_temp_file(
     tmp_vault, isolated_config, monkeypatch
 ):
