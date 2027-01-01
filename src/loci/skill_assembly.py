@@ -154,8 +154,11 @@ def _version_newer(a: str, b: str) -> bool:
     mb = re.match(r"^\d+(?:\.\d+)*", str(b))
     if not ma or not mb:
         return False
-    ta = [int(x) for x in ma.group().split(".")]
-    tb = [int(x) for x in mb.group().split(".")]
+    try:
+        ta = [int(x) for x in ma.group().split(".")]
+        tb = [int(x) for x in mb.group().split(".")]
+    except ValueError:  # absurdly long digits; treat as unknown, not newer
+        return False
     width = max(len(ta), len(tb))
     ta += [0] * (width - len(ta))
     tb += [0] * (width - len(tb))

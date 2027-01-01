@@ -232,8 +232,8 @@ currently in force, ask the agent to read the skill — the additions are the la
 section of what `read_skill` returns.
 
 For additions written through `write_skill`, Loci remembers on this computer —
-in its own state folder beside `config.yml`, never in the vault — which
-packaged procedure they were written against (per vault and per language it
+in `skill-stamps.json`, in the same folder as `config.yml`, never in the vault —
+which packaged procedure they were written against (per vault and per language it
 ships in). When an upgrade changes that procedure, the next `read_skill` on
 this computer says so once, naming the headings added or removed, so the rules
 can be checked against the new wording. Additions written before this existed
