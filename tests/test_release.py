@@ -396,11 +396,40 @@ def test_a_new_preface_replaces_the_previous_one(fake_repo, tmp_path):
 
 def test_an_untracked_preface_in_the_checkout_is_not_a_dirty_tree(tmp_path, monkeypatch):
     monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
-    preface = tmp_path / "notes.md"
+    preface = tmp_path / "release" / "notes.md"
+    preface.parent.mkdir()
 
-    assert release.dirty_entries("?? notes.md\n?? other.md\n", preface) == ["?? other.md"]
-    assert release.dirty_entries(" M pyproject.toml\n", preface) == [" M pyproject.toml"]
-    assert release.dirty_entries("?? notes.md\n") == ["?? notes.md"]
+    assert release.dirty_entries(
+        "?? release/notes.md\0?? other.md\0", preface
+    ) == ["?? other.md"]
+    assert release.dirty_entries(" M pyproject.toml\0", preface) == [" M pyproject.toml"]
+    assert release.dirty_entries("?? release/notes.md\0") == ["?? release/notes.md"]
+    # with -z a non-ASCII name is raw, not quoted/escaped
+    assert release.dirty_entries("?? ноты.md\0", tmp_path / "ноты.md") == []
+    # a rename carries its source path in the next field, which is not an entry
+    assert release.dirty_entries(
+        "R  new.md\0old.md\0 M other.md\0"
+    ) == ["R  new.md", " M other.md"]
+
+
+def test_an_empty_preface_file_is_rejected(fake_repo, tmp_path, capsys):
+    preface = tmp_path / "empty.md"
+    preface.write_text("  \n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 1
+
+    assert "is empty" in capsys.readouterr().err
+    assert not [args for args in fake_repo.git if args[:1] == ("switch",)]
+
+
+def test_an_unreadable_preface_file_is_a_release_error(tmp_path, monkeypatch, capsys):
+    raw = tmp_path / "bad.md"
+    raw.write_bytes(b"\xff\xfe not utf-8")
+    monkeypatch.setattr(release, "require_clean_main", lambda **_kw: None)
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(raw)]) == 1
+
+    assert "cannot read preface file" in capsys.readouterr().err
 
 
 def test_a_missing_preface_file_stops_before_branching_or_asking(fake_repo, tmp_path):

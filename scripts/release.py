@@ -142,31 +142,51 @@ def current_branch() -> str:
 
 
 def dirty_entries(status: str, ignore: Path | None = None) -> list[str]:
-    """Porcelain lines that make the tree dirty, leaving out an untracked file
-    the release is about to commit (this release's preface)."""
-    dirty = []
-    for line in status.splitlines():
-        if not line.strip():
+    """Dirty paths from `git status --porcelain -z -uall` output, minus `ignore`
+    when it is an untracked file the release is about to commit (the preface).
+
+    NUL-separated with -uall so an untracked directory is listed per file and
+    non-ASCII names are raw, not quoted; a rename's next field is its source."""
+    entries = []
+    records = status.split("\0")
+    index = 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if len(record) < 4:
             continue
-        if ignore is not None and line.startswith("?? "):
-            listed = line[3:].strip().strip('"')
-            if (REPO_ROOT / listed).resolve() == ignore.resolve():
-                continue
-        dirty.append(line)
-    return dirty
+        xy, path = record[:2], record[3:]
+        if xy[0] in "RC" and index < len(records):
+            index += 1  # the following field is the rename's source path
+        if (
+            ignore is not None
+            and xy == "??"
+            and (REPO_ROOT / path).resolve() == ignore.resolve()
+        ):
+            continue
+        entries.append(f"{xy} {path}")
+    return entries
 
 
-def require_clean_main(ignore: Path | None = None) -> None:
+def require_clean_main(ignore: Path | None = None, allow_untracked: bool = False) -> None:
     """Both phases start from an up-to-date main with nothing uncommitted.
 
     `ignore` is a preface file the release is about to commit: the user writes
     it into the checkout and points --preface-file at it, so it shows up as an
-    untracked file and must not count as a dirty tree."""
+    untracked file and must not count as a dirty tree. `allow_untracked` is for
+    tagging, where untracked files cannot enter the tag at all — it lets the
+    preface stay in the checkout after the documented release-bump flow."""
     branch = current_branch()
     if branch != MAIN_BRANCH:
         raise ReleaseError(f"on branch {branch} — releases start from {MAIN_BRANCH}")
 
-    if dirty_entries(git("status", "--porcelain"), ignore):
+    if allow_untracked:
+        status = git("status", "--porcelain", "-z", "--untracked-files=no")
+        dirty = dirty_entries(status)
+    else:
+        status = git("status", "--porcelain", "-z", "-uall")
+        dirty = dirty_entries(status, ignore)
+    if dirty:
         raise ReleaseError("working tree is dirty — commit or stash first")
 
     git("fetch", "origin", MAIN_BRANCH)
@@ -301,7 +321,15 @@ def read_preface_file(path: str | None) -> str | None:
     preface_path = Path(path).expanduser()
     if not preface_path.is_file():
         raise ReleaseError(f"preface file {path} does not exist")
-    return preface_path.read_text(encoding="utf-8")
+    try:
+        text = preface_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as error:
+        raise ReleaseError(f"cannot read preface file {path}: {error}") from error
+    if not text.strip():
+        raise ReleaseError(
+            f"preface file {path} is empty — omit --preface-file to release without one"
+        )
+    return text
 
 
 def write_preface(preface: str | None) -> bool:
@@ -381,7 +409,7 @@ def cmd_bump(args: argparse.Namespace) -> int:
 
     open_bump_pr(new, tag, preface)
     print(f"\nNext: merge the PR, then `git checkout main && git pull && make release-publish`.")
-    if not args.preface_file:
+    if not preface:
         print("No preface: pass --preface-file <file.md> to put one at the top of the notes.")
     return 0
 
@@ -445,7 +473,7 @@ def cmd_release(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_publish(args: argparse.Namespace) -> int:
-    require_clean_main()
+    require_clean_main(allow_untracked=True)
     return tag_and_push(read_version(PYPROJECT.read_text()), assume_yes=args.yes)
 
 

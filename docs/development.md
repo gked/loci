@@ -298,7 +298,8 @@ the release (`make release BUMP=minor PREFACE=notes.md`, or
 `--preface-file notes.md` to `scripts/release.py`); the bump commits it as
 `RELEASE_PREFACE.md` and the workflow prints it at the top of the notes, above
 the upgrade section and the PR list. Without one no preface appears, and the
-bump removes the previous release's file so it cannot linger.
+bump removes the previous release's file so it cannot linger; an empty preface
+file is refused rather than silently dropping the preface.
 
 `release_notes.py` diffs the release against the previous tag and opens the
 notes with anything the user has to know about:
