@@ -680,7 +680,12 @@ def propose_save(
     and wait for the message that follows the click.
 
     Returns {review: "shown" | "unsupported", message, draft, relations,
-    duplicate, similar, errors, warnings, tag_warnings?, review_token?}. `message` says what to do next.
+    duplicate, similar, errors, warnings, tag_warnings?, review_token?, policy_note?}.
+    `policy_note` is present only when the draft has no `errors` and the type saves
+    automatically under the user's policy (`behavior.yaml`) with review not forced by
+    `review_before_save`: no policy-driven review was required. An additions rule that
+    demands review contradicts that policy — when such a rule is why propose_save was
+    called, say so in one line. `message` says what to do next.
     `errors` are problems to fix before saving (everything write_vault would
     refuse, plus a blank title); `duplicate` is the existing node it would
     collide with on an identical source_url; `similar` lists nodes whose title
@@ -696,6 +701,18 @@ def propose_save(
         type=type, title=title, body=body, tags=tags, domains=domains, summary=summary,
         author=author, relations=relations, references=references, extra_fields=extra_fields,
     )
+    subtype = (extra_fields or {}).get("subtype")
+    if not isinstance(subtype, str) or not subtype:
+        subtype = None
+    if not out["errors"] and not review_gate.type_requires_review(type, subtype):
+        label = f"{type} ({subtype})" if subtype else type
+        out["policy_note"] = (
+            f"{label} is automatic in the user's save policy (behavior.yaml), so a "
+            "policy-driven review was not required; a preview the user asked for is "
+            "still valid. If you called propose_save because a rule in the vault's "
+            "skill additions required review, that rule contradicts the policy — tell "
+            "the user in one line; otherwise say nothing about it."
+        )
     meta = None
     if _client_supports_apps(ctx):
         # The card's permission to save rides in `_meta`, which a host gives to the view and does
