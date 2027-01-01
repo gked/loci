@@ -80,9 +80,9 @@ def _read_stamps() -> dict:
 
 def _write_stamps(data: dict) -> None:
     """Atomic replace through a unique temp file (fs_retry retries a transient
-    Windows lock). No lock: two processes writing at once can still lose one
-    update, and the cost is only a repeated or missed staleness note — never
-    user content."""
+    Windows lock); the temp file is always cleaned up. No lock: two processes
+    writing at once can still lose one update, and the cost is only a repeated
+    or missed staleness note — never user content."""
     path = stamps_path()
     tmp = None
     try:
@@ -91,15 +91,19 @@ def _write_stamps(data: dict) -> None:
             prefix=f"{path.name}.", suffix=".tmp", dir=str(path.parent)
         )
         tmp = Path(tmp_name)
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(data, f, ensure_ascii=False)
-        fs_retry.replace(tmp, path)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(data, f, ensure_ascii=False)
+            fs_retry.replace(tmp, path)
+            tmp = None
+        finally:
+            if tmp is not None:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
     except (OSError, ValueError):  # pragma: no cover — read-only config dir / full disk
-        if tmp is not None:
-            try:
-                tmp.unlink(missing_ok=True)
-            except OSError:
-                pass
+        pass
 
 
 def _packaged_body(skill: str, language: str | None = None) -> str:
@@ -123,16 +127,22 @@ def procedure_digest(skill: str, language: str | None = None) -> str:
 
 
 def procedure_sections(skill: str, language: str | None = None) -> list[str]:
-    """The packaged procedure's headings for `language`, in order — enough to name
-    what changed. Lines inside fenced code blocks are skipped."""
+    """The packaged procedure's ATX headings (`#` to `######` + space) for
+    `language`, in order — enough to name what changed. Lines inside ``` or ~~~
+    code fences are skipped."""
     sections = []
-    in_fence = False
+    fence = None
     for line in _packaged_body(skill, language).splitlines():
         stripped = line.strip()
-        if stripped.startswith("```"):
-            in_fence = not in_fence
+        if fence is None:
+            opening = re.match(r"(`{3,}|~{3,})", stripped)
+            if opening:
+                fence = opening.group(1)
+                continue
+        elif stripped.startswith(fence):
+            fence = None
             continue
-        if not in_fence and stripped.startswith("#"):
+        if fence is None and re.match(r"#{1,6}\s", stripped):
             sections.append(stripped)
     return sections
 
@@ -191,6 +201,25 @@ def record_stamp(skill: str, vault_root=None) -> None:
     _write_stamps(data)
 
 
+# Staleness notes, one per language that ships a template; anything without one
+# falls back to English.
+_STALE_TEMPLATES = {
+    "en": (
+        "Note: the packaged `{skill}` procedure changed since these additions were "
+        "written{detail}. Skim the additions for rules the new procedure supersedes.",
+        "added: ",
+        "removed: ",
+    ),
+    "ru-RU": (
+        "Примечание: поставляемая процедура `{skill}` изменилась с тех пор, как "
+        "были написаны эти дополнения{detail}. Просмотрите дополнения — не устарели "
+        "ли какие-то правила.",
+        "добавлены: ",
+        "удалены: ",
+    ),
+}
+
+
 def _stale_notice(skill: str, language: str | None, vault_root=None) -> str | None:
     """A line for read_skill when the served procedure changed since the overlay
     was written. Said once per changed procedure (notified_sha), not every read.
@@ -227,33 +256,14 @@ def _stale_notice(skill: str, language: str | None, vault_root=None) -> str | No
     new_sections = procedure_sections(skill, lang)
     added = [s for s in new_sections if s not in old_sections]
     removed = [s for s in old_sections if s not in new_sections]
-    if language == "ru-RU":
-        detail = ""
-        if added or removed:
-            bits = []
-            if added:
-                bits.append(f"добавлены: {', '.join(added)}")
-            if removed:
-                bits.append(f"удалены: {', '.join(removed)}")
-            detail = f" ({'; '.join(bits)})"
-        notice = (
-            f"Примечание: поставляемая процедура `{skill}` изменилась с тех пор, как "
-            f"были написаны эти дополнения{detail}. Просмотрите дополнения — не устарели "
-            "ли какие-то правила."
-        )
-    else:
-        detail = ""
-        if added or removed:
-            bits = []
-            if added:
-                bits.append(f"added: {', '.join(added)}")
-            if removed:
-                bits.append(f"removed: {', '.join(removed)}")
-            detail = f" ({'; '.join(bits)})"
-        notice = (
-            f"Note: the packaged `{skill}` procedure changed since these additions were "
-            f"written{detail}. Skim the additions for rules the new procedure supersedes."
-        )
+    template, add_label, remove_label = _STALE_TEMPLATES.get(tag, _STALE_TEMPLATES[DEFAULT_LANGUAGE])
+    bits = []
+    if added:
+        bits.append(add_label + ", ".join(added))
+    if removed:
+        bits.append(remove_label + ", ".join(removed))
+    detail = f" ({'; '.join(bits)})" if bits else ""
+    notice = template.format(skill=skill, detail=detail)
     record["notified_sha"] = new_sha
     records[key] = record
     _write_stamps(records)

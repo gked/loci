@@ -461,6 +461,16 @@ def test_procedure_sections_skips_headings_inside_code_fences(monkeypatch):
     assert skill_assembly.procedure_sections("loci-save") == ["## A", "## B"]
 
 
+def test_procedure_sections_ignores_non_headings_and_tilde_fences(monkeypatch):
+    monkeypatch.setattr(
+        skill_assembly,
+        "_packaged_body",
+        lambda skill, language=None: "# A\n#1 not a heading\n~~~sh\n# inside tilde\n~~~\n## B\n",
+    )
+
+    assert skill_assembly.procedure_sections("loci-save") == ["# A", "## B"]
+
+
 # ---------------------------------------------------------------------------
 # The seeds
 # ---------------------------------------------------------------------------
