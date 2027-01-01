@@ -292,6 +292,14 @@ make wheel          # dist/*.whl, with app/ compiled into src/loci/static/
 
 #### What the notes call out
 
+A release can carry a short **preface** — a couple of sentences on what it is
+about, in any language. Write it to a Markdown file and pass it when cutting
+the release (`make release BUMP=minor PREFACE=notes.md`, or
+`--preface-file notes.md` to `scripts/release.py`); the bump commits it as
+`RELEASE_PREFACE.md` and the workflow prints it at the top of the notes, above
+the upgrade section and the PR list. Without one no preface appears, and the
+bump removes the previous release's file so it cannot linger.
+
 `release_notes.py` diffs the release against the previous tag and opens the
 notes with anything the user has to know about:
 

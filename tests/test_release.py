@@ -220,6 +220,17 @@ def test_a_procedure_edit_alone_is_not_an_upgrade_step():
     assert release_notes.parse_skill_frontmatter("no frontmatter\n") is None
 
 
+def test_a_preface_is_trimmed_and_followed_by_a_blank_line():
+    assert release_notes.preface_block("\n  This release does things.  \n") == (
+        "This release does things.\n\n"
+    )
+
+
+def test_no_preface_prints_nothing_not_a_boilerplate_one():
+    assert release_notes.preface_block(None) == ""
+    assert release_notes.preface_block("   \n") == ""
+
+
 # ---------------------------------------------------------------------------
 # Opening the bump PR
 # ---------------------------------------------------------------------------
@@ -260,6 +271,7 @@ def fake_repo(tmp_path, monkeypatch):
 
     monkeypatch.setattr(release, "PYPROJECT", recorder.pyproject)
     monkeypatch.setattr(release, "UV_LOCK", recorder.lock)
+    monkeypatch.setattr(release, "RELEASE_PREFACE", tmp_path / "RELEASE_PREFACE.md")
     monkeypatch.setattr(release, "require_clean_main", lambda: None)
     monkeypatch.setattr(release, "last_tag", lambda: "v0.4.1")
     monkeypatch.setattr(release, "changes_since", lambda tag: ["fix: a thing"])
@@ -337,6 +349,37 @@ def test_the_bump_locks_and_commits_both_files(fake_repo):
     assert len(added) == 1
     assert str(fake_repo.pyproject) in added[0]
     assert str(fake_repo.lock) in added[0]
+
+
+def test_a_preface_file_lands_in_the_bump_commit(fake_repo, tmp_path):
+    preface = tmp_path / "preface.md"
+    preface.write_text("\nThis release is about skill additions.\n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 0
+
+    assert release.RELEASE_PREFACE.read_text(encoding="utf-8") == (
+        "This release is about skill additions.\n"
+    )
+    added = [args for args in fake_repo.git if args[0] == "add"]
+    assert str(release.RELEASE_PREFACE) in added[0]
+
+
+def test_a_bump_without_a_preface_removes_the_previous_one(fake_repo):
+    release.RELEASE_PREFACE.write_text("old preface\n", encoding="utf-8")
+
+    assert release.main(["bump", "patch", "--yes"]) == 0
+
+    assert not release.RELEASE_PREFACE.exists()
+    assert ("add", "-A", "--", str(release.RELEASE_PREFACE)) in fake_repo.git
+
+
+def test_a_missing_preface_file_stops_before_the_branch(fake_repo, tmp_path):
+    assert release.main(
+        ["bump", "patch", "--yes", "--preface-file", str(tmp_path / "nope.md")]
+    ) == 1
+
+    assert not [args for args in fake_repo.git if args[:1] == ("switch",)]
+    assert not release.RELEASE_PREFACE.exists()
 
 
 def test_a_failing_uv_lock_stops_the_release(fake_repo, monkeypatch, capsys):
@@ -488,6 +531,17 @@ def test_snapshot_of_history_composes_the_real_section(history):
     assert "meta version 9 → 10" in section
     assert "`loci-save`" in section
     assert "Run `loci skills`" in section
+
+
+def test_read_preface_reads_the_file_from_the_release_commit(history):
+    assert release_notes.read_preface("v0.1.0") == ""
+
+    (history / "RELEASE_PREFACE.md").write_text("\nWhat this release is about.\n")
+    _git(history, "add", "RELEASE_PREFACE.md")
+    _git(history, "commit", "-qm", "preface")
+
+    assert release_notes.read_preface("HEAD") == "What this release is about.\n\n"
+    assert release_notes.main(["v0.1.0", "HEAD"]) == 0
 
 
 def test_empty_previous_ref_is_the_first_release(history):
