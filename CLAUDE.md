@@ -136,13 +136,21 @@ overlay wins where it disagrees with the procedure, except under headings
 marked 🔒 (which hold regardless of it); the user's save policy
 (`vault/skills/behavior.yaml` plus any `review_before_save` force, as
 `read_meta("behavior")` reports it — `behavior_rules.py` and `review_gate.py`)
-outranks the overlay as well.
+outranks the overlay as well. A leading frontmatter block whose single key is
+`overrides` (a list of `automatic_saving`, `ask_first`, `review_before_save`) is
+metadata, not prose: `read_skill` strips it and adds a generated bullet above the
+additions when the effective policy lacks the declared stance (judged at the top
+level), and `write_skill` keeps it across a replace and merges it on append.
 
 Consequences for a change to a skill:
 
 - **No versions.** There is no `skill_version`, no version check, and nothing
   to bump. The server reads the file on every call, so a procedure edit is
-  live on every install as soon as the package is.
+  live on every install as soon as the package is. The state sidecar
+  `skill-stamps.json` (next to `config.yml`) stores a per-skill, per-language,
+  per-vault stamp (sha, headings, `loci_version`) written by `write_skill` and
+  acknowledged by `read_skill`; it is informational only — serving is never
+  gated on it, and a hand edit to the overlay keeps the last write's stamp.
 - **Only the frontmatter reaches the stub.** Keep it to `name` and
   `description`; a change there is what makes `loci skills` have work to do,
   and `release_notes.py` reports it.

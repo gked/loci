@@ -256,6 +256,294 @@ def test_write_skill_unknown_skill_raises_and_writes_nothing(tmp_vault):
 
 
 # ---------------------------------------------------------------------------
+# Additions staleness: which procedure an overlay was written against
+# ---------------------------------------------------------------------------
+
+def _key(vault, tag="en"):
+    return f"loci-save|{tag}|{skill_assembly._vault_id(vault)}"
+
+
+def _stamps():
+    import json
+
+    return json.loads(skill_assembly.stamps_path().read_text(encoding="utf-8"))
+
+
+def _age(key, sections, sha="f" * 64):
+    import json
+
+    data = _stamps()
+    data[key].update(procedure_sha=sha, sections=list(sections))
+    skill_assembly.stamps_path().write_text(json.dumps(data), encoding="utf-8")
+
+
+def _note(out):
+    return next(
+        line for line in out.splitlines()
+        if line.startswith("- Note: the packaged `loci-save`")
+    )
+
+
+def test_write_skill_stamps_every_shipped_language(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+
+    stamps = _stamps()
+    assert stamps[_key(tmp_vault)]["procedure_sha"] == skill_assembly.procedure_digest("loci-save")
+    assert stamps[_key(tmp_vault)]["sections"] == skill_assembly.procedure_sections("loci-save")
+    assert stamps[_key(tmp_vault)]["loci_version"]
+    assert stamps[_key(tmp_vault, "ru-RU")]["procedure_sha"] == skill_assembly.procedure_digest(
+        "loci-save", "ru-RU"
+    )
+    assert stamps[_key(tmp_vault, "ru-RU")]["sections"] == skill_assembly.procedure_sections(
+        "loci-save", "ru-RU"
+    )
+
+
+def test_an_unchanged_procedure_shows_no_staleness_line(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" not in out
+
+
+def test_a_changed_procedure_is_noted_once_with_added_and_removed_headings(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    added, unchanged = current[1], current[0]
+    _age(_key(tmp_vault), [s for s in current if s != added] + ["## Only An Old Section"])
+
+    first = api.read_skill("loci-save")
+    note = _note(first)
+    assert f"added: {added}" in note
+    assert "removed: ## Only An Old Section" in note
+    assert unchanged not in note
+
+    assert "procedure changed since these additions were written" not in api.read_skill("loci-save")
+
+
+def test_a_second_changed_procedure_notifies_again(tmp_vault, isolated_config, monkeypatch):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    _age(_key(tmp_vault), current, sha="f" * 64)
+
+    monkeypatch.setattr(skill_assembly, "procedure_digest", lambda skill, language=None: "a" * 64)
+    assert _note(api.read_skill("loci-save"))
+
+    monkeypatch.setattr(skill_assembly, "procedure_digest", lambda skill, language=None: "b" * 64)
+    assert _note(api.read_skill("loci-save"))
+
+
+def test_write_skill_rearms_the_notice_after_it_was_shown(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    _age(_key(tmp_vault), current, sha="f" * 64)
+    assert _note(api.read_skill("loci-save"))
+
+    api.write_skill("- rule two\n", "loci-save")
+    _age(_key(tmp_vault), current, sha="d" * 64)
+    assert _note(api.read_skill("loci-save"))
+
+
+def test_a_corrupt_stamp_file_is_ignored(tmp_vault, isolated_config):
+    skill_assembly.stamps_path().write_text("{ not json", encoding="utf-8")
+
+    assert "procedure changed" not in api.read_skill("loci-save")
+
+    api.write_skill("- rule one\n", "loci-save")
+    assert _key(tmp_vault) in _stamps()
+
+
+def test_a_stamp_from_a_newer_loci_is_silent(tmp_vault, isolated_config):
+    import json
+
+    api.write_skill("- rule one\n", "loci-save")
+    data = _stamps()
+    data[_key(tmp_vault)].update(procedure_sha="f" * 64, loci_version="99.0.0")
+    skill_assembly.stamps_path().write_text(json.dumps(data), encoding="utf-8")
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" not in out
+
+
+def test_an_overlay_written_before_stamps_existed_is_left_alone(tmp_vault, isolated_config):
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
+    _overlay(tmp_vault).write_text("- written by hand\n", encoding="utf-8", newline="\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" not in out
+
+
+def test_a_seed_fallback_shows_no_staleness_note(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    _age(_key(tmp_vault), [], sha="f" * 64)
+    _overlay(tmp_vault).unlink()
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" not in out
+
+
+def test_the_russian_notice_names_russian_headings(tmp_vault, isolated_config, monkeypatch):
+    api.write_skill("- rule one\n", "loci-save")
+    ru = skill_assembly.procedure_sections("loci-save", "ru-RU")
+    added = ru[1]
+    _age(_key(tmp_vault, "ru-RU"), [s for s in ru if s != added] + ["## Старый раздел"])
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+
+    out = api.read_skill("loci-save")
+
+    note = next(
+        line for line in out.splitlines()
+        if line.startswith("- Примечание: поставляемая процедура `loci-save` изменилась")
+    )
+    assert f"добавлены: {added}" in note
+    assert "удалены: ## Старый раздел" in note
+
+
+def test_an_english_only_change_says_nothing_in_russian(tmp_vault, isolated_config, monkeypatch):
+    api.write_skill("- rule one\n", "loci-save")
+    _age(_key(tmp_vault), [], sha="f" * 64)
+
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+    assert "изменилась" not in api.read_skill("loci-save")
+
+    monkeypatch.delenv("LOCI_LANGUAGE")
+    assert _note(api.read_skill("loci-save"))
+
+
+def test_version_newer_ignores_prerelease_and_local_suffixes():
+    assert skill_assembly._version_newer("0.12.0", "0.11.1")
+    assert not skill_assembly._version_newer("0.11.0rc1", "0.11.0")
+    assert not skill_assembly._version_newer("0.11.0+local", "0.11.0")
+    assert not skill_assembly._version_newer("dev", "0.11.0")
+    assert not skill_assembly._version_newer("0.11.0", "0.11")
+    assert not skill_assembly._version_newer("0.11", "0.11.0")
+    assert not skill_assembly._version_newer("9" * 4301, "0.11.0")
+
+
+def test_a_wrong_shaped_stamp_does_not_crash_or_suppress_the_notice(tmp_vault, isolated_config):
+    import json
+
+    api.write_skill("- rule one\n", "loci-save")
+    data = _stamps()
+    data[_key(tmp_vault)].update(procedure_sha="f" * 64, sections=[1, 2])
+    data[_key(tmp_vault)].pop("notified_sha", None)
+    skill_assembly.stamps_path().write_text(json.dumps(data), encoding="utf-8")
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" in out
+
+
+def test_stamps_are_scoped_to_the_vault(tmp_vault, isolated_config, tmp_path, monkeypatch):
+    api.write_skill("- rule one\n", "loci-save")
+    _age(_key(tmp_vault), [], sha="f" * 64)
+    other = tmp_path / "other-vault"
+    (other / "skills").mkdir(parents=True)
+    (other / "skills" / "loci-save.md").write_text("- hand written\n", encoding="utf-8", newline="\n")
+    (other / "skills" / "behavior.yaml").write_text("automatic_saving: true\n", encoding="utf-8", newline="\n")
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(other))
+
+    out = api.read_skill("loci-save")
+    assert "procedure changed since these additions were written" not in out
+
+    monkeypatch.setenv("LOCI_VAULT_ROOT", str(tmp_vault))
+    assert _note(api.read_skill("loci-save"))
+
+
+def test_the_staleness_note_sits_above_the_additions_heading(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    _age(_key(tmp_vault), current, sha="f" * 64)
+
+    out = api.read_skill("loci-save")
+
+    assert out.index("Generated by Loci") < out.index("- Note:") < out.index("# Your additions")
+
+
+def test_an_append_does_not_drop_a_pending_notice(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    _age(_key(tmp_vault), [s for s in current if s != current[1]] + ["## Old section"])
+
+    api.write_skill("- appended rule\n", "loci-save", append=True)
+
+    assert _note(api.read_skill("loci-save"))
+
+
+def test_an_append_after_the_notice_moves_the_baseline(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    current = skill_assembly.procedure_sections("loci-save")
+    _age(_key(tmp_vault), current, sha="f" * 64)
+    assert _note(api.read_skill("loci-save"))
+
+    api.write_skill("- appended rule\n", "loci-save", append=True)
+
+    record = _stamps()[_key(tmp_vault)]
+    assert record["procedure_sha"] == skill_assembly.procedure_digest("loci-save")
+    assert "notified_sha" not in record
+
+
+def test_an_unreadable_stamp_file_is_not_overwritten(tmp_vault, isolated_config, monkeypatch):
+    import builtins
+
+    api.write_skill("- one\n", "loci-save")
+    before = skill_assembly.stamps_path().read_text(encoding="utf-8")
+    real_open = builtins.open
+
+    def locked(file, *args, **kwargs):
+        if str(file).endswith("skill-stamps.json"):
+            raise PermissionError("held by another process")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", locked)
+
+    api.write_skill("- two\n", "loci-save")
+    out = api.read_skill("loci-save")
+
+    assert skill_assembly.stamps_path().read_text(encoding="utf-8") == before
+    assert "- two" in _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert "procedure changed" not in out
+
+
+def test_a_stamp_failure_does_not_fail_write_skill_or_leave_a_temp_file(
+    tmp_vault, isolated_config, monkeypatch
+):
+    from loci.tools import fs_retry
+
+    def locked(src, dst):
+        raise OSError("locked by another process")
+
+    monkeypatch.setattr(fs_retry, "replace", locked)
+
+    api.write_skill("- rule one\n", "loci-save")
+
+    assert "- rule one" in _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert not list(skill_assembly.stamps_path().parent.glob("skill-stamps.json.*.tmp"))
+
+
+def test_procedure_sections_skips_headings_inside_code_fences(monkeypatch):
+    monkeypatch.setattr(
+        skill_assembly,
+        "_packaged_body",
+        lambda skill, language=None: "## A\n```sh\n# a comment\n```\n## B\n",
+    )
+
+    assert skill_assembly.procedure_sections("loci-save") == ["## A", "## B"]
+
+
+def test_procedure_sections_ignores_non_headings_and_tilde_fences(monkeypatch):
+    monkeypatch.setattr(
+        skill_assembly,
+        "_packaged_body",
+        lambda skill, language=None: "# A\n#1 not a heading\n~~~sh\n# inside tilde\n~~~\n## B\n",
+    )
+
+    assert skill_assembly.procedure_sections("loci-save") == ["# A", "## B"]
+
 # Declared overrides in the overlay frontmatter
 # ---------------------------------------------------------------------------
 
