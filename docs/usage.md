@@ -241,11 +241,22 @@ overrides: [review_before_save]
 ---
 ```
 
-The knobs are `automatic_saving`, `ask_first` and `review_before_save`. On
-every `read_skill` each declared override is checked against the current
-policy; when the policy does not do what the declaration means, a line above
-the additions tells the agent to say so in one line. An unknown name is
-ignored, and `write_skill` warns about it.
+Declaring a knob asserts the stance the file's rules rest on; a line above the
+additions appears when the effective save policy (judged globally) lacks it:
+
+| knob | the declaration asserts | flagged when |
+|---|---|---|
+| `review_before_save` | every save is reviewed before it is written | review is not forced (`review_before_save` off) |
+| `automatic_saving` | saves go straight through without review | `automatic_saving` is off, or `review_before_save` is forced |
+| `ask_first` | some type asks before saving | `ask_first` is empty and review is not forced |
+
+A known declaration that agrees with the policy shows nothing; only the
+leading block counts, and a file that starts with something else (another
+key, malformed YAML) is shown exactly as written. Replacing the additions
+without a frontmatter block keeps the declaration the file already has;
+`overrides: []` clears it, and an appended addition that carries its own
+`overrides:` block joins the top one. Unknown or malformed names are ignored
+on read, and the MCP `write_skill` tool's returned text carries a warning.
 
 What goes where:
 

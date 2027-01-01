@@ -228,6 +228,19 @@ def test_write_skill_is_quiet_for_a_known_override_knob(tmp_vault):
     assert "Warning" not in result
 
 
+def test_write_skill_warns_about_an_unknown_knob_already_in_the_file_on_append(tmp_vault):
+    write_skill("---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+    result = write_skill("- another rule\n", append=True)
+
+    assert "unknown override knob(s): not_a_knob" in result
+
+
+def test_write_skill_warns_about_a_scalar_overrides_value(tmp_vault):
+    result = write_skill("---\noverrides: not_a_knob\n---\n\n- a rule\n")
+
+    assert "`overrides` must be a list of knob names" in result
+
+
 # ---------------------------------------------------------------------------
 # _make_auth_app
 # ---------------------------------------------------------------------------

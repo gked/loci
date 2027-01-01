@@ -4222,7 +4222,9 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     `overrides: [review_before_save]` — knobs: automatic_saving, ask_first,
     review_before_save. read_skill compares each declared override with the
     current save policy and states a disagreement above the additions; an
-    unknown name is ignored and reported by the write_skill tool.
+    unknown or malformed name is ignored and reported by the write_skill tool.
+    Replacing the file without a frontmatter block keeps the declaration it
+    already has; `overrides: []` clears it, and appending a block joins the top.
     """
     _before_write(skill_assembly.overlay_path(_vault_root(), skill))
     p = skill_assembly.write_overlay(_vault_root(), skill, content, append=append)

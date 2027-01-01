@@ -2051,20 +2051,25 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
     (the tail of read_skill) before rewriting them. The packaged procedure is
     not writable: it ships inside Loci and is replaced on upgrade, while the
     additions live in the vault and survive one. Nothing to reinstall — the
-    next read_skill call returns the change. An unknown override knob still
-    writes the file; the returned path is followed by a warning naming it.
+    next read_skill call returns the change. Replacing without a frontmatter
+    block keeps the file's existing `overrides:` declaration; an unknown or
+    malformed override still writes the file and is reported in the result.
     """
     try:
         path = vault.write_skill(content, skill, append=append)
     except (FileNotFoundError, HistoryError) as e:
         return str(e)
-    _, unknown, _ = skill_assembly.split_overlay(content)
-    if not unknown:
+    try:
+        with open(path, encoding="utf-8") as f:
+            written = f.read()
+    except OSError:
+        written = content
+    warnings = skill_assembly.override_warnings(written)
+    if not warnings:
         return path
     return (
-        f"{path}\n\nWarning: unknown override knob(s): {', '.join(unknown)} "
-        f"(known: {', '.join(skill_assembly.OVERRIDE_KNOBS)}). The file was written; "
-        "unknown names are ignored."
+        f"{path}\n\nWarning: {'; '.join(warnings)}. The file was written; an "
+        "unknown or malformed override is ignored on read."
     )
 
 
