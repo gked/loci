@@ -425,6 +425,24 @@ def test_clearing_overrides_with_a_leading_blank_line_still_clears(tmp_vault):
     assert "declares an override" not in api.read_skill("loci-save")
 
 
+def test_an_appended_overrides_block_keeps_the_existing_body_as_written(tmp_vault):
+    api.write_skill("---\noverrides: [review_before_save]\n---\n\n- one\n", "loci-save")
+    api.write_skill("---\noverrides: [ask_first]\n---\n\n- two\n", "loci-save", append=True)
+
+    assert _overlay(tmp_vault).read_text(encoding="utf-8") == (
+        "---\noverrides: [review_before_save, ask_first]\n---\n\n- one\n\n- two\n"
+    )
+
+
+def test_an_overrides_only_append_adds_no_blank_tail(tmp_vault):
+    api.write_skill("- one\n", "loci-save")
+    api.write_skill("---\noverrides: [ask_first]\n---\n", "loci-save", append=True)
+
+    assert _overlay(tmp_vault).read_text(encoding="utf-8") == (
+        "---\noverrides: [ask_first]\n---\n- one\n"
+    )
+
+
 def test_clearing_overrides_with_a_leading_crlf_still_clears(tmp_vault):
     api.write_skill(OVERRIDE_FM, "loci-save")
     api.write_skill("\r\n---\r\noverrides: []\r\n---\r\n\r\n- rule\r\n", "loci-save")

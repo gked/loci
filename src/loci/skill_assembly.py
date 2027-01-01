@@ -472,7 +472,7 @@ def _appended_overlay(existing: str, addition: str) -> str:
         return existing + "\n" + addition
     ex_fm, ex_body = split_frontmatter(existing)
     ex_names = _override_list(ex_fm) if ex_fm else None
-    body_tail = (ex_body if ex_names is not None else existing).lstrip("\n")
+    body_tail = ex_body if ex_names is not None else existing
     if body_tail and not body_tail.endswith("\n"):
         body_tail += "\n"
     merged = list(ex_names or [])
@@ -483,7 +483,8 @@ def _appended_overlay(existing: str, addition: str) -> str:
             if name not in merged:
                 merged.append(name)
     head = _overrides_frontmatter(merged) if merged else ""
-    return head + body_tail + "\n" + add_body.lstrip("\n")
+    tail = add_body.lstrip("\n")
+    return head + body_tail + ("\n" + tail if tail else "")
 
 
 def _kept_overrides(vault_root: Path, skill: str, content: str) -> str:
