@@ -2069,7 +2069,8 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
         return path
     return (
         f"{path}\n\nWarning: {'; '.join(warnings)}. The file was written; an "
-        "unknown or malformed override is ignored on read."
+        "unknown name is ignored on read, and a malformed overrides block is "
+        "shown as written."
     )
 
 

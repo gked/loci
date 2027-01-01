@@ -487,6 +487,17 @@ def test_override_warnings_ignores_prose_that_mentions_overrides():
     assert skill_assembly.override_warnings("---\noverrides are fine\n---\n\n- r\n") == []
 
 
+def test_override_warnings_detects_quoted_or_indented_overrides_keys():
+    assert skill_assembly.override_warnings('---\n"overrides": [unclosed\n---\n\n- r\n')
+    assert skill_assembly.override_warnings("---\n  overrides: [unclosed\n---\n\n- r\n")
+
+
+def test_packaged_ask_first_is_the_packaged_default():
+    from loci.tools import behavior_rules
+
+    assert behavior_rules.packaged_ask_first() == ["project"]
+
+
 def test_crlf_override_frontmatter_is_recognized(tmp_vault):
     _overlay(tmp_vault).parent.mkdir(exist_ok=True)
     _overlay(tmp_vault).write_bytes(

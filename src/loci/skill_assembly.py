@@ -70,11 +70,25 @@ def _frontmatter_data(frontmatter: str):
         return None
 
 
+_OVERRIDES_KEY = re.compile(r"^\s*['\"]?overrides['\"]?\s*:", re.MULTILINE)
+
+
+def _wants_overrides(frontmatter: str) -> bool:
+    """True when a frontmatter block looks like an overrides declaration, valid
+    or not — so a malformed one is reported instead of silently replaced."""
+    if not frontmatter:
+        return False
+    data = _frontmatter_data(frontmatter)
+    if isinstance(data, dict) and "overrides" in data:
+        return True
+    return data is None and bool(_OVERRIDES_KEY.search(frontmatter))
+
+
 def _override_list(frontmatter: str) -> list[str] | None:
     """The overrides list in a frontmatter block, deduplicated, or None when the
     block is not a pure overrides declaration (another key beside `overrides`,
-    no `overrides` key, not a list, malformed YAML). Only string names count;
-    anything else is dropped."""
+    no `overrides` key, not a list, malformed YAML). Non-string entries are kept
+    as `repr(name)` so they are reported as unknown knobs rather than dropped."""
     data = _frontmatter_data(frontmatter)
     if not isinstance(data, dict) or set(data) != {"overrides"}:
         return None
@@ -125,7 +139,10 @@ def _knob_missing(knob: str, policy: dict, review_forced: bool) -> bool:
     if isinstance(asked, list):
         asks_list = bool(asked)
     else:
-        asks_list = True  # a hand-edited non-list falls back to the packaged default
+        from loci.tools import behavior_rules
+
+        # the same fallback save_is_automatic uses for a hand-edited non-list
+        asks_list = bool(behavior_rules.packaged_ask_first())
     if knob == "review_before_save":
         return not (review_forced or not automatic)
     if knob == "automatic_saving":
@@ -185,7 +202,7 @@ def override_warnings(text: str) -> list[str]:
         data = None
         yaml_failed = True
     if not isinstance(data, dict):
-        if yaml_failed and re.search(r"^overrides\s*:", frontmatter, re.MULTILINE):
+        if yaml_failed and _OVERRIDES_KEY.search(frontmatter):
             return ["the `overrides` frontmatter could not be read (malformed YAML)"]
         return []
     if set(data) != {"overrides"}:
@@ -448,6 +465,6 @@ def _kept_overrides(vault_root: Path, skill: str, content: str) -> str:
     if content.startswith("\ufeff"):
         content = content[1:]
     new_fm, _ = split_frontmatter(content)
-    if new_fm and _override_list(new_fm) is not None:
-        return content  # the new content declares its own overrides
+    if new_fm and (_override_list(new_fm) is not None or _wants_overrides(new_fm)):
+        return content  # the new content declares (or attempts) overrides
     return _overrides_frontmatter(ex_names) + content

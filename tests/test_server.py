@@ -248,6 +248,16 @@ def test_write_skill_warns_about_malformed_overrides_yaml(tmp_vault):
     assert (tmp_vault / "skills" / "loci-save.md").exists()
 
 
+def test_replacing_with_malformed_overrides_warns_and_keeps_it_leading(tmp_vault):
+    write_skill("---\noverrides: [review_before_save]\n---\n\n- a rule\n")
+
+    result = write_skill("---\noverrides: not_a_knob\n---\n\n- new rule\n")
+
+    assert "`overrides` must be a list of knob names" in result
+    text = (tmp_vault / "skills" / "loci-save.md").read_text(encoding="utf-8")
+    assert text.startswith("---\noverrides: not_a_knob\n---")
+
+
 # ---------------------------------------------------------------------------
 # _make_auth_app
 # ---------------------------------------------------------------------------
