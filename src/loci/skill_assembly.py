@@ -22,6 +22,7 @@ nothing has to be reinstalled.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -82,8 +83,9 @@ def _override_list(frontmatter: str) -> list[str] | None:
         return None
     names: list[str] = []
     for name in raw:
-        if isinstance(name, str) and name not in names:
-            names.append(name)
+        label = name if isinstance(name, str) else repr(name)
+        if label not in names:
+            names.append(label)
     return names
 
 
@@ -120,7 +122,10 @@ def _knob_missing(knob: str, policy: dict, review_forced: bool) -> bool:
     review_before_save and ask_first stances too."""
     automatic = _truthy(policy.get("automatic_saving", False))
     asked = policy.get("ask_first")
-    asks_list = isinstance(asked, list) and bool(asked)
+    if isinstance(asked, list):
+        asks_list = bool(asked)
+    else:
+        asks_list = True  # a hand-edited non-list falls back to the packaged default
     if knob == "review_before_save":
         return not (review_forced or not automatic)
     if knob == "automatic_saving":

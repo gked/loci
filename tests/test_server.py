@@ -241,6 +241,13 @@ def test_write_skill_warns_about_a_scalar_overrides_value(tmp_vault):
     assert "`overrides` must be a list of knob names" in result
 
 
+def test_write_skill_warns_about_malformed_overrides_yaml(tmp_vault):
+    result = write_skill("---\noverrides: [unclosed\n---\n\n- a rule\n")
+
+    assert "could not be read (malformed YAML)" in result
+    assert (tmp_vault / "skills" / "loci-save.md").exists()
+
+
 # ---------------------------------------------------------------------------
 # _make_auth_app
 # ---------------------------------------------------------------------------

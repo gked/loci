@@ -532,6 +532,25 @@ def test_appending_an_empty_overrides_list_clears_the_declaration(tmp_vault):
     assert "- Second rule" in text
 
 
+def test_a_non_string_knob_is_reported_and_does_not_clear_on_append(tmp_vault):
+    api.write_skill(OVERRIDE_FM, "loci-save")
+    api.write_skill("---\noverrides: [123]\n---\n\n- Second rule\n", "loci-save", append=True)
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert "review_before_save" in text
+    assert "123" in text
+    assert "Unknown override knob `123`" in api.read_skill("loci-save")
+
+
+def test_a_non_list_ask_first_keeps_the_ask_first_stance(tmp_vault):
+    (tmp_vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: true\nask_first: 5\n", encoding="utf-8", newline="\n"
+    )
+    _write_overlay(tmp_vault, "---\noverrides: [ask_first]\n---\n\n- a rule\n")
+
+    assert "declares an override of `ask_first`" not in api.read_skill("loci-save")
+
+
 # ---------------------------------------------------------------------------
 # The seeds
 # ---------------------------------------------------------------------------

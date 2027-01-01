@@ -246,9 +246,9 @@ additions appears when the effective save policy (judged globally) lacks it:
 
 | knob | the declaration asserts | flagged when |
 |---|---|---|
-| `review_before_save` | every save is reviewed before it is written | review is not forced (`review_before_save` off) |
+| `review_before_save` | every save is reviewed before it is written | `automatic_saving` is on and review is not forced |
 | `automatic_saving` | saves go straight through without review | `automatic_saving` is off, or `review_before_save` is forced |
-| `ask_first` | some type asks before saving | `ask_first` is empty and review is not forced |
+| `ask_first` | some type asks before saving | `automatic_saving` is on, `ask_first` is empty and review is not forced |
 
 A known declaration that agrees with the policy shows nothing; only the
 leading block counts, and a file that starts with something else (another
