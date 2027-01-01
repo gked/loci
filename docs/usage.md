@@ -231,6 +231,11 @@ context is a paragraph it has to hold in its head on every run. To see what is
 currently in force, ask the agent to read the skill — the additions are the last
 section of what `read_skill` returns.
 
+Loci remembers, in its own state folder beside `config.yml` rather than in the
+vault, which packaged procedure your additions were written against. When an
+upgrade changes that procedure, the next `read_skill` says so once — naming the
+sections that changed — so the rules can be checked against the new wording.
+
 What goes where:
 
 | You want to… | Put it in |

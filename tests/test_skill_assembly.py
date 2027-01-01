@@ -256,6 +256,81 @@ def test_write_skill_unknown_skill_raises_and_writes_nothing(tmp_vault):
 
 
 # ---------------------------------------------------------------------------
+# Additions staleness: which procedure an overlay was written against
+# ---------------------------------------------------------------------------
+
+def _stamps():
+    import json
+
+    return json.loads(skill_assembly.stamps_path().read_text(encoding="utf-8"))
+
+
+def _age_the_stamp(skill="loci-save", sections=("## Only An Old Section",)):
+    import json
+
+    data = _stamps()
+    data[skill].update(procedure_sha="f" * 64, sections=list(sections))
+    skill_assembly.stamps_path().write_text(json.dumps(data), encoding="utf-8")
+
+
+def test_write_skill_stamps_the_packaged_procedure(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+
+    stamp = _stamps()["loci-save"]
+    assert stamp["procedure_sha"] == skill_assembly.procedure_digest("loci-save")
+    assert stamp["sections"] == skill_assembly.procedure_sections("loci-save")
+    assert stamp["loci_version"]
+
+
+def test_an_unchanged_procedure_shows_no_staleness_line(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" not in out
+
+
+def test_a_changed_procedure_is_noted_once_with_the_changed_sections(tmp_vault, isolated_config):
+    api.write_skill("- rule one\n", "loci-save")
+    _age_the_stamp()
+
+    first = api.read_skill("loci-save")
+    note = next(
+        line for line in first.splitlines()
+        if line.startswith("- Note: the packaged `loci-save` procedure changed")
+    )
+    assert "changed sections:" in note
+    assert "Only An Old Section" in note           # gone from the procedure
+    assert "## Save Workflow" in note              # new since the stamp
+
+    again = api.read_skill("loci-save")
+    assert "procedure changed since these additions were written" not in again
+
+
+def test_an_overlay_written_before_stamps_existed_is_left_alone(tmp_vault, isolated_config):
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
+    _overlay(tmp_vault).write_text("- written by hand\n", encoding="utf-8", newline="\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "procedure changed since these additions were written" not in out
+
+
+def test_the_staleness_note_is_russian_when_the_skill_is(tmp_vault, isolated_config, monkeypatch):
+    api.write_skill("- rule one\n", "loci-save")
+    _age_the_stamp()
+    monkeypatch.setenv("LOCI_LANGUAGE", "ru-RU")
+
+    out = api.read_skill("loci-save")
+
+    note = next(
+        line for line in out.splitlines()
+        if line.startswith("- Примечание: поставляемая процедура `loci-save` изменилась")
+    )
+    assert "Only An Old Section" in note
+
+
+# ---------------------------------------------------------------------------
 # The seeds
 # ---------------------------------------------------------------------------
 

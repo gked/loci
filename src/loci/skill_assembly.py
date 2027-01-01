@@ -22,6 +22,8 @@ nothing has to be reinstalled.
 
 from __future__ import annotations
 
+import hashlib
+import json
 from pathlib import Path
 
 from loci.language import DEFAULT_LANGUAGE
@@ -46,6 +48,108 @@ OVERLAY_DIR = "skills"
 PROTECTED = "🔒"
 
 OVERLAY_HEADING = "Your additions"
+
+# A sidecar in the Loci state dir (next to config.yml, like notice-state.json)
+# remembers which packaged procedure each overlay was last written against, so
+# read_skill can say once that the procedure changed since the rules were written.
+STAMP_FILENAME = "skill-stamps.json"
+
+
+def stamps_path() -> Path:
+    """The stamp file, next to config.yml. Derived per call so LOCI_CONFIG redirects land here."""
+    from loci.tools.vault_init import config_path
+
+    return config_path().parent / STAMP_FILENAME
+
+
+def _read_stamps() -> dict:
+    try:
+        with open(stamps_path(), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_stamps(data: dict) -> None:
+    try:
+        stamps_path().parent.mkdir(parents=True, exist_ok=True)
+        with open(stamps_path(), "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except (OSError, ValueError):  # pragma: no cover — read-only config dir / full disk
+        pass
+
+
+def _packaged_body(skill: str) -> str:
+    _, body = split_frontmatter(canonical_path(skill).read_text(encoding="utf-8"))
+    return body.strip("\n")
+
+
+def procedure_digest(skill: str) -> str:
+    """sha256 of the packaged procedure's text, frontmatter excluded."""
+    return hashlib.sha256(_packaged_body(skill).encode("utf-8")).hexdigest()
+
+
+def procedure_sections(skill: str) -> list[str]:
+    """The packaged procedure's headings, in order — enough to name what changed."""
+    return [
+        line.strip() for line in _packaged_body(skill).splitlines() if line.startswith("#")
+    ]
+
+
+def _loci_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("loci-vault")
+    except Exception:
+        return "unknown"
+
+
+def record_stamp(skill: str) -> None:
+    """Remember the procedure the overlay was just written against."""
+    data = _read_stamps()
+    data[skill] = {
+        "loci_version": _loci_version(),
+        "procedure_sha": procedure_digest(skill),
+        "sections": procedure_sections(skill),
+    }
+    _write_stamps(data)
+
+
+def _stale_notice(skill: str, language: str | None) -> str | None:
+    """A line for read_skill when the procedure changed since the overlay was
+    written. Said once per changed procedure (notified_sha), not every read."""
+    records = _read_stamps()
+    record = records.get(skill)
+    if not isinstance(record, dict):
+        return None
+    old_sha = record.get("procedure_sha")
+    new_sha = procedure_digest(skill)
+    if not old_sha or old_sha == new_sha or record.get("notified_sha") == new_sha:
+        return None
+    old_sections = record.get("sections")
+    if not isinstance(old_sections, list):
+        old_sections = []
+    new_sections = procedure_sections(skill)
+    changed = [s for s in new_sections if s not in old_sections]
+    changed += [s for s in old_sections if s not in new_sections]
+    record["notified_sha"] = new_sha
+    records[skill] = record
+    _write_stamps(records)
+    named = ", ".join(changed)
+    if language == "ru-RU":
+        detail = f" (изменившиеся разделы: {named})" if named else ""
+        return (
+            f"Примечание: поставляемая процедура `{skill}` изменилась с тех пор, как "
+            f"были написаны эти дополнения{detail}. Просмотрите дополнения — не устарели "
+            "ли какие-то правила."
+        )
+    detail = f" (changed sections: {named})" if named else ""
+    return (
+        f"Note: the packaged `{skill}` procedure changed since these additions were "
+        f"written{detail}. Skim the additions for rules the new procedure supersedes."
+    )
 
 
 def canonical_path(skill: str, language: str | None = None) -> Path:
@@ -197,6 +301,7 @@ def assemble(skill: str, vault_root: Path | None, language: str | None = None) -
         )
     else:
         text, from_vault = overlay
+        stale = _stale_notice(skill, served) if from_vault else None
         where = overlay_display(skill)
         if not from_vault:
             where = (
@@ -206,7 +311,10 @@ def assemble(skill: str, vault_root: Path | None, language: str | None = None) -
                 else f"packaged default — {where} is not in the vault yet, so the "
                 "user may have rules that could not be loaded"
             )
-        parts.append(f"# {OVERLAY_HEADING} ({where})\n\n" + text.strip("\n") + "\n")
+        prefix = f"- {stale}\n\n" if stale else ""
+        parts.append(
+            f"# {OVERLAY_HEADING} ({where})\n\n" + prefix + text.strip("\n") + "\n"
+        )
     return "\n".join(parts)
 
 
@@ -228,4 +336,5 @@ def write_overlay(vault_root: Path, skill: str, content: str, append: bool = Fal
             existing += "\n"
         content = existing + "\n" + content
     fs_retry.write_utf8(p, content)
+    record_stamp(skill)
     return p
