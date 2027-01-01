@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from loci.language import DEFAULT_LANGUAGE
@@ -78,20 +79,27 @@ def _read_stamps() -> dict:
 
 
 def _write_stamps(data: dict) -> None:
-    """Atomic replace, so a concurrent reader never sees a half-written file.
-    No lock: two processes writing at once can still lose one update, and the
-    cost is only a repeated or missed staleness note — never user content."""
+    """Atomic replace through a unique temp file (fs_retry retries a transient
+    Windows lock). No lock: two processes writing at once can still lose one
+    update, and the cost is only a repeated or missed staleness note — never
+    user content."""
     path = stamps_path()
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    tmp = None
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
-    except OSError:  # pragma: no cover — read-only config dir / full disk
-        try:
-            tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f"{path.name}.", suffix=".tmp", dir=str(path.parent)
+        )
+        tmp = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False)
+        fs_retry.replace(tmp, path)
+    except (OSError, ValueError):  # pragma: no cover — read-only config dir / full disk
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _packaged_body(skill: str, language: str | None = None) -> str:
@@ -139,30 +147,37 @@ def _loci_version() -> str:
 
 
 def _version_newer(a: str, b: str) -> bool:
-    """True when `a` is a later dotted version than `b`; anything unreadable is False."""
-    def parts(value):
-        return [int(p) if p.isdigit() else p for p in re.split(r"[.\-+]", str(value))]
-
-    try:
-        pa, pb = parts(a), parts(b)
-        for x, y in zip(pa, pb):
-            if x == y:
-                continue
-            if isinstance(x, int) and isinstance(y, int):
-                return x > y
-            return str(x) > str(y)
-        return len(pa) > len(pb)
-    except Exception:
+    """True when `a` has a later numeric release than `b` (e.g. 0.12.0 > 0.11.1).
+    Pre-release and local suffixes are ignored, so 0.11.0rc1 is not newer than
+    0.11.0; anything without a leading numeric version is False."""
+    ma = re.match(r"^\d+(?:\.\d+)*", str(a))
+    mb = re.match(r"^\d+(?:\.\d+)*", str(b))
+    if not ma or not mb:
         return False
+    ta = [int(x) for x in ma.group().split(".")]
+    tb = [int(x) for x in mb.group().split(".")]
+    return ta > tb
 
 
-def record_stamp(skill: str) -> None:
+def _vault_id(vault_root) -> str:
+    """Short stable id of the vault a stamp belongs to, so two vaults sharing
+    one config dir never read each other's stamps."""
+    if vault_root is None:
+        return ""
+    return hashlib.sha256(str(Path(vault_root).resolve()).encode("utf-8")).hexdigest()[:12]
+
+
+def _stamp_key(skill: str, tag: str, vault_root) -> str:
+    return f"{skill}|{tag}|{_vault_id(vault_root)}"
+
+
+def record_stamp(skill: str, vault_root=None) -> None:
     """Remember the packaged procedures the overlay was just written against,
-    one record per shipped variant: key `skill|language-tag`."""
+    one record per shipped variant: key `skill|language-tag|vault-id`."""
     version = _loci_version()
     data = _read_stamps()
     for tag, lang in _variants(skill).items():
-        data[f"{skill}|{tag}"] = {
+        data[_stamp_key(skill, tag, vault_root)] = {
             "loci_version": version,
             "procedure_sha": procedure_digest(skill, lang),
             "sections": procedure_sections(skill, lang),
@@ -170,20 +185,24 @@ def record_stamp(skill: str) -> None:
     _write_stamps(data)
 
 
-def _stale_notice(skill: str, language: str | None) -> str | None:
+def _stale_notice(skill: str, language: str | None, vault_root=None) -> str | None:
     """A line for read_skill when the served procedure changed since the overlay
     was written. Said once per changed procedure (notified_sha), not every read.
     A stamp from a newer Loci version is a downgrade, not a change: silent."""
+    if vault_root is None:
+        return None
     tag = language or DEFAULT_LANGUAGE
     lang = None if tag == DEFAULT_LANGUAGE else tag
-    key = f"{skill}|{tag}"
+    key = _stamp_key(skill, tag, vault_root)
     records = _read_stamps()
     record = records.get(key)
     if not isinstance(record, dict):
         return None
     old_sha = record.get("procedure_sha")
+    if not isinstance(old_sha, str) or not old_sha:
+        return None
     new_sha = procedure_digest(skill, lang)
-    if not old_sha or old_sha == new_sha or record.get("notified_sha") == new_sha:
+    if old_sha == new_sha or record.get("notified_sha") == new_sha:
         return None
     recorded_version = record.get("loci_version")
     current_version = _loci_version()
@@ -195,14 +214,13 @@ def _stale_notice(skill: str, language: str | None) -> str | None:
     ):
         return None
     old_sections = record.get("sections")
-    if not isinstance(old_sections, list):
+    if isinstance(old_sections, list):
+        old_sections = [s for s in old_sections if isinstance(s, str)]
+    else:
         old_sections = []
     new_sections = procedure_sections(skill, lang)
     added = [s for s in new_sections if s not in old_sections]
     removed = [s for s in old_sections if s not in new_sections]
-    record["notified_sha"] = new_sha
-    records[key] = record
-    _write_stamps(records)
     if language == "ru-RU":
         detail = ""
         if added or removed:
@@ -212,23 +230,28 @@ def _stale_notice(skill: str, language: str | None) -> str | None:
             if removed:
                 bits.append(f"удалены: {', '.join(removed)}")
             detail = f" ({'; '.join(bits)})"
-        return (
+        notice = (
             f"Примечание: поставляемая процедура `{skill}` изменилась с тех пор, как "
             f"были написаны эти дополнения{detail}. Просмотрите дополнения — не устарели "
             "ли какие-то правила."
         )
-    detail = ""
-    if added or removed:
-        bits = []
-        if added:
-            bits.append(f"added: {', '.join(added)}")
-        if removed:
-            bits.append(f"removed: {', '.join(removed)}")
-        detail = f" ({'; '.join(bits)})"
-    return (
-        f"Note: the packaged `{skill}` procedure changed since these additions were "
-        f"written{detail}. Skim the additions for rules the new procedure supersedes."
-    )
+    else:
+        detail = ""
+        if added or removed:
+            bits = []
+            if added:
+                bits.append(f"added: {', '.join(added)}")
+            if removed:
+                bits.append(f"removed: {', '.join(removed)}")
+            detail = f" ({'; '.join(bits)})"
+        notice = (
+            f"Note: the packaged `{skill}` procedure changed since these additions were "
+            f"written{detail}. Skim the additions for rules the new procedure supersedes."
+        )
+    record["notified_sha"] = new_sha
+    records[key] = record
+    _write_stamps(records)
+    return notice
 
 
 def canonical_path(skill: str, language: str | None = None) -> Path:
@@ -380,7 +403,7 @@ def assemble(skill: str, vault_root: Path | None, language: str | None = None) -
         )
     else:
         text, from_vault = overlay
-        stale = _stale_notice(skill, served) if from_vault else None
+        stale = _stale_notice(skill, served, vault_root) if from_vault else None
         where = overlay_display(skill)
         if not from_vault:
             where = (
@@ -416,7 +439,7 @@ def write_overlay(vault_root: Path, skill: str, content: str, append: bool = Fal
         content = existing + "\n" + content
     fs_retry.write_utf8(p, content)
     try:
-        record_stamp(skill)
+        record_stamp(skill, vault_root)
     except Exception:  # a stamp failure must never fail a completed write
         pass
     return p

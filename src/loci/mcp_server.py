@@ -2022,6 +2022,8 @@ def scan_directory(path: str, recursive: bool = False) -> dict:
         return {"error": str(e)}
 
 
+# readOnlyHint stays True: the one file this read can write is Loci's own
+# skill-stamps.json marker (once per changed procedure), never the vault.
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True))
 def read_skill(skill: str = "loci-save") -> str:
     """
