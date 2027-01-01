@@ -419,6 +419,23 @@ def assemble(skill: str, vault_root: Path | None, language: str | None = None) -
     return "\n".join(parts)
 
 
+def clean_leading(content: str) -> str:
+    """Drop a leading BOM and any leading whitespace-only lines (LF or CRLF), so
+    a frontmatter block behind them is still seen."""
+    if content.startswith("\ufeff"):
+        content = content[1:]
+    while True:
+        i = 0
+        while i < len(content) and content[i] in " \t":
+            i += 1
+        if content.startswith("\r\n", i):
+            content = content[i + 2:]
+        elif content.startswith("\n", i):
+            content = content[i + 1:]
+        else:
+            return content
+
+
 def write_overlay(vault_root: Path, skill: str, content: str, append: bool = False) -> Path:
     """Write the user's additions for a skill. Returns the path written.
 
@@ -427,7 +444,7 @@ def write_overlay(vault_root: Path, skill: str, content: str, append: bool = Fal
     creating an overlay nothing will ever read.
     """
     canonical_path(skill)
-    content = content.lstrip("\n")
+    content = clean_leading(content)
     p = overlay_path(vault_root, skill)
     p.parent.mkdir(parents=True, exist_ok=True)
     if append:

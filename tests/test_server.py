@@ -241,6 +241,23 @@ def test_write_skill_warns_about_a_scalar_overrides_value(tmp_vault):
     assert "`overrides` must be a list of knob names" in result
 
 
+def test_write_skill_dedups_unknown_knob_warning_on_append(tmp_vault):
+    write_skill("---\noverrides: [not_a_knob]\n---\n\n- a rule\n")
+
+    result = write_skill("---\noverrides: [other_knob]\n---\n\n- another\n", append=True)
+
+    assert result.count("unknown override knob(s):") == 1
+    assert "not_a_knob" in result and "other_knob" in result
+
+
+def test_write_skill_warns_about_a_malformed_block_after_a_leading_blank_line(tmp_vault):
+    write_skill("- old\n")
+
+    result = write_skill("\n---\noverrides: [unclosed\n---\n\n- new\n", append=True)
+
+    assert "could not be read" in result
+
+
 def test_write_skill_warns_about_mixed_overrides_block(tmp_vault):
     result = write_skill("---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n")
 
