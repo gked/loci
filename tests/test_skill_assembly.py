@@ -432,6 +432,15 @@ def test_clearing_overrides_with_a_leading_crlf_still_clears(tmp_vault):
     assert "review_before_save" not in _overlay(tmp_vault).read_text(encoding="utf-8")
 
 
+def test_replacing_a_non_utf8_overlay_does_not_raise(tmp_vault):
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
+    _overlay(tmp_vault).write_bytes(b"\xff\xfe- old cp1251 rule\n")
+
+    api.write_skill("- replaced\n", "loci-save")
+
+    assert "replaced" in _overlay(tmp_vault).read_text(encoding="utf-8")
+
+
 def test_stances_are_judged_at_the_top_level_not_per_type(tmp_vault):
     (tmp_vault / "skills" / "behavior.yaml").write_text(
         "automatic_saving: true\nask_first: []\n"

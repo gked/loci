@@ -490,7 +490,10 @@ def _kept_overrides(vault_root: Path, skill: str, content: str) -> str:
     """Replacing the additions without an overrides declaration keeps the one
     the file already has: the model reads the additions from read_skill, which
     shows the rules without that block. `overrides: []` clears them."""
-    existing = (read_overlay(vault_root, skill) or ("", False))[0]
+    try:
+        existing = (read_overlay(vault_root, skill) or ("", False))[0]
+    except UnicodeDecodeError:
+        return content  # unreadable old file: nothing to keep, the replace repairs it
     ex_fm, _ = split_frontmatter(existing) if existing else ("", "")
     ex_names = _override_list(ex_fm) if ex_fm else None
     if not ex_names:
