@@ -412,6 +412,25 @@ def test_an_untracked_preface_in_the_checkout_is_not_a_dirty_tree(tmp_path, monk
     ) == ["R  new.md", " M other.md"]
 
 
+def test_require_clean_main_sees_a_single_character_dirty_file(tmp_path, monkeypatch):
+    """git() strips stdout; a leading-space status line (" M a\\0") must survive."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a").write_text("one\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "a")
+    _git(repo, "commit", "-qm", "first")
+    (repo / "a").write_text("two\n")
+    monkeypatch.setattr(release, "REPO_ROOT", repo)
+
+    with pytest.raises(release.ReleaseError, match="dirty"):
+        release.require_clean_main()
+
+    assert release.dirty_entries(
+        release.git_raw("status", "--porcelain", "-z", "-uall")
+    ) == [" M a"]
+
+
 def test_an_empty_preface_file_is_rejected(fake_repo, tmp_path, capsys):
     preface = tmp_path / "empty.md"
     preface.write_text("  \n")

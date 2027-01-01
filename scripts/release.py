@@ -141,6 +141,19 @@ def current_branch() -> str:
     return git("rev-parse", "--abbrev-ref", "HEAD")
 
 
+def git_raw(*args: str) -> str:
+    """Like git(), but stdout exactly as written — no strip().
+
+    `git status --porcelain -z` starts with a significant space for a
+    worktree-only change (" M path\\0"); stripping it shifts the XY/path split."""
+    result = subprocess.run(
+        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        raise ReleaseError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
+    return result.stdout
+
+
 def dirty_entries(status: str, ignore: Path | None = None) -> list[str]:
     """Dirty paths from `git status --porcelain -z -uall` output, minus `ignore`
     when it is an untracked file the release is about to commit (the preface).
@@ -181,10 +194,10 @@ def require_clean_main(ignore: Path | None = None, allow_untracked: bool = False
         raise ReleaseError(f"on branch {branch} — releases start from {MAIN_BRANCH}")
 
     if allow_untracked:
-        status = git("status", "--porcelain", "-z", "--untracked-files=no")
+        status = git_raw("status", "--porcelain", "-z", "--untracked-files=no")
         dirty = dirty_entries(status)
     else:
-        status = git("status", "--porcelain", "-z", "-uall")
+        status = git_raw("status", "--porcelain", "-z", "-uall")
         dirty = dirty_entries(status, ignore)
     if dirty:
         raise ReleaseError("working tree is dirty — commit or stash first")
