@@ -2063,7 +2063,7 @@ def write_skill(content: str, skill: str = "loci-save", append: bool = False) ->
         with open(path, encoding="utf-8") as f:
             written = f.read()
     except OSError:
-        written = content
+        return path
     warnings = skill_assembly.override_warnings(written)
     if not warnings:
         return path

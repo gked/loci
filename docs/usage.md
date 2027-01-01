@@ -255,7 +255,8 @@ leading block counts, and a file that starts with something else (another
 key, malformed YAML) is shown exactly as written. Replacing the additions
 without a frontmatter block keeps the declaration the file already has;
 `overrides: []` clears it, and an appended addition that carries its own
-`overrides:` block joins the top one. Unknown or malformed names are ignored
+`overrides:` block joins the top one (or clears them when its list is
+empty). Unknown or malformed names are ignored
 on read, and the MCP `write_skill` tool's returned text carries a warning.
 
 What goes where:

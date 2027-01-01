@@ -460,6 +460,78 @@ def test_write_skill_append_keeps_the_override_frontmatter_first(tmp_vault):
     assert text.rstrip().endswith("- Second rule")
 
 
+def test_a_block_mixing_overrides_with_other_keys_is_shown_as_prose(tmp_vault):
+    _write_overlay(tmp_vault, "---\noverrides: [ask_first]\ntags: [x]\n---\n\n- a rule\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "tags: [x]" in out
+    assert "declares an override" not in out
+
+    api.write_skill("---\noverrides: [automatic_saving]\n---\n\n- new rule\n", "loci-save", append=True)
+    saved = _overlay(tmp_vault).read_text(encoding="utf-8")
+    assert "tags: [x]" in saved and "- a rule" in saved
+
+
+def test_overrides_frontmatter_round_trips_odd_names():
+    names = ["weird]name", "a, b", "review_before_save"]
+    text = skill_assembly._overrides_frontmatter(names)
+
+    known, unknown, _ = skill_assembly.split_overlay(text + "\n- r\n")
+
+    assert known == ["review_before_save"]
+    assert unknown == ["weird]name", "a, b"]
+
+
+def test_override_warnings_ignores_prose_that_mentions_overrides():
+    assert skill_assembly.override_warnings("---\noverrides are fine\n---\n\n- r\n") == []
+
+
+def test_crlf_override_frontmatter_is_recognized(tmp_vault):
+    _overlay(tmp_vault).parent.mkdir(exist_ok=True)
+    _overlay(tmp_vault).write_bytes(
+        b"---\r\noverrides: [review_before_save]\r\n---\r\n\r\n- crlf rule\r\n"
+    )
+
+    out = api.read_skill("loci-save")
+
+    assert "declares an override of `review_before_save`" in out
+    assert "- crlf rule" in out
+    assert "overrides: [review_before_save]" not in out
+
+
+def test_a_manual_policy_satisfies_the_review_and_ask_first_stances(tmp_vault):
+    (tmp_vault / "skills" / "behavior.yaml").write_text(
+        "automatic_saving: false\nask_first: []\n", encoding="utf-8", newline="\n"
+    )
+    _write_overlay(tmp_vault, "---\noverrides: [review_before_save, ask_first]\n---\n\n- a rule\n")
+
+    out = api.read_skill("loci-save")
+
+    assert "declares an override of `review_before_save`" not in out
+    assert "declares an override of `ask_first`" not in out
+
+
+def test_replacing_with_another_frontmatter_block_keeps_the_declaration(tmp_vault):
+    api.write_skill(OVERRIDE_FM, "loci-save")
+    api.write_skill("---\ntags: [a]\n---\n\n- rule\n", "loci-save")
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+
+    assert text.startswith("---\noverrides: [review_before_save]\n---\n")
+    assert "tags: [a]" in text
+
+
+def test_appending_an_empty_overrides_list_clears_the_declaration(tmp_vault):
+    api.write_skill(OVERRIDE_FM, "loci-save")
+    api.write_skill("---\noverrides: []\n---\n\n- Second rule\n", "loci-save", append=True)
+
+    text = _overlay(tmp_vault).read_text(encoding="utf-8")
+
+    assert "overrides:" not in text
+    assert "- Second rule" in text
+
+
 # ---------------------------------------------------------------------------
 # The seeds
 # ---------------------------------------------------------------------------

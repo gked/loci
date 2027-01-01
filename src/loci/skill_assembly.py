@@ -71,10 +71,11 @@ def _frontmatter_data(frontmatter: str):
 
 def _override_list(frontmatter: str) -> list[str] | None:
     """The overrides list in a frontmatter block, deduplicated, or None when the
-    block is not an overrides declaration (no `overrides` key, not a list,
-    malformed YAML). Only string names count; anything else is dropped."""
+    block is not a pure overrides declaration (another key beside `overrides`,
+    no `overrides` key, not a list, malformed YAML). Only string names count;
+    anything else is dropped."""
     data = _frontmatter_data(frontmatter)
-    if not isinstance(data, dict):
+    if not isinstance(data, dict) or set(data) != {"overrides"}:
         return None
     raw = data.get("overrides")
     if not isinstance(raw, list):
@@ -106,25 +107,26 @@ def split_overlay(text: str) -> tuple[list[str], list[str], str]:
     )
 
 
+def _truthy(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "on", "yes"}
+    return bool(value)
+
+
 def _knob_missing(knob: str, policy: dict, review_forced: bool) -> bool:
     """True when the effective save policy does not have the stance that
-    declaring `knob` asserts (see OVERRIDE_KNOBS)."""
+    declaring `knob` asserts (see OVERRIDE_KNOBS). A manual policy
+    (`automatic_saving: false`) reviews every save, so it satisfies the
+    review_before_save and ask_first stances too."""
+    automatic = _truthy(policy.get("automatic_saving", False))
+    asked = policy.get("ask_first")
+    asks_list = isinstance(asked, list) and bool(asked)
     if knob == "review_before_save":
-        return not review_forced
+        return not (review_forced or not automatic)
     if knob == "automatic_saving":
-        if review_forced:
-            return True
-        value = policy.get("automatic_saving", False)
-        if isinstance(value, str):
-            return value.strip().lower() not in {"1", "true", "on", "yes"}
-        return not value
+        return review_forced or not automatic
     if knob == "ask_first":
-        if review_forced:
-            return False
-        asked = policy.get("ask_first")
-        if isinstance(asked, list):
-            return not asked
-        return False  # a hand-edited non-list falls back to the packaged default
+        return not (review_forced or not automatic or asks_list)
     return False
 
 
@@ -170,12 +172,18 @@ def override_warnings(text: str) -> list[str]:
     frontmatter, _ = split_frontmatter(text)
     if not frontmatter:
         return []
-    data = _frontmatter_data(frontmatter)
+    inner = "\n".join(frontmatter.splitlines()[1:-1])
+    try:
+        data = yaml.safe_load(inner)
+        yaml_failed = False
+    except yaml.YAMLError:
+        data = None
+        yaml_failed = True
     if not isinstance(data, dict):
-        if "overrides" in frontmatter:
+        if yaml_failed and re.search(r"^overrides\s*:", frontmatter, re.MULTILINE):
             return ["the `overrides` frontmatter could not be read (malformed YAML)"]
         return []
-    if "overrides" not in data:
+    if set(data) != {"overrides"}:
         return []
     raw = data["overrides"]
     if not isinstance(raw, list):
@@ -194,7 +202,13 @@ def override_warnings(text: str) -> list[str]:
 
 
 def _overrides_frontmatter(names: list[str]) -> str:
-    return "---\noverrides: [" + ", ".join(names) + "]\n---\n"
+    dumped = yaml.safe_dump(
+        {"overrides": names},
+        default_flow_style=None,
+        sort_keys=False,
+        allow_unicode=True,
+    ).strip()
+    return f"---\n{dumped}\n---\n"
 
 
 def canonical_path(skill: str, language: str | None = None) -> Path:
@@ -253,6 +267,8 @@ def split_frontmatter(text: str) -> tuple[str, str]:
     """
     if text.startswith("\ufeff"):
         text = text[1:]
+    if "\r\n" in text:
+        text = text.replace("\r\n", "\n")
     if not text.startswith("---\n"):
         return "", text
     end = text.find("\n---\n", 4)
@@ -393,29 +409,32 @@ def write_overlay(vault_root: Path, skill: str, content: str, append: bool = Fal
 
 def _appended_overlay(existing: str, addition: str) -> str:
     """An appended addition that carries an overrides block: its names join the
-    top frontmatter instead of landing mid-file, where it would be prose."""
+    top frontmatter instead of landing mid-file, where it would be prose. An
+    explicitly empty list (`overrides: []`) clears the declaration."""
     add_fm, add_body = split_frontmatter(addition)
     add_names = _override_list(add_fm) if add_fm else None
     if add_names is None:
         return existing + "\n" + addition
     ex_fm, ex_body = split_frontmatter(existing)
     ex_names = _override_list(ex_fm) if ex_fm else None
-    if ex_names is None:
-        return _overrides_frontmatter(add_names) + existing + "\n" + add_body.lstrip("\n")
-    merged = list(ex_names)
-    for name in add_names:
-        if name not in merged:
-            merged.append(name)
-    tail = ex_body.lstrip("\n")
-    if tail and not tail.endswith("\n"):
-        tail += "\n"
-    return _overrides_frontmatter(merged) + tail + "\n" + add_body.lstrip("\n")
+    body_tail = (ex_body if ex_names is not None else existing).lstrip("\n")
+    if body_tail and not body_tail.endswith("\n"):
+        body_tail += "\n"
+    merged = list(ex_names or [])
+    if add_names == []:
+        merged = []  # an explicitly empty list clears the declaration
+    else:
+        for name in add_names:
+            if name not in merged:
+                merged.append(name)
+    head = _overrides_frontmatter(merged) if merged else ""
+    return head + body_tail + "\n" + add_body.lstrip("\n")
 
 
 def _kept_overrides(vault_root: Path, skill: str, content: str) -> str:
-    """Replacing the additions without a frontmatter block keeps the overrides
-    the file already declares: the model reads the additions from read_skill,
-    which shows the rules without that block. `overrides: []` clears them."""
+    """Replacing the additions without an overrides declaration keeps the one
+    the file already has: the model reads the additions from read_skill, which
+    shows the rules without that block. `overrides: []` clears them."""
     existing = (read_overlay(vault_root, skill) or ("", False))[0]
     ex_fm, _ = split_frontmatter(existing) if existing else ("", "")
     ex_names = _override_list(ex_fm) if ex_fm else None
@@ -423,6 +442,7 @@ def _kept_overrides(vault_root: Path, skill: str, content: str) -> str:
         return content
     if content.startswith("\ufeff"):
         content = content[1:]
-    if split_frontmatter(content)[0]:
-        return content  # the new content declares its own frontmatter
+    new_fm, _ = split_frontmatter(content)
+    if new_fm and _override_list(new_fm) is not None:
+        return content  # the new content declares its own overrides
     return _overrides_frontmatter(ex_names) + content
