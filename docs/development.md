@@ -216,9 +216,13 @@ pulls `main`, and pushes the tag — so it blocks for as long as the e2e suite
 runs. `main` is still never written to by hand: the version change lands as a
 PR like every other change. What is automated is the waiting and the merge.
 
-It starts from a clean, up-to-date `main` and refuses otherwise, and it needs
-`gh` installed and authenticated. `BUMP` has no default, because whether a
-release is a patch or a minor is the one judgement the script leaves to you.
+It starts from a clean, up-to-date `main` and refuses otherwise — the one
+exception is the untracked preface file you pass as `PREFACE=`, and
+`release-publish` ignores untracked files altogether. A preface left in the
+checkout blocks the next bump that does not pass it again, so keep it outside
+the checkout or delete it once the release is out. It needs `gh` installed and
+authenticated. `BUMP` has no default, because whether a release is a patch or
+a minor is the one judgement the script leaves to you.
 
 **The wait is not a formality.** GitHub protects `main` with a ruleset: a PR
 is required, and the `Python unit tests`, `Browser e2e tests` and `cla` checks

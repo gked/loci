@@ -451,6 +451,65 @@ def test_an_unreadable_preface_file_is_a_release_error(tmp_path, monkeypatch, ca
     assert "cannot read preface file" in capsys.readouterr().err
 
 
+def test_a_preface_file_with_a_bom_loses_it(tmp_path):
+    bom = tmp_path / "bom.md"
+    bom.write_bytes("\ufeff## What changed\n".encode("utf-8"))
+
+    assert release.read_preface_file(str(bom)) == "## What changed\n"
+
+
+def test_bump_and_release_pass_the_preface_as_the_clean_tree_exception(
+    fake_repo, tmp_path, monkeypatch
+):
+    calls = []
+    monkeypatch.setattr(release, "require_clean_main", lambda **kw: calls.append(kw))
+    preface = tmp_path / "notes.md"
+    preface.write_text("hi\n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 0
+    assert calls[-1] == {"ignore": preface}
+
+    assert release.main(["release", "patch", "--yes", "--preface-file", str(preface)]) == 0
+    assert calls[-1] == {"ignore": preface}
+
+
+def test_publish_allows_untracked_files(fake_repo, monkeypatch):
+    calls = []
+    monkeypatch.setattr(release, "require_clean_main", lambda **kw: calls.append(kw))
+
+    assert release.main(["publish", "--yes"]) == 0
+
+    assert calls == [{"allow_untracked": True}]
+
+
+def test_require_clean_main_honours_its_exceptions(tmp_path, monkeypatch):
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a").write_text("one\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "a")
+    _git(repo, "commit", "-qm", "first")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    monkeypatch.setattr(release, "REPO_ROOT", repo)
+    notes = repo / "notes.md"
+    notes.write_text("hi\n")
+
+    release.require_clean_main(ignore=notes)
+    release.require_clean_main(allow_untracked=True)
+
+    (repo / "other.md").write_text("x\n")
+    with pytest.raises(release.ReleaseError, match="dirty"):
+        release.require_clean_main(ignore=notes)
+    (repo / "other.md").unlink()
+
+    (repo / "a").write_text("two\n")
+    with pytest.raises(release.ReleaseError, match="dirty"):
+        release.require_clean_main(allow_untracked=True)
+
+
 def test_a_missing_preface_file_stops_before_branching_or_asking(fake_repo, tmp_path):
     assert release.main(
         ["bump", "patch", "--preface-file", str(tmp_path / "nope.md")]
@@ -614,17 +673,19 @@ def test_snapshot_of_history_composes_the_real_section(history):
 def test_read_preface_reads_the_file_from_the_release_commit(history, capsys):
     assert release_notes.read_preface("v0.1.0") == ""
 
-    (history / "RELEASE_PREFACE.md").write_text("\nWhat this release is about.\n")
+    (history / "RELEASE_PREFACE.md").write_text(
+        "\nЧто в этом выпуске.\n", encoding="utf-8"
+    )
     _git(history, "add", "RELEASE_PREFACE.md")
     _git(history, "commit", "-qm", "preface")
 
-    # the file is in HEAD's tree, not in v0.1.0 — the old tag must stay silent
+    # the file is in HEAD's tree, not in HEAD~1 — the old tag must stay silent
     assert release_notes.read_preface("v0.1.0") == ""
-    assert release_notes.read_preface("HEAD") == "What this release is about.\n\n"
+    assert release_notes.read_preface("HEAD") == "Что в этом выпуске.\n\n"
 
     assert release_notes.main(["v0.1.0", "HEAD"]) == 0
     out = capsys.readouterr().out
-    assert out.index("What this release is about.") < out.index("## Upgrading")
+    assert out.index("Что в этом выпуске.") < out.index("## Upgrading")
 
 
 def test_empty_previous_ref_is_the_first_release(history):

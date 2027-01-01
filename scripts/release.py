@@ -131,6 +131,7 @@ def check_tag(tag: str, pyproject_text: str) -> str:
 def git(*args: str, check: bool = True) -> str:
     result = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     if check and result.returncode != 0:
         raise ReleaseError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
@@ -148,6 +149,7 @@ def git_raw(*args: str) -> str:
     worktree-only change (" M path\\0"); stripping it shifts the XY/path split."""
     result = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     if result.returncode != 0:
         raise ReleaseError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
@@ -335,7 +337,7 @@ def read_preface_file(path: str | None) -> str | None:
     if not preface_path.is_file():
         raise ReleaseError(f"preface file {path} does not exist")
     try:
-        text = preface_path.read_text(encoding="utf-8")
+        text = preface_path.read_text(encoding="utf-8-sig")  # drops a BOM
     except (OSError, UnicodeDecodeError) as error:
         raise ReleaseError(f"cannot read preface file {path}: {error}") from error
     if not text.strip():
