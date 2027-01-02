@@ -2005,7 +2005,10 @@ def _parse_moment(value) -> Optional[datetime]:
     """A frontmatter date or datetime as an aware UTC datetime, or None.
 
     YAML turns an unquoted `2026-10-19` into a `date` and a quoted ISO string
-    stays a `str`; both are accepted. A naive value (no offset) is UTC."""
+    stays a `str`; both are accepted. A naive value (no offset) is UTC. A value
+    that cannot be converted (unparseable, or a sentinel like year 9999 whose
+    offset conversion overflows) is None, never an exception: one odd timestamp
+    must not fail the whole review walk."""
     if isinstance(value, datetime):
         moment = value
     elif isinstance(value, date):
@@ -2022,35 +2025,62 @@ def _parse_moment(value) -> Optional[datetime]:
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc)
+    try:
+        return moment.astimezone(timezone.utc)
+    except (OverflowError, ValueError, OSError):
+        return None
 
 
-def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[datetime], Optional[datetime]]:
-    """(label, age anchor, closed date) when the note is closed, else
-    (None, None, None).
+def _local_date(value) -> Optional[str]:
+    """The calendar date as written on the note (the local date of a datetime
+    with an offset, or the date itself), ISO YYYY-MM-DD, else None. Used for the
+    displayed closure date so an end_at like 2026-09-01T22:00-07:00 reads
+    2026-09-01, not the UTC date."""
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, str):
+        head = value.strip()[:10]
+        try:
+            date.fromisoformat(head)
+        except ValueError:
+            return None
+        return head
+    return None
+
+
+def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[datetime], Optional[datetime], Optional[str]]:
+    """(label, age anchor, shown moment, closed date) when the note is closed,
+    else (None, None, None, None).
 
     Closed comes from its lifecycle: a status-ish field holding a terminal
     value (`Done`, `Finished`, …) closes the note, with `updated_at` as both
-    the age anchor and the closed date, and an open status (todo, in-progress,
+    the age anchor and the shown moment, and an open status (todo, in-progress,
     draft, evergreen, …) means it is not closed. Only a note with NO status-ish
     field is timeline-only — an event, say: once `end_at` (or `start_at` when
     it has no end) is in the past it is "Ended". Its age anchor is the later of
-    `updated_at` and the timeline end, but the closed date shown is the
-    timeline end itself (an edit after the event does not change when it
-    ended). The status gate keeps a task/note that merely carries an ad-hoc
-    start_at/end_at from being offered while it is still open."""
+    `updated_at` and the timeline end, its shown moment the timeline end itself
+    (an edit after the event does not change when it ended), and the closed
+    date the local date written on the note. The status gate keeps a task/note
+    that merely carries an ad-hoc start_at/end_at from being offered while it is
+    still open."""
     statuses = _status_values(fm)
     updated = _parse_moment(fm.get("updated_at"))
     if statuses:
         label = _closed_label(fm)
         if label:
-            return label, updated, updated
-        return None, None, None
-    end = _parse_moment(fm.get("end_at")) or _parse_moment(fm.get("start_at"))
+            return label, updated, updated, _local_date(fm.get("updated_at"))
+        return None, None, None, None
+    end_field = fm.get("end_at")
+    end = _parse_moment(end_field)
+    if end is None:
+        end_field = fm.get("start_at")
+        end = _parse_moment(end_field)
     if end is None or end > now:
-        return None, None, None
+        return None, None, None, None
     moments = [m for m in (updated, end) if m is not None]
-    return "Ended", (max(moments) if moments else None), end
+    return "Ended", (max(moments) if moments else None), end, _local_date(end_field)
 
 
 def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Optional[tuple[str, str, dict]]:
@@ -2066,7 +2096,7 @@ def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Op
     info = meta.get(uid)
     if not info or info["state"] != "active":
         return None
-    label, anchor, closed_at = info["closed_label"], info["anchor"], info.get("closed_at")
+    label, anchor = info["closed_label"], info["anchor"]
     if not label or anchor is None:
         return None
     if now - anchor < timedelta(days=ARCHIVE_AFTER_DAYS):
@@ -2075,10 +2105,10 @@ def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Op
         parent = meta.get(parent_uid)
         if parent and parent["state"] == "active" and parent["open_work"]:
             return None
-    shown = closed_at or anchor
+    shown = info.get("shown") or anchor
     days = (now - shown).days
     day_word = "day" if days == 1 else "days"
-    closed_on = shown.date().isoformat()
+    closed_on = info.get("closed_on") or shown.date().isoformat()
     reason = f"{label} {closed_on} ({days} {day_word} ago)"
     return reason, closed_on, {"label": label, "date": closed_on, "days": days}
 
@@ -2107,7 +2137,7 @@ def _apply_archive_answer(answer: str, note_uids: list) -> dict:
         if p.is_dir():
             raise ValueError(f"{p.name} is a folder, not a note; nothing was changed.")
         fm, body = _read_note(p)
-        label, _, _ = _closed_moment(fm, now)
+        label, _, _, _ = _closed_moment(fm, now)
         if label is None:
             raise ValueError(
                 f"Note {uid} is not a closed item (no terminal status and no ended "
@@ -2402,14 +2432,16 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
                         parents.setdefault(uid, set()).add(target_uid)
                     elif rel_type in ("parent-of", "has-part"):
                         parents.setdefault(target_uid, set()).add(uid)
-        statuses = _status_values(fm)
-        closed_label, anchor, closed_at = _closed_moment(fm, now)
+        closed_label, anchor, shown, closed_on = _closed_moment(fm, now)
         meta[uid] = {
             "state": str(fm.get("state") or "active").strip().lower(),
             "closed_label": closed_label,
             "anchor": anchor,
-            "closed_at": closed_at,
-            "open_work": any(s in ARCHIVE_OPEN_PARENT_STATUSES for s in statuses),
+            "shown": shown,
+            "closed_on": closed_on,
+            # A parent still open as a task (its `status` is todo/in-progress)
+            # blocks; a log's log_status or a project's active/paused does not.
+            "open_work": str(fm.get("status") or "").strip().lower() in ARCHIVE_OPEN_PARENT_STATUSES,
         }
         value = fm.get("needs_user_review")
         if isinstance(value, dict):

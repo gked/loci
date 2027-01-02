@@ -2435,6 +2435,37 @@ def test_native_yaml_date_is_parsed_for_the_age(tmp_vault):
     assert entries[0]["archive"]["date"] == "2025-01-01"
 
 
+def test_an_extreme_timestamp_is_skipped_not_fatal(tmp_vault):
+    """A sentinel timestamp whose timezone conversion overflows must not take
+    down review_list for every other note."""
+    bad = _save("Sentinel timestamp", type="task", extra={"status": "done"})
+    _rewrite(bad["uid"], updated_at="9999-12-31T23:00:00-01:00")
+    good = _save("Normal old task", type="task", extra={"status": "done"})
+    _rewrite(good["uid"], updated_at=_ago(200))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert [e["notes"][0]["uid"] for e in entries] == [good["uid"]]
+
+
+def test_offset_event_end_shows_the_local_date_as_written(tmp_vault):
+    """An end_at with a negative offset ends 2026-09-01 locally although its
+    UTC instant is 2026-09-02; the shown date is the one on the note."""
+    note = _save("Evening meetup", type="event", extra={"start_at": "2026-09-01T20:00:00-07:00"})
+    _rewrite(
+        note["uid"],
+        start_at="2026-09-01T20:00:00-07:00",
+        end_at="2026-09-01T22:00:00-07:00",
+        updated_at=_ago(120),
+    )
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["reason"].startswith("Ended 2026-09-01 ")
+    assert entries[0]["archive"]["date"] == "2026-09-01"
+
+
 def test_open_status_with_a_past_start_at_is_not_offered(tmp_vault):
     """A timeline alone closes only a note with no status-ish field: an open
     task/document/project that happens to carry start_at/end_at stays open."""
@@ -2592,6 +2623,31 @@ def test_active_project_parent_does_not_block(tmp_vault):
     assert [e["notes"][0]["uid"] for e in entries] == [task["uid"]]
 
 
+def test_an_open_log_parent_does_not_block(tmp_vault):
+    """Only a parent task's own `status` (todo/in-progress) blocks; a log with
+    log_status: in-progress is not a parent task."""
+    subject = _save("Some topic", type="document")
+    log = vault_api.save(
+        type="log",
+        title="An open log",
+        body="notes",
+        relations=[],
+        extra_fields={"subject_uid": subject["uid"], "log_status": "in-progress"},
+    )
+    assert "errors" not in log, log
+    child = _save(
+        "Done child of a log",
+        type="task",
+        extra={"status": "done"},
+        relations=[{"uid": log["uid"], "type": "belongs-to"}],
+    )
+    _rewrite(child["uid"], updated_at=_ago(200))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert [e["notes"][0]["uid"] for e in entries] == [child["uid"]]
+
+
 def test_archive_entries_follow_stored_questions_oldest_first(tmp_vault):
     _save("Unsure task", type="task", needs_user_review=[_task_item("maybe", "2026-12-19")])
     older = _save("Older done", type="task", extra={"status": "done"})
@@ -2692,6 +2748,17 @@ def test_archive_answer_refuses_an_already_archived_note(tmp_vault):
 
     with pytest.raises(ValueError, match="already archived"):
         vault_api.apply_review_answer("archive", None, "Archive", [note["uid"]], "x")
+
+
+def test_archive_answer_refuses_a_missing_note_and_leaves_the_batch_active(tmp_vault):
+    note = _save("Done kept on disk", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+
+    with pytest.raises(FileNotFoundError):
+        vault_api.apply_review_answer("archive", None, "Archive", [note["uid"], "deadbeef"], "x")
+
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["state"] == "active"
 
 
 def test_archive_answer_rejects_an_unknown_answer_label(tmp_vault):

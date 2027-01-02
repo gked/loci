@@ -202,8 +202,8 @@ _OLD_TASK_UID = "e2e00099"
 def old_finished_task(e2e_vault):
     """A done task last changed long ago, written straight into the e2e vault:
     review_list walks files (not the graph), so the review page derives an
-    archive entry for it. Removed afterwards — the graph never indexed it, so
-    the fixture-composition counts stay untouched."""
+    archive entry for it. The graph may re-index the file while it exists; the
+    file is removed afterwards and the fixture-composition counts recover."""
     path = e2e_vault / "e2e-old-finished-task.md"
     path.write_text(
         "---\n"
