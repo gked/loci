@@ -143,11 +143,11 @@ Open questions a note carries in `needs_user_review` — a doubtful link, a
 duplicate title, a task the agent was unsure about, a type in doubt — wait in
 the review list for your answer. The web app shows them on the Review page, the
 review card (`review_list`) and the daily summary show the same list; an answer
-is one undoable change.
+is one undoable change (or, for **Keep**, no change at all).
 
 The list also offers to archive a note that is closed and has been for a while.
 Anything with a status or a timeline counts: a task done, cancelled or
-duplicate, a project or course completed or abandoned, a log or reading log
+duplicate, a project completed or abandoned, a log or reading log
 finished, an event whose date has passed. Once such a note has been closed and
 untouched for 90 days, and no parent task of it is still todo or in progress, it
 appears with the question "Archive this completed item?" and two answers:

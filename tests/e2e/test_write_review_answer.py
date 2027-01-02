@@ -11,11 +11,15 @@ undo — the same ordering rule test_write_conflicts.py follows (name it after
 "test_smoke").
 """
 
+import json
 import shutil
+import urllib.request
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
+
+from conftest import E2E_API_TOKEN
 
 import vault_facts as vf
 
@@ -215,6 +219,7 @@ def old_finished_task(e2e_vault):
         "status: done\n"
         "tags: []\n"
         "domains: []\n"
+        "summary: A done task from long ago, for the archive review entry.\n"
         "relations: []\n"
         "references: []\n"
         "---\n\nDone long ago.\n",
@@ -241,3 +246,39 @@ def test_archive_entry_keep_stays_on_the_review_page(app_page, old_finished_task
     expect(entry.locator("[data-testid='review-notice']")).to_contain_text("stays on the review list")
     expect(app_page.locator(f"[data-testid='review-notes'][title='{old_finished_task}']")).to_have_count(1)
     expect(entry.locator("[data-testid='review-answer'][data-answer='Archive']")).to_be_enabled()
+
+
+def test_archive_answer_archives_from_the_review_page(app_page, base_url, e2e_vault):
+    """The web Review page's Archive answer writes state: archived through
+    /api/review/answer. Uses an existing fixture task (aaa00001): made a long-done
+    candidate directly on disk (review_list walks files), archived in the UI,
+    then undone through /api/undo so the fixture node and its counts are back."""
+    path = e2e_vault / "task-build-test-suite.md"
+    original = path.read_text(encoding="utf-8")
+    edited = original.replace("status: todo", "status: done", 1)
+    lines = [
+        "updated_at: '2025-01-01T00:00:00Z'\n" if line.startswith("updated_at:") else line
+        for line in edited.splitlines(keepends=True)
+    ]
+    path.write_text("".join(lines), encoding="utf-8")
+    try:
+        _open_review(app_page)
+        entry = _note_entry(app_page, "aaa00001")
+        expect(entry).to_have_attribute("data-kind", "archive")
+        expect(entry.locator("[data-testid='review-answer'][data-answer='Archive']")).to_be_visible()
+
+        entry.locator("[data-testid='review-answer'][data-answer='Archive']").click()
+
+        expect(app_page.locator("[data-testid='review-notes'][title='aaa00001']")).to_have_count(0)
+        node = json.load(urllib.request.urlopen(f"{base_url}/api/nodes/aaa00001"))
+        assert node["frontmatter"]["state"] == "archived"
+        assert app_page.evaluate("""async (token) => {
+            const last = await (await fetch('/api/history/last')).json();
+            const res = await fetch('/api/undo?commit=' + encodeURIComponent(last.commit), {
+                method: 'POST', headers: {'x-loci-token': token},
+            });
+            if (!res.ok) throw new Error('undo failed: ' + res.status);
+            return (await res.json()).restored !== false;
+        }""", E2E_API_TOKEN)
+    finally:
+        path.write_text(original, encoding="utf-8")

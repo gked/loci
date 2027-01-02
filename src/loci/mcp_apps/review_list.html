@@ -361,6 +361,8 @@ function enableEntry(entry) {
   entry._done = false;
   const root = entry._root;
   root.querySelectorAll("button, input").forEach((n) => { n.disabled = false; });
+  // The free-form Send stays disabled until its input has text.
+  if (entry._submit && entry._input) entry._submit.disabled = !(entry._input.value || "").trim();
   root.classList.remove("done");
 }
 

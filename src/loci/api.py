@@ -2025,29 +2025,32 @@ def _parse_moment(value) -> Optional[datetime]:
     return moment.astimezone(timezone.utc)
 
 
-def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[datetime]]:
-    """(label, age anchor) when the note is closed, else (None, None).
+def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[datetime], Optional[datetime]]:
+    """(label, age anchor, closed date) when the note is closed, else
+    (None, None, None).
 
     Closed comes from its lifecycle: a status-ish field holding a terminal
-    value (`Done`, `Finished`, …) closes the note, with `updated_at` as the age
-    anchor, and an open status (todo, in-progress, draft, evergreen, …) means
-    it is not closed. Only a note with NO status-ish field is timeline-only —
-    an event, say: once `end_at` (or `start_at` when it has no end) is in the
-    past it is "Ended", anchored at the later of `updated_at` and the timeline
-    end. The status gate keeps a task/note that merely carries an ad-hoc
+    value (`Done`, `Finished`, …) closes the note, with `updated_at` as both
+    the age anchor and the closed date, and an open status (todo, in-progress,
+    draft, evergreen, …) means it is not closed. Only a note with NO status-ish
+    field is timeline-only — an event, say: once `end_at` (or `start_at` when
+    it has no end) is in the past it is "Ended". Its age anchor is the later of
+    `updated_at` and the timeline end, but the closed date shown is the
+    timeline end itself (an edit after the event does not change when it
+    ended). The status gate keeps a task/note that merely carries an ad-hoc
     start_at/end_at from being offered while it is still open."""
     statuses = _status_values(fm)
     updated = _parse_moment(fm.get("updated_at"))
     if statuses:
         label = _closed_label(fm)
         if label:
-            return label, updated
-        return None, None
+            return label, updated, updated
+        return None, None, None
     end = _parse_moment(fm.get("end_at")) or _parse_moment(fm.get("start_at"))
     if end is None or end > now:
-        return None, None
+        return None, None, None
     moments = [m for m in (updated, end) if m is not None]
-    return "Ended", (max(moments) if moments else None)
+    return "Ended", (max(moments) if moments else None), end
 
 
 def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Optional[tuple[str, str, dict]]:
@@ -2058,11 +2061,12 @@ def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Op
     `updated_at`, or the later of that and the timeline end for an event) and
     no parent task (via belongs-to / is-part-of, or the inverse parent-of /
     has-part) is still todo/in-progress. An active project, topic or entity
-    parent does not block."""
+    parent does not block. The reason's date and day count are from the closed
+    date (the timeline end for an event), not from a later edit."""
     info = meta.get(uid)
     if not info or info["state"] != "active":
         return None
-    label, anchor = info["closed_label"], info["anchor"]
+    label, anchor, closed_at = info["closed_label"], info["anchor"], info.get("closed_at")
     if not label or anchor is None:
         return None
     if now - anchor < timedelta(days=ARCHIVE_AFTER_DAYS):
@@ -2071,9 +2075,10 @@ def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Op
         parent = meta.get(parent_uid)
         if parent and parent["state"] == "active" and parent["open_work"]:
             return None
-    days = (now - anchor).days
+    shown = closed_at or anchor
+    days = (now - shown).days
     day_word = "day" if days == 1 else "days"
-    closed_on = anchor.date().isoformat()
+    closed_on = shown.date().isoformat()
     reason = f"{label} {closed_on} ({days} {day_word} ago)"
     return reason, closed_on, {"label": label, "date": closed_on, "days": days}
 
@@ -2102,7 +2107,7 @@ def _apply_archive_answer(answer: str, note_uids: list) -> dict:
         if p.is_dir():
             raise ValueError(f"{p.name} is a folder, not a note; nothing was changed.")
         fm, body = _read_note(p)
-        label, _ = _closed_moment(fm, now)
+        label, _, _ = _closed_moment(fm, now)
         if label is None:
             raise ValueError(
                 f"Note {uid} is not a closed item (no terminal status and no ended "
@@ -2398,11 +2403,12 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
                     elif rel_type in ("parent-of", "has-part"):
                         parents.setdefault(target_uid, set()).add(uid)
         statuses = _status_values(fm)
-        closed_label, anchor = _closed_moment(fm, now)
+        closed_label, anchor, closed_at = _closed_moment(fm, now)
         meta[uid] = {
             "state": str(fm.get("state") or "active").strip().lower(),
             "closed_label": closed_label,
             "anchor": anchor,
+            "closed_at": closed_at,
             "open_work": any(s in ARCHIVE_OPEN_PARENT_STATUSES for s in statuses),
         }
         value = fm.get("needs_user_review")

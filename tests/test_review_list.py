@@ -2486,6 +2486,23 @@ def test_future_or_recently_ended_event_is_not_offered(tmp_vault):
     assert vault_api.review_list()["total"] == 0
 
 
+def test_event_edited_after_it_ended_keeps_its_end_date_in_the_reason(tmp_vault):
+    """The age anchor is the later edit, but the shown date is when it ended."""
+    note = _save("Edited old event", type="event", extra={"start_at": _ago(400)})
+    _rewrite(
+        note["uid"],
+        start_at=_ago(400),
+        end_at="2025-01-01T00:00:00Z",
+        updated_at=_ago(120),
+    )
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["reason"].startswith("Ended 2025-01-01 ")
+    assert entries[0]["archive"]["date"] == "2025-01-01"
+
+
 def test_active_parent_task_blocks_the_offer(tmp_vault):
     parent = _save("Open parent", type="task", extra={"status": "todo"})
     child = _save(

@@ -185,9 +185,9 @@ def _seed_node(tmp_vault):
     return note
 
 
-def _review_result():
+def _review_result(language="en"):
     r = api.review_list()
-    return {"structuredContent": {"review": "shown", **r}, "_meta": {"loci/language": "en"}}
+    return {"structuredContent": {"review": "shown", **r}, "_meta": {"loci/language": language}}
 
 
 def test_another_type_lists_candidate_names_not_just_a_text_box(card, tmp_vault):
@@ -369,4 +369,19 @@ def test_archive_entry_keep_writes_nothing_and_says_so(card, tmp_vault):
     assert calls[1]["arguments"]["answer"] == "Archive"
     expect(entry.locator("[data-testid=rl-sent]")).to_have_text("Resolved")
     assert "state: archived" in api.get(note["uid"])
+    assert card.errors == []
+
+
+def test_archive_reason_is_translated_in_the_russian_card(card, tmp_vault):
+    _seed_archive_candidate(tmp_vault)
+    view = card(_review_result(language="ru-RU"))
+
+    entry = view.locator("[data-testid='rl-entry'][data-kind='archive']")
+    expect(entry.locator("[data-testid='rl-question']")).to_contain_text("Архивировать завершённый элемент?")
+    expect(entry.locator("[data-testid='rl-kind']")).to_have_text("архив")
+    reason = entry.locator("[data-testid='rl-reason']")
+    expect(reason).to_contain_text("Готово ")
+    expect(reason).to_contain_text("дн. назад")
+    expect(entry.locator("[data-testid='rl-answer'][data-answer='Archive']")).to_contain_text("Архивировать")
+    expect(entry.locator("[data-testid='rl-answer'][data-answer='Keep']")).to_contain_text("Оставить")
     assert card.errors == []
