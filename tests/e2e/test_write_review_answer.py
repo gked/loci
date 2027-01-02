@@ -278,7 +278,13 @@ def test_archive_answer_archives_from_the_review_page(app_page, base_url, e2e_va
                 method: 'POST', headers: {'x-loci-token': token},
             });
             if (!res.ok) throw new Error('undo failed: ' + res.status);
-            return (await res.json()).restored !== false;
+            const body = await res.json();
+            if (!body.undone || body.undone_commit !== last.commit) {
+                throw new Error('undo did not restore the archive change');
+            }
+            return true;
         }""", E2E_API_TOKEN)
+        node = json.load(urllib.request.urlopen(f"{base_url}/api/nodes/aaa00001"))
+        assert node["frontmatter"]["state"] == "active"
     finally:
         path.write_text(original, encoding="utf-8")
