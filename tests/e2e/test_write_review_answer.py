@@ -189,3 +189,55 @@ def test_merge_answer_folds_the_duplicate_into_the_target(app_page, restore_merg
     expect(target_row).to_be_visible()
     target_row.click()
     expect(app_page.locator("[data-testid='node-body']")).to_contain_text("Body for E2E Review Merge Duplicate")
+
+
+_OLD_TASK_UID = "e2e00099"
+
+
+@pytest.fixture
+def old_finished_task(e2e_vault):
+    """A done task last changed long ago, written straight into the e2e vault:
+    review_list walks files (not the graph), so the review page derives an
+    archive entry for it. Removed afterwards — the graph never indexed it, so
+    the fixture-composition counts stay untouched."""
+    path = e2e_vault / "e2e-old-finished-task.md"
+    path.write_text(
+        "---\n"
+        f"uid: {_OLD_TASK_UID}\n"
+        "type: task\n"
+        "subtype: chore\n"
+        "title: E2E Old Finished Task\n"
+        "author: self\n"
+        "state: active\n"
+        "created_at: '2025-01-01T00:00:00Z'\n"
+        "updated_at: '2025-01-01T00:00:00Z'\n"
+        "archived_at: null\n"
+        "status: done\n"
+        "tags: []\n"
+        "domains: []\n"
+        "relations: []\n"
+        "references: []\n"
+        "---\n\nDone long ago.\n",
+        encoding="utf-8",
+    )
+    yield _OLD_TASK_UID
+    path.unlink(missing_ok=True)
+
+
+def test_archive_entry_keep_stays_on_the_review_page(app_page, old_finished_task):
+    """The React review page renders a derived archive entry; Keep writes
+    nothing, shows a notice, and leaves the entry on the list and answerable."""
+    _open_review(app_page)
+
+    entry = _note_entry(app_page, old_finished_task)
+    expect(entry).to_have_attribute("data-kind", "archive")
+    expect(entry.locator("[data-testid='review-question']")).to_contain_text("Archive this completed item?")
+    expect(entry.locator("[data-testid='review-reason']")).to_contain_text("Done 2025-01-01")
+    for answer in ("Archive", "Keep"):
+        expect(entry.locator(f"[data-testid='review-answer'][data-answer='{answer}']")).to_be_visible()
+
+    entry.locator("[data-testid='review-answer'][data-answer='Keep']").click()
+
+    expect(entry.locator("[data-testid='review-notice']")).to_contain_text("stays on the review list")
+    expect(app_page.locator(f"[data-testid='review-notes'][title='{old_finished_task}']")).to_have_count(1)
+    expect(entry.locator("[data-testid='review-answer'][data-answer='Archive']")).to_be_enabled()

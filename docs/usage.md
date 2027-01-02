@@ -152,7 +152,8 @@ finished, an event whose date has passed. Once such a note has been closed and
 untouched for 90 days, and no parent task of it is still todo or in progress, it
 appears with the question "Archive this completed item?" and two answers:
 **Archive** sets `state: archived` and `archived_at` — the note drops out of
-default searches and can be restored by setting `state` back to `active` — while
+default searches and can be restored by setting `state` back to `active` and
+`archived_at` to `null` — while
 **Keep** writes nothing, so the question stays on the list. A parent project,
 topic or entity that is still active does not block archiving.
 

@@ -75,6 +75,20 @@ test("review questions are translated for display only", () => {
   }
 });
 
+test("archive reasons are translated for display only", () => {
+  for (const en of [
+    "Done", "Cancelled", "Duplicate", "Completed", "Abandoned", "Finished", "Ended",
+    "{label} {date} ({days} days ago)",
+  ]) {
+    const ru = translate(en, "ru-RU");
+    assert.notEqual(ru, en, `${en} must have a Russian entry`);
+  }
+  assert.equal(
+    translate("{label} {date} ({days} days ago)", "ru-RU", { label: "Готово", date: "2026-04-28", days: 247 }),
+    "Готово 2026-04-28 (247 дн. назад)",
+  );
+});
+
 test("setup and settings strings are translated for display only", () => {
   for (const en of [
     "Setup",

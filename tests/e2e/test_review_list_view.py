@@ -359,4 +359,14 @@ def test_archive_entry_keep_writes_nothing_and_says_so(card, tmp_vault):
 
     expect(entry.locator("[data-testid=rl-sent]")).to_have_text("Kept — stays on the review list")
     assert api.get(note["uid"]) == before
+    # Keep leaves the entry answerable in the same card: Archive can follow.
+    archive_button = entry.locator("[data-testid='rl-answer'][data-answer='Archive']")
+    expect(archive_button).to_be_enabled()
+    archive_button.click()
+    _wait_for_call(card.page, "apply_review_answer", 2)
+    calls = _calls(card.page, "apply_review_answer")
+    assert calls[1]["arguments"]["kind"] == "archive"
+    assert calls[1]["arguments"]["answer"] == "Archive"
+    expect(entry.locator("[data-testid=rl-sent]")).to_have_text("Resolved")
+    assert "state: archived" in api.get(note["uid"])
     assert card.errors == []

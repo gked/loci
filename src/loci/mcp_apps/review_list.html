@@ -196,6 +196,21 @@ const KIND_RU = {
   relation: "связь", duplicate: "дубликат", task: "задача", node: "заметка",
   archive: "архив",
 };
+// An archive entry's derived reason starts with one of these closure words;
+// translate it for display in Russian (the server formats the English reason).
+const ARCHIVE_LABEL_RU = {
+  "Done": "Готово", "Cancelled": "Отменено", "Duplicate": "Дубликат",
+  "Completed": "Завершено", "Abandoned": "Заброшено", "Finished": "Завершено",
+  "Ended": "Завершилось",
+};
+function reasonText(entry) {
+  const info = entry && entry.archive;
+  if (lang === "ru" && entry && entry.kind === "archive" && info) {
+    const label = ARCHIVE_LABEL_RU[info.label] || info.label || "";
+    return label + " " + (info.date || "") + " (" + (info.days ?? "") + " дн. назад)";
+  }
+  return entry && entry.reason ? String(entry.reason) : "";
+}
 // The review question each kind asks, translated for display only — the English
 // string is what the API sends (mirrors app/src/lib/i18n.js and _review_list_text).
 const QUESTION_RU = {
@@ -340,6 +355,15 @@ function disableEntry(entry) {
   root.classList.add("done");
 }
 
+// Re-enable an entry whose answer wrote nothing ("Keep": it stays on the list,
+// so the user must still be able to pick Archive without reopening the card).
+function enableEntry(entry) {
+  entry._done = false;
+  const root = entry._root;
+  root.querySelectorAll("button, input").forEach((n) => { n.disabled = false; });
+  root.classList.remove("done");
+}
+
 function setBusy(entry, on) {
   const root = entry._root;
   root.querySelectorAll("button").forEach((n) => { n.disabled = on; });
@@ -363,8 +387,11 @@ async function sendAnswer(entry, answer, extra) {
   if (extra) args.extra = extra;      // omit when empty/undefined
   try {
     const out = await callTool("apply_review_answer", args);
-    if (sent) {
-      sent.textContent = (out && out.kept) ? T("kept") : T("resolved");
+    if (out && out.kept) {
+      if (sent) { sent.textContent = T("kept"); sent.classList.remove("fail"); }
+      enableEntry(entry);
+    } else if (sent) {
+      sent.textContent = T("resolved");
       sent.classList.remove("fail");
     }
   } catch (err) {
@@ -463,7 +490,7 @@ function entryBlock(entry) {
   ]);
   root.append(question);
 
-  const reason = el("div", { class: "reason", testid: "rl-reason" }, entry.reason ? String(entry.reason) : "");
+  const reason = el("div", { class: "reason", testid: "rl-reason" }, reasonText(entry));
   root.append(reason);
 
   const meta = el("div", { class: "meta" }, [

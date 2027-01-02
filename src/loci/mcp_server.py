@@ -788,6 +788,31 @@ def _question_text(question: str, lang: str) -> str:
     return question
 
 
+# The closure word an archive entry's derived reason starts with, in Russian.
+_ARCHIVE_LABEL_RU = {
+    "Done": "Готово",
+    "Cancelled": "Отменено",
+    "Duplicate": "Дубликат",
+    "Completed": "Завершено",
+    "Abandoned": "Заброшено",
+    "Finished": "Завершено",
+    "Ended": "Завершилось",
+}
+
+
+def _entry_reason_text(entry: dict, lang: str) -> str:
+    """An entry's reason for display. An archive entry's reason is derived by
+    the server (the server ignores the reason echoed back with an archive
+    answer), so it is shown translated in Russian; a stored kind's reason is
+    matched verbatim, so it is always printed exactly as stored."""
+    reason = str(entry.get("reason") or "")
+    info = entry.get("archive")
+    if lang == "ru-RU" and entry.get("kind") == "archive" and isinstance(info, dict):
+        label = _ARCHIVE_LABEL_RU.get(str(info.get("label") or ""), str(info.get("label") or ""))
+        return f"{label} {info.get('date', '')} ({info.get('days', '')} дн. назад)"
+    return reason
+
+
 def _fill_answer_type(entry: dict, answer: str) -> str:
     """Fill the relation answer's `<type>` placeholder with the target's subtype
     when it has one, else its type (the same substitution the card makes before
@@ -824,9 +849,10 @@ def _review_list_text(result: dict) -> str:
     for i, entry in enumerate(entries, 1):
         kind = entry.get("kind", "")
         question = _question_text(str(entry.get("question") or ""), lang)
-        # The reason is matched verbatim by the server, so print it exactly —
-        # JSON-quoted, whitespace and newlines intact — never stripped.
-        reason = str(entry.get("reason") or "")
+        # For stored kinds the reason is matched verbatim by the server, so
+        # print it exactly — JSON-quoted, whitespace and newlines intact — never
+        # stripped. An archive entry's derived reason is shown localized.
+        reason = _entry_reason_text(entry, lang)
         reason_text = json.dumps(reason, ensure_ascii=False) if reason else "(no reason)"
         target = entry.get("target")
         notes = entry.get("notes") or []
@@ -867,7 +893,8 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     at the wrong node, a duplicate title, a task the user was unsure about, a
     node whose type is in doubt, or an `archive` entry — a closed note (a task
     done, a finished reading log, an ended event, …) untouched for 90 days
-    with no active parent task, asking whether to archive it (Archive / Keep).
+    with no parent task still todo or in-progress, asking whether to archive it
+    (Archive / Keep).
     `reason` is the question; `notes` are the notes
     it affects; `target` is the node a relation/duplicate item points at (else
     null); `answers` are the answer labels. An `archive` entry is derived, not

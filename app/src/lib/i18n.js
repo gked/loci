@@ -130,6 +130,16 @@ const ru = {
   "Do you want this task or project?": "Хотите эту задачу или проект?",
   "Do you want to keep this note?": "Хотите оставить эту заметку?",
   "Archive this completed item?": "Архивировать завершённый элемент?",
+  // The closure word an archive entry's derived reason starts with, and the
+  // reason template it fills. English uses the server's reason text verbatim.
+  "Done": "Готово",
+  "Cancelled": "Отменено",
+  "Duplicate": "Дубликат",
+  "Completed": "Завершено",
+  "Abandoned": "Заброшено",
+  "Finished": "Завершено",
+  "Ended": "Завершилось",
+  "{label} {date} ({days} days ago)": "{label} {date} ({days} дн. назад)",
 
   // Review — the kind badge and the answer labels. The English label is the key
   // and what is sent to the server; only the display is translated. "Another

@@ -2326,6 +2326,7 @@ def test_archive_candidate_is_derived_from_a_closure_old_enough(tmp_vault):
     assert entry["reason"].startswith("Done ")
     assert "(200 days ago)" in entry["reason"]
     assert entry["added"] == entry["reason"].split()[1].strip("(")
+    assert entry["archive"] == {"label": "Done", "date": entry["added"], "days": 200}
     # Derived: nothing is stored on the note.
     fm, _ = _frontmatter(note["uid"])
     assert "needs_user_review" not in fm
@@ -2408,6 +2409,73 @@ def test_ended_event_is_offered_by_its_timeline(tmp_vault):
     assert "(200 days ago)" in entries[0]["reason"]
 
 
+def test_start_at_only_event_is_offered_by_its_timeline(tmp_vault):
+    """An event with no end_at uses its start_at as the timeline end."""
+    note = _save("Past meetup", type="event", extra={"start_at": _ago(150)})
+    _rewrite(note["uid"], updated_at=_ago(150), start_at=_ago(150))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["reason"].startswith("Ended ")
+    assert "(150 days ago)" in entries[0]["reason"]
+
+
+def test_native_yaml_date_is_parsed_for_the_age(tmp_vault):
+    """An unquoted frontmatter date loads as a datetime.date, not a string."""
+    from datetime import date
+
+    note = _save("Date object aged", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=date(2025, 1, 1))
+    assert "updated_at: 2025-01-01" in vault_api.get(note["uid"])
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["archive"]["date"] == "2025-01-01"
+
+
+def test_open_status_with_a_past_start_at_is_not_offered(tmp_vault):
+    """A timeline alone closes only a note with no status-ish field: an open
+    task/document/project that happens to carry start_at/end_at stays open."""
+    for type_, extra in (
+        ("task", {"status": "in-progress"}),
+        ("document", {"subtype": "note", "status": "draft"}),
+        ("project", {"status": "active"}),
+    ):
+        note = _save(f"Open {type_}", type=type_, extra=extra)
+        _rewrite(note["uid"], updated_at=_ago(300), start_at=_ago(300), end_at=_ago(200))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_a_stored_archive_item_is_ignored(tmp_vault):
+    """`archive` is derived only: a hand-written needs_user_review item of that
+    kind must not become an entry (the linter rejects it too)."""
+    note = _save(
+        "Hand-written archive item",
+        type="task",
+        needs_user_review=[{"item": "archive", "reason": "hand written", "added": "2026-01-01"}],
+    )
+    _rewrite(note["uid"], updated_at=_ago(200), status="done")
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["reason"].startswith("Done ")
+    assert entries[0]["reason"] != "hand written"
+
+
+def test_russian_text_fallback_translates_an_archive_reason():
+    entry = {
+        "kind": "archive",
+        "reason": "Done 2026-04-28 (247 days ago)",
+        "archive": {"label": "Done", "date": "2026-04-28", "days": 247},
+    }
+    assert server._entry_reason_text(entry, "ru-RU") == "Готово 2026-04-28 (247 дн. назад)"
+    assert server._entry_reason_text(entry, "en") == "Done 2026-04-28 (247 days ago)"
+
+
 def test_future_or_recently_ended_event_is_not_offered(tmp_vault):
     future = _save("Next week", type="event", extra={"start_at": _ago(-7)})
     _rewrite(future["uid"], updated_at=_ago(300), start_at=_ago(-7), end_at=_ago(-2))
@@ -2438,6 +2506,32 @@ def test_active_parent_task_blocks_via_inverse_parent_of(tmp_vault):
         type="task",
         extra={"status": "in-progress"},
         relations=[{"uid": child["uid"], "type": "parent-of"}],
+    )
+    _rewrite(child["uid"], updated_at=_ago(200))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_active_parent_task_blocks_via_is_part_of(tmp_vault):
+    parent = _save("Open parent", type="task", extra={"status": "todo"})
+    child = _save(
+        "Done child",
+        type="task",
+        extra={"status": "done"},
+        relations=[{"uid": parent["uid"], "type": "is-part-of"}],
+    )
+    _rewrite(child["uid"], updated_at=_ago(200))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_active_parent_task_blocks_via_inverse_has_part(tmp_vault):
+    child = _save("Done child", type="task", extra={"status": "done"})
+    _save(
+        "Parent with parts",
+        type="task",
+        extra={"status": "todo"},
+        relations=[{"uid": child["uid"], "type": "has-part"}],
     )
     _rewrite(child["uid"], updated_at=_ago(200))
 

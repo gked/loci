@@ -198,7 +198,13 @@ function ReviewEntry({ entry, onResolved }) {
         fontFamily: "var(--font-display)", fontWeight: 500, fontSize: 17, lineHeight: 1.3,
         color: "var(--t-fg)", marginBottom: 8, overflowWrap: "anywhere",
       }}>
-        {entry.reason}
+        {entry.kind === "archive" && entry.archive
+          ? t("{label} {date} ({days} days ago)", {
+              label: t(entry.archive.label),
+              date: entry.archive.date,
+              days: entry.archive.days,
+            })
+          : entry.reason}
       </div>
 
       <div className="tel" style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", marginBottom: 12 }}>

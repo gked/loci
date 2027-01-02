@@ -2028,14 +2028,21 @@ def _parse_moment(value) -> Optional[datetime]:
 def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[datetime]]:
     """(label, age anchor) when the note is closed, else (None, None).
 
-    Closed: a status-ish field holds a terminal value (`Done`, `Finished`, …)
-    with `updated_at` as the age anchor; or a timeline has ended — an event
-    whose `end_at` (or `start_at` when it has no end) is in the past — with the
-    later of `updated_at` and the timeline end as the anchor."""
-    label = _closed_label(fm)
+    Closed comes from its lifecycle: a status-ish field holding a terminal
+    value (`Done`, `Finished`, …) closes the note, with `updated_at` as the age
+    anchor, and an open status (todo, in-progress, draft, evergreen, …) means
+    it is not closed. Only a note with NO status-ish field is timeline-only —
+    an event, say: once `end_at` (or `start_at` when it has no end) is in the
+    past it is "Ended", anchored at the later of `updated_at` and the timeline
+    end. The status gate keeps a task/note that merely carries an ad-hoc
+    start_at/end_at from being offered while it is still open."""
+    statuses = _status_values(fm)
     updated = _parse_moment(fm.get("updated_at"))
-    if label:
-        return label, updated
+    if statuses:
+        label = _closed_label(fm)
+        if label:
+            return label, updated
+        return None, None
     end = _parse_moment(fm.get("end_at")) or _parse_moment(fm.get("start_at"))
     if end is None or end > now:
         return None, None
@@ -2043,15 +2050,15 @@ def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[dat
     return "Ended", (max(moments) if moments else None)
 
 
-def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Optional[tuple[str, str]]:
-    """(reason, added date) when `uid` is a closed active note eligible for the
-    archive review entry, else None.
+def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Optional[tuple[str, str, dict]]:
+    """(reason, added date, archive info) when `uid` is a closed active note
+    eligible for the archive review entry, else None.
 
     Eligible when closed and untouched for ARCHIVE_AFTER_DAYS (anchor
     `updated_at`, or the later of that and the timeline end for an event) and
-    no parent task (via belongs-to / is-part-of, or the inverse parent-of)
-    is still todo/in-progress. An active project, topic or entity parent does
-    not block."""
+    no parent task (via belongs-to / is-part-of, or the inverse parent-of /
+    has-part) is still todo/in-progress. An active project, topic or entity
+    parent does not block."""
     info = meta.get(uid)
     if not info or info["state"] != "active":
         return None
@@ -2067,7 +2074,8 @@ def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Op
     days = (now - anchor).days
     day_word = "day" if days == 1 else "days"
     closed_on = anchor.date().isoformat()
-    return f"{label} {closed_on} ({days} {day_word} ago)", closed_on
+    reason = f"{label} {closed_on} ({days} {day_word} ago)"
+    return reason, closed_on, {"label": label, "date": closed_on, "days": days}
 
 
 def _apply_archive_answer(answer: str, note_uids: list) -> dict:
@@ -2308,13 +2316,15 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     question does not disappear when its note is archived.
 
     An `archive` entry is never stored in `needs_user_review`: it is derived for
-    an active note that is closed (a status-ish field holds a terminal value —
-    done, cancelled, duplicate, completed, abandoned, finished — or a timeline
-    has ended, an event whose end_at/start_at is in the past) and has been
-    closed and untouched for ARCHIVE_AFTER_DAYS, with no parent task (via
-    belongs-to / is-part-of or the inverse parent-of) still todo/in-progress.
-    Its `reason` reads e.g. "Done 2026-04-28 (247 days ago)"; `target` is None,
-    `notes` its single note, and the answers are Archive / Keep.
+    an active note that is closed — a status-ish field holds a terminal value
+    (done, cancelled, duplicate, completed, abandoned, finished), or a note
+    with no status-ish field has an ended timeline (an event whose end_at /
+    start_at is in the past) — and has been closed and untouched for
+    ARCHIVE_AFTER_DAYS, with no parent task (via belongs-to / is-part-of or the
+    inverse parent-of / has-part) still todo/in-progress. Its `reason` reads
+    e.g. "Done 2026-04-28 (247 days ago)"; `target` is None, `notes` its single
+    note, the answers are Archive / Keep, and `archive` carries
+    {label, date, days} for localizing the reason.
 
     Returns {entries, total, offset, limit, next_offset}. `entries` is the page
     of at most `limit` items from `offset`; `next_offset` is None on the last
@@ -2385,7 +2395,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
                     rel_type = str(rel.get("type") or "")
                     if rel_type in ("belongs-to", "is-part-of"):
                         parents.setdefault(uid, set()).add(target_uid)
-                    elif rel_type == "parent-of":
+                    elif rel_type in ("parent-of", "has-part"):
                         parents.setdefault(target_uid, set()).add(uid)
         statuses = _status_values(fm)
         closed_label, anchor = _closed_moment(fm, now)
@@ -2406,7 +2416,9 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             if not isinstance(item, dict):
                 continue
             kind = str(item.get("item") or "")
-            if kind not in REVIEW_ANSWERS:
+            # `archive` is derived only; a hand-written stored `archive` item
+            # cannot be answered through its branch and is ignored.
+            if kind not in REVIEW_ANSWERS or kind == "archive":
                 continue
             target_uid = str(item["uid"]) if item.get("uid") else None
             reason = str(item.get("reason") or "")
@@ -2466,7 +2478,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
         candidate = _archive_candidate(uid, meta, parents, now)
         if candidate is None:
             continue
-        reason, added = candidate
+        reason, added, archive_info = candidate
         archive_entries.append({
             "kind": "archive",
             "question": REVIEW_QUESTIONS["archive"],
@@ -2475,6 +2487,7 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
             "target": None,
             "notes": [nodes[uid]],
             "answers": list(REVIEW_ANSWERS["archive"]),
+            "archive": archive_info,
         })
     archive_entries.sort(key=lambda e: (e["added"], e["notes"][0]["uid"]))
     entries.extend(archive_entries)

@@ -1342,6 +1342,9 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
         ("duplicate", "дубликат"),
         ("task", "задача"),
         ("node", "заметка"),
+        ("archive", "архив"),
+        ("Archive", "Архивировать"),
+        ("Keep", "Оставить"),
     ):
         assert en in html, en
         assert ru in html, ru
@@ -1356,6 +1359,7 @@ def test_the_review_list_view_translates_the_questions():
         ("Do I already have it?", "Это у меня уже есть?"),
         ("Do you want this task or project?", "Хотите эту задачу или проект?"),
         ("Do you want to keep this note?", "Хотите оставить эту заметку?"),
+        ("Archive this completed item?", "Архивировать завершённый элемент?"),
     ):
         assert en in html, en
         assert ru in html, ru
