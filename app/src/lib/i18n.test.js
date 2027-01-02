@@ -49,13 +49,13 @@ test("review answer labels and kinds are translated for display only", () => {
   const labels = [
     "Yes", "Another <type>", "Remove the link", "Keep both", "Merge",
     "Yes, keep", "Edit", "Delete", "Someone else",
-    "Yes, it is this type", "Change type",
+    "Yes, it is this type", "Change type", "Archive", "Keep",
   ];
   for (const en of labels) {
     const ru = translate(en, "ru-RU");
     assert.notEqual(ru, en, `${en} must have a Russian entry`);
   }
-  for (const kind of ["relation", "duplicate", "task", "node"]) {
+  for (const kind of ["relation", "duplicate", "task", "node", "archive"]) {
     assert.notEqual(translate(kind, "ru-RU"), kind, `${kind} must have a Russian entry`);
   }
   // The "<type>" placeholder survives translation so the caller can fill it.
@@ -68,6 +68,7 @@ test("review questions are translated for display only", () => {
     "Do I already have it?",
     "Do you want this task or project?",
     "Do you want to keep this note?",
+    "Archive this completed item?",
   ]) {
     const ru = translate(en, "ru-RU");
     assert.notEqual(ru, en, `${en} must have a Russian entry`);

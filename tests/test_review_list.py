@@ -2281,3 +2281,341 @@ def _frontmatter(uid):
 
     raw = vault_api.get(uid)
     return load_frontmatter(raw)
+
+
+# ---------------------------------------------------------------------------
+# Derived archive review entries
+# ---------------------------------------------------------------------------
+
+def _ago(days: int) -> str:
+    """An ISO UTC timestamp `days` days before now."""
+    from datetime import datetime, timedelta, timezone
+
+    return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _rewrite(uid, **changes):
+    """Rewrite a saved note's frontmatter fields directly on disk: the archive
+    rule reads files, not the graph."""
+    from loci.tools.frontmatter import load_frontmatter
+    from loci.tools.write_file import serialize_frontmatter
+
+    path = vault_api._resolve_vault_path(uid)
+    fm, body = load_frontmatter(path.read_text(encoding="utf-8"))
+    fm.update(changes)
+    path.write_text(serialize_frontmatter(fm) + "\n" + body.lstrip("\n"), encoding="utf-8")
+
+
+def _archive_entries(result):
+    return [e for e in result["entries"] if e["kind"] == "archive"]
+
+
+def test_archive_candidate_is_derived_from_a_closure_old_enough(tmp_vault):
+    note = _save("Ship old task", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+
+    result = vault_api.review_list()
+
+    assert result["total"] == 1
+    entry = result["entries"][0]
+    assert entry["kind"] == "archive"
+    assert entry["question"] == "Archive this completed item?"
+    assert entry["answers"] == ["Archive", "Keep"]
+    assert entry["target"] is None
+    assert entry["notes"][0]["uid"] == note["uid"]
+    assert entry["reason"].startswith("Done ")
+    assert "(200 days ago)" in entry["reason"]
+    assert entry["added"] == entry["reason"].split()[1].strip("(")
+    # Derived: nothing is stored on the note.
+    fm, _ = _frontmatter(note["uid"])
+    assert "needs_user_review" not in fm
+
+
+def test_recently_closed_note_is_not_offered(tmp_vault):
+    note = _save("Just done", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(89))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+@pytest.mark.parametrize("type_, extra, label", [
+    ("task", {"status": "done"}, "Done"),
+    ("task", {"status": "cancelled"}, "Cancelled"),
+    ("task", {"status": "duplicate"}, "Duplicate"),
+    ("project", {"status": "completed"}, "Completed"),
+    ("project", {"status": "abandoned"}, "Abandoned"),
+])
+def test_every_closed_status_is_offered(tmp_vault, type_, extra, label):
+    """Anything with a status counts, not only done tasks: task cancelled or
+    duplicate, project completed or abandoned."""
+    note = _save(f"Closed {label}", type=type_, extra=extra)
+    _rewrite(note["uid"], updated_at=_ago(200))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["reason"].startswith(f"{label} ")
+
+
+def test_finished_log_is_offered_via_its_log_status(tmp_vault):
+    subject = _save("A book", type="document")
+    note = vault_api.save(
+        type="log",
+        title="Reading the book",
+        body="notes",
+        relations=[],
+        extra_fields={"subject_uid": subject["uid"], "log_status": "finished"},
+    )
+    assert "errors" not in note, note
+    _rewrite(note["uid"], updated_at=_ago(150))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert [e["notes"][0]["uid"] for e in entries] == [note["uid"]]
+    assert entries[0]["reason"].startswith("Finished ")
+
+
+def test_open_statuses_are_not_offered(tmp_vault):
+    """Still-open notes (todo task, draft document, active project) are never
+    archive candidates, however old."""
+    for type_, extra in (
+        ("task", {"status": "todo"}),
+        ("task", {"status": "in-progress"}),
+        ("document", {"subtype": "note", "status": "draft"}),
+        ("project", {"status": "paused"}),
+    ):
+        note = _save(f"Open {type_} {extra.get('status')}", type=type_, extra=extra)
+        _rewrite(note["uid"], updated_at=_ago(400))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_archived_note_is_not_offered(tmp_vault):
+    note = _save("Already archived", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200), state="archived", archived_at=_ago(190))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_ended_event_is_offered_by_its_timeline(tmp_vault):
+    note = _save("Old offsite", type="event", extra={"start_at": _ago(210)})
+    _rewrite(note["uid"], updated_at=_ago(205), start_at=_ago(210), end_at=_ago(200))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert len(entries) == 1
+    assert entries[0]["reason"].startswith("Ended ")
+    assert "(200 days ago)" in entries[0]["reason"]
+
+
+def test_future_or_recently_ended_event_is_not_offered(tmp_vault):
+    future = _save("Next week", type="event", extra={"start_at": _ago(-7)})
+    _rewrite(future["uid"], updated_at=_ago(300), start_at=_ago(-7), end_at=_ago(-2))
+    # Ended recently although last edited long ago: the timeline end is the anchor.
+    recent = _save("Ended last week", type="event", extra={"start_at": _ago(10)})
+    _rewrite(recent["uid"], updated_at=_ago(300), start_at=_ago(10), end_at=_ago(3))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_active_parent_task_blocks_the_offer(tmp_vault):
+    parent = _save("Open parent", type="task", extra={"status": "todo"})
+    child = _save(
+        "Done child",
+        type="task",
+        extra={"status": "done"},
+        relations=[{"uid": parent["uid"], "type": "belongs-to"}],
+    )
+    _rewrite(child["uid"], updated_at=_ago(200))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_active_parent_task_blocks_via_inverse_parent_of(tmp_vault):
+    child = _save("Done child", type="task", extra={"status": "done"})
+    _save(
+        "Parent in progress",
+        type="task",
+        extra={"status": "in-progress"},
+        relations=[{"uid": child["uid"], "type": "parent-of"}],
+    )
+    _rewrite(child["uid"], updated_at=_ago(200))
+
+    assert vault_api.review_list()["total"] == 0
+
+
+def test_closed_or_archived_parent_task_does_not_block(tmp_vault):
+    done_parent = _save("Done parent", type="task", extra={"status": "done"})
+    child = _save(
+        "Done child",
+        type="task",
+        extra={"status": "done"},
+        relations=[{"uid": done_parent["uid"], "type": "belongs-to"}],
+    )
+    archived_parent = _save("Archived parent", type="task", extra={"status": "todo"})
+    _rewrite(archived_parent["uid"], state="archived", archived_at=_ago(100))
+    child2 = _save(
+        "Done child two",
+        type="task",
+        extra={"status": "done"},
+        relations=[{"uid": archived_parent["uid"], "type": "belongs-to"}],
+    )
+    for uid in (child["uid"], child2["uid"]):
+        _rewrite(uid, updated_at=_ago(200))
+
+    assert len(_archive_entries(vault_api.review_list())) == 2
+
+
+def test_active_project_parent_does_not_block(tmp_vault):
+    project = _save("Active project", type="project", extra={"status": "active"})
+    task = _save(
+        "Done task in active project",
+        type="task",
+        extra={"status": "done"},
+        relations=[{"uid": project["uid"], "type": "belongs-to"}],
+    )
+    _rewrite(task["uid"], updated_at=_ago(200))
+
+    entries = _archive_entries(vault_api.review_list())
+
+    assert [e["notes"][0]["uid"] for e in entries] == [task["uid"]]
+
+
+def test_archive_entries_follow_stored_questions_oldest_first(tmp_vault):
+    _save("Unsure task", type="task", needs_user_review=[_task_item("maybe", "2026-12-19")])
+    older = _save("Older done", type="task", extra={"status": "done"})
+    _rewrite(older["uid"], updated_at=_ago(300))
+    newer = _save("Newer done", type="task", extra={"status": "done"})
+    _rewrite(newer["uid"], updated_at=_ago(120))
+
+    entries = vault_api.review_list()["entries"]
+
+    assert [e["kind"] for e in entries] == ["task", "archive", "archive"]
+    assert [e["notes"][0]["uid"] for e in entries[1:]] == [older["uid"], newer["uid"]]
+
+
+def test_review_list_text_includes_archive_entries(tmp_vault):
+    note = _save("Done old", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+
+    text = server._review_list_text(vault_api.review_list())
+
+    assert "Archive this completed item?" in text
+    assert "Archive | Keep" in text
+    assert note["uid"] in text
+
+
+def test_archive_answer_archives_every_note_in_one_undoable_commit(tmp_vault):
+    first = _save("Done one", type="task", extra={"status": "done"})
+    second = _save("Cancelled two", type="task", extra={"status": "cancelled"})
+    _rewrite(first["uid"], updated_at=_ago(200))
+    _rewrite(second["uid"], updated_at=_ago(150))
+    entries = _archive_entries(vault_api.review_list())
+    assert len(entries) == 2
+    before = len(vault_api.history(first["uid"]))
+
+    result = vault_api.apply_review_answer(
+        "archive", None, "Archive", [first["uid"], second["uid"]], entries[0]["reason"]
+    )
+
+    assert result["archived"] is True
+    assert result["note_uids"] == [first["uid"], second["uid"]]
+    fm, _ = _frontmatter(first["uid"])
+    assert fm["state"] == "archived"
+    assert fm["archived_at"]
+    fm2, _ = _frontmatter(second["uid"])
+    assert fm2["state"] == "archived"
+    assert vault_api.review_list()["total"] == 0
+    lc = vault_api.last_change()
+    assert lc["undoable"] is True
+    assert lc["subject"].startswith("Archive ")
+    assert len(vault_api.history(first["uid"])) == before + 1
+
+    vault_api.undo_last_change(lc["commit"])
+    fm, _ = _frontmatter(first["uid"])
+    assert fm["state"] == "active"
+    assert fm.get("archived_at") is None
+    fm2, _ = _frontmatter(second["uid"])
+    assert fm2["state"] == "active"
+
+
+def test_archive_answer_dedupes_repeated_note_uids(tmp_vault):
+    note = _save("Done twice", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+
+    result = vault_api.apply_review_answer(
+        "archive", None, "Archive", [note["uid"], note["uid"]], "Done 200 days ago"
+    )
+
+    assert result["note_uids"] == [note["uid"]]
+    assert len(result["notes"]) == 1
+
+
+def test_keep_writes_nothing_and_the_entry_stays(tmp_vault):
+    note = _save("Done kept", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+    entry = _archive_entries(vault_api.review_list())[0]
+    before = vault_api.get(note["uid"])
+
+    result = vault_api.apply_review_answer("archive", None, "Keep", [note["uid"]], entry["reason"])
+
+    assert result["kept"] is True
+    assert "archived" not in result
+    assert vault_api.get(note["uid"]) == before
+    again = vault_api.review_list()
+    assert [e["notes"][0]["uid"] for e in _archive_entries(again)] == [note["uid"]]
+
+
+def test_archive_answer_refuses_a_note_that_is_not_closed(tmp_vault):
+    note = _save("Still open", type="task")
+
+    with pytest.raises(ValueError, match="not a closed item"):
+        vault_api.apply_review_answer("archive", None, "Archive", [note["uid"]], "x")
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["state"] == "active"
+
+
+def test_archive_answer_refuses_an_already_archived_note(tmp_vault):
+    note = _save("Done archived", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200), state="archived", archived_at=_ago(190))
+
+    with pytest.raises(ValueError, match="already archived"):
+        vault_api.apply_review_answer("archive", None, "Archive", [note["uid"]], "x")
+
+
+def test_archive_answer_rejects_an_unknown_answer_label(tmp_vault):
+    note = _save("Done old", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+
+    with pytest.raises(ValueError, match="Unknown answer"):
+        vault_api.apply_review_answer("archive", None, "Yes", [note["uid"]], "x")
+
+
+def test_mcp_apply_archive_requires_confirmation(tmp_vault):
+    note = _save("Done old", type="task", extra={"status": "done"})
+    _rewrite(note["uid"], updated_at=_ago(200))
+    entry = _archive_entries(vault_api.review_list())[0]
+
+    refused = json_of(_call("apply_review_answer", {
+        "kind": "archive",
+        "target_uid": None,
+        "answer": "Archive",
+        "note_uids": [note["uid"]],
+        "reason": entry["reason"],
+        "user_confirmed": False,
+    }))
+    assert "error" in refused
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["state"] == "active"
+
+    out = json_of(_call("apply_review_answer", {
+        "kind": "archive",
+        "target_uid": None,
+        "answer": "Archive",
+        "note_uids": [note["uid"]],
+        "reason": entry["reason"],
+        "user_confirmed": True,
+    }))
+    assert out.get("archived") is True
+    fm, _ = _frontmatter(note["uid"])
+    assert fm["state"] == "archived"

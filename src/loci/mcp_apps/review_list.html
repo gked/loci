@@ -68,6 +68,7 @@
 // Same type palette as the app (app/src/constants.js), keyed by review-item kind this time.
 const KIND_COLOR = {
   relation: "#e63946", duplicate: "#c062b8", task: "#ff8a00", node: "#1fa050",
+  archive: "#5c6f8a",
 };
 const colorOf = (k) => KIND_COLOR[k] || "#bab0ac";
 
@@ -134,6 +135,7 @@ const STR = {
     moreHint: "More questions follow — ask the assistant to show the next page.",
     sentFailHint: "Could not reach the assistant. Tell it in the chat:",
     resolved: "Resolved",
+    kept: "Kept — stays on the review list",
     restart: "Loci {version} is installed. Restart your agent to use it.",
     available: "Loci {latest} is available.",
     byHand: "To update, run `{command}` and restart your agent.",
@@ -157,6 +159,7 @@ const STR = {
     moreHint: "Есть ещё вопросы — попросите ассистента показать следующую страницу.",
     sentFailHint: "Не удалось связаться с ассистентом. Сообщите ему в чате:",
     resolved: "Применено",
+    kept: "Оставлено — остаётся в списке проверки",
     restart: "Loci {version} установлен. Перезапустите агента, чтобы им пользоваться.",
     available: "Доступен Loci {latest}.",
     byHand: "Чтобы обновить, выполните `{command}` и перезапустите агента.",
@@ -186,9 +189,12 @@ const ANSWER_RU = {
   "Someone else": "Кто-то ещё",
   "Yes, it is this type": "Да, это этот тип",
   "Change type": "Сменить тип",
+  "Archive": "Архивировать",
+  "Keep": "Оставить",
 };
 const KIND_RU = {
   relation: "связь", duplicate: "дубликат", task: "задача", node: "заметка",
+  archive: "архив",
 };
 // The review question each kind asks, translated for display only — the English
 // string is what the API sends (mirrors app/src/lib/i18n.js and _review_list_text).
@@ -197,6 +203,7 @@ const QUESTION_RU = {
   "Do I already have it?": "Это у меня уже есть?",
   "Do you want this task or project?": "Хотите эту задачу или проект?",
   "Do you want to keep this note?": "Хотите оставить эту заметку?",
+  "Archive this completed item?": "Архивировать завершённый элемент?",
 };
 const answerText = (a) => (lang === "ru" && ANSWER_RU[a]) ? ANSWER_RU[a] : a;
 const kindText = (k) => (lang === "ru" && KIND_RU[k]) ? KIND_RU[k] : k;
@@ -355,8 +362,11 @@ async function sendAnswer(entry, answer, extra) {
   };
   if (extra) args.extra = extra;      // omit when empty/undefined
   try {
-    await callTool("apply_review_answer", args);
-    if (sent) { sent.textContent = T("resolved"); sent.classList.remove("fail"); }
+    const out = await callTool("apply_review_answer", args);
+    if (sent) {
+      sent.textContent = (out && out.kept) ? T("kept") : T("resolved");
+      sent.classList.remove("fail");
+    }
   } catch (err) {
     if (sent) { sent.textContent = err.message; sent.classList.add("fail"); }
   }

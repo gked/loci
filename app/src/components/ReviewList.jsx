@@ -15,6 +15,7 @@ const KIND_COLOR = {
   duplicate: "#c062b8",
   task: "#ff8a00",
   node: "#1fa050",
+  archive: "#5c6f8a",
 };
 const colorOf = (kind) => KIND_COLOR[kind] || "#bab0ac";
 
@@ -103,6 +104,11 @@ function ReviewEntry({ entry, onResolved }) {
         setNotice(t("saved — the daily run applies it"));
         setPending(null);
         setValue("");
+        return;
+      }
+      if (result?.kept) {
+        // "Keep" wrote nothing: the entry stays on the review list.
+        setNotice(t("kept — stays on the review list"));
         return;
       }
       // Resolved, removed, unlinked, relinked or deleted: the entry is gone.

@@ -192,7 +192,9 @@ not come back every run.
 Show one short line: what was saved today and how many items wait for review.
 Also name any stored edits Step 4 kept (with their `reason`), so the user knows
 they still need a decision. Then call `loci__review_list()` and present the list
-(the card if the client can show one, otherwise the text). Then call `loci__record_daily_run(iso=<start time>)` with
+(the card if the client can show one, otherwise the text). An `archive` entry
+asks whether to archive a closed note untouched for 90 days: `Archive` patches
+its state to archived, `Keep` writes nothing and the entry stays listed. Then call `loci__record_daily_run(iso=<start time>)` with
 the start time you noted in Step 1 to record the run as successful, and stop —
 the NEXT run starts after this run's START, not its end, so a Slack message or a
 chat that arrived mid-run is not skipped. Do not answer the review questions

@@ -303,3 +303,60 @@ def test_someone_else_arms_the_freeform(card, tmp_vault):
     someone_else.click()
     expect(freeform_input).to_be_visible()
     assert card.errors == []
+
+
+def _seed_archive_candidate(tmp_vault):
+    """A done task last changed 200 days ago: review_list derives an archive entry."""
+    from datetime import datetime, timedelta, timezone
+
+    from loci.tools.frontmatter import load_frontmatter
+    from loci.tools.write_file import serialize_frontmatter
+
+    note = api.save(
+        type="task",
+        title="Old finished task",
+        body="b",
+        relations=[],
+        extra_fields={"status": "done", "subtype": "chore"},
+    )
+    path = api._resolve_vault_path(note["uid"])
+    fm, body = load_frontmatter(path.read_text(encoding="utf-8"))
+    fm["updated_at"] = (datetime.now(timezone.utc) - timedelta(days=200)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    path.write_text(serialize_frontmatter(fm) + "\n" + body.lstrip("\n"), encoding="utf-8")
+    return note
+
+
+def test_archive_entry_renders_and_its_archive_answer_applies(card, tmp_vault):
+    note = _seed_archive_candidate(tmp_vault)
+    view = card(_review_result())
+
+    entry = view.locator("[data-testid='rl-entry'][data-kind='archive']")
+    expect(entry).to_have_count(1)
+    expect(entry.locator("[data-testid='rl-question']")).to_contain_text("Archive this completed item?")
+    expect(entry.locator("[data-testid='rl-kind']")).to_have_text("archive")
+
+    entry.locator("[data-testid='rl-answer'][data-answer='Archive']").click()
+    _wait_for_call(card.page, "apply_review_answer")
+
+    args = _calls(card.page, "apply_review_answer")[0]["arguments"]
+    assert args["kind"] == "archive"
+    assert args["answer"] == "Archive"
+    assert args["note_uids"] == [note["uid"]]
+    expect(entry.locator("[data-testid=rl-sent]")).to_have_text("Resolved")
+    assert api.get(note["uid"]).startswith("---")      # still readable
+    assert "state: archived" in api.get(note["uid"])
+    assert card.errors == []
+
+
+def test_archive_entry_keep_writes_nothing_and_says_so(card, tmp_vault):
+    note = _seed_archive_candidate(tmp_vault)
+    before = api.get(note["uid"])
+    view = card(_review_result())
+
+    entry = view.locator("[data-testid='rl-entry'][data-kind='archive']")
+    entry.locator("[data-testid='rl-answer'][data-answer='Keep']").click()
+    _wait_for_call(card.page, "apply_review_answer")
+
+    expect(entry.locator("[data-testid=rl-sent]")).to_have_text("Kept — stays on the review list")
+    assert api.get(note["uid"]) == before
+    assert card.errors == []

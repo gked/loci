@@ -17,7 +17,7 @@ import logging
 import re
 import sys
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -1919,6 +1919,10 @@ REVIEW_ANSWERS = {
     "duplicate": ["Keep both", "Merge"],
     "task": ["Yes, keep", "Edit", "Delete"],
     "node": ["Yes, it is this type", "Change type", "Delete"],
+    # Derived, never stored on a note: offered for a closed note (done task,
+    # finished reading log, ended event, …) that has been closed and untouched
+    # for ARCHIVE_AFTER_DAYS and has no active parent task.
+    "archive": ["Archive", "Keep"],
 }
 
 # The question each review-item kind asks, shown above the item's `reason`.
@@ -1935,6 +1939,7 @@ REVIEW_QUESTIONS = {
     "duplicate": "Do I already have it?",
     "task": _TASK_PROJECT_QUESTION,
     "node": _KEEP_NOTE_QUESTION,
+    "archive": "Archive this completed item?",
 }
 
 
@@ -1943,6 +1948,185 @@ def _node_question(note_type: str) -> str:
     the task/project question, every other type gets the neutral one (a `node`
     item can sit on an entity the agent was unsure about, not only a task)."""
     return _TASK_PROJECT_QUESTION if note_type in ("task", "project") else _KEEP_NOTE_QUESTION
+
+
+# ---------------------------------------------------------------------------
+# Archive review candidates — a derived kind, never stored in needs_user_review.
+# A closed note untouched for ARCHIVE_AFTER_DAYS is offered for archiving on
+# every review_list walk; it disappears once archived (or once it stops being
+# closed). Nothing is written until the user answers "Archive".
+# ---------------------------------------------------------------------------
+
+ARCHIVE_AFTER_DAYS = 90
+
+# Status values that mean the note is closed (no longer open work). Read from
+# any status-ish field (`status`, `log_status`, `read_status`, …): every type
+# with a lifecycle uses one of these values, while open states (active, paused,
+# todo, in-progress, draft, evergreen) are not in the set.
+ARCHIVE_CLOSED_STATUSES = {
+    "done": "Done",
+    "cancelled": "Cancelled",
+    "duplicate": "Duplicate",
+    "completed": "Completed",
+    "abandoned": "Abandoned",
+    "finished": "Finished",
+}
+# A parent task holding one of these values is still open work, so its closed
+# children are not offered for archiving.
+ARCHIVE_OPEN_PARENT_STATUSES = {"todo", "in-progress"}
+
+
+def _status_values(fm: dict) -> list[str]:
+    """Every non-empty value of a status-ish field (`status` or `*_status`),
+    lowercased. A reading-log carries both `status: evergreen` (from
+    `document`) and `read_status: finished`, and either one may be the
+    lifecycle field that matters."""
+    out = []
+    for key, value in fm.items():
+        if not isinstance(key, str) or not (key == "status" or key.endswith("_status")):
+            continue
+        if value is None:
+            continue
+        text = str(value).strip().lower()
+        if text:
+            out.append(text)
+    return out
+
+
+def _closed_label(fm: dict) -> Optional[str]:
+    """The display word for a closed status (`Done`, `Finished`, …), or None."""
+    for value in _status_values(fm):
+        if value in ARCHIVE_CLOSED_STATUSES:
+            return ARCHIVE_CLOSED_STATUSES[value]
+    return None
+
+
+def _parse_moment(value) -> Optional[datetime]:
+    """A frontmatter date or datetime as an aware UTC datetime, or None.
+
+    YAML turns an unquoted `2026-10-19` into a `date` and a quoted ISO string
+    stays a `str`; both are accepted. A naive value (no offset) is UTC."""
+    if isinstance(value, datetime):
+        moment = value
+    elif isinstance(value, date):
+        moment = datetime(value.year, value.month, value.day)
+    elif isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return None
+        try:
+            moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    else:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[datetime]]:
+    """(label, age anchor) when the note is closed, else (None, None).
+
+    Closed: a status-ish field holds a terminal value (`Done`, `Finished`, …)
+    with `updated_at` as the age anchor; or a timeline has ended — an event
+    whose `end_at` (or `start_at` when it has no end) is in the past — with the
+    later of `updated_at` and the timeline end as the anchor."""
+    label = _closed_label(fm)
+    updated = _parse_moment(fm.get("updated_at"))
+    if label:
+        return label, updated
+    end = _parse_moment(fm.get("end_at")) or _parse_moment(fm.get("start_at"))
+    if end is None or end > now:
+        return None, None
+    moments = [m for m in (updated, end) if m is not None]
+    return "Ended", (max(moments) if moments else None)
+
+
+def _archive_candidate(uid: str, meta: dict, parents: dict, now: datetime) -> Optional[tuple[str, str]]:
+    """(reason, added date) when `uid` is a closed active note eligible for the
+    archive review entry, else None.
+
+    Eligible when closed and untouched for ARCHIVE_AFTER_DAYS (anchor
+    `updated_at`, or the later of that and the timeline end for an event) and
+    no parent task (via belongs-to / is-part-of, or the inverse parent-of)
+    is still todo/in-progress. An active project, topic or entity parent does
+    not block."""
+    info = meta.get(uid)
+    if not info or info["state"] != "active":
+        return None
+    label, anchor = info["closed_label"], info["anchor"]
+    if not label or anchor is None:
+        return None
+    if now - anchor < timedelta(days=ARCHIVE_AFTER_DAYS):
+        return None
+    for parent_uid in parents.get(uid, ()):
+        parent = meta.get(parent_uid)
+        if parent and parent["state"] == "active" and parent["open_work"]:
+            return None
+    days = (now - anchor).days
+    day_word = "day" if days == 1 else "days"
+    closed_on = anchor.date().isoformat()
+    return f"{label} {closed_on} ({days} {day_word} ago)", closed_on
+
+
+def _apply_archive_answer(answer: str, note_uids: list) -> dict:
+    """Apply an `archive` review answer. The kind is derived — there is no
+    stored `needs_user_review` item — so the answer applies to the notes
+    themselves: "Archive" patches `state: archived` and `archived_at` on every
+    note in one undoable commit; "Keep" writes nothing and the entry returns on
+    the next review."""
+    note_uids = list(dict.fromkeys(note_uids))
+    if answer == "Keep":
+        return {
+            "kind": "archive",
+            "answer": answer,
+            "kept": True,
+            "note_uids": list(note_uids),
+        }
+    now = datetime.now(timezone.utc)
+    paths: dict = {}
+    contents: dict = {}
+    for uid in note_uids:
+        p = _resolve_vault_path(uid)
+        if not p.exists():
+            raise FileNotFoundError(f"Vault file not found: {p}")
+        if p.is_dir():
+            raise ValueError(f"{p.name} is a folder, not a note; nothing was changed.")
+        fm, body = _read_note(p)
+        label, _ = _closed_moment(fm, now)
+        if label is None:
+            raise ValueError(
+                f"Note {uid} is not a closed item (no terminal status and no ended "
+                "timeline); nothing was changed."
+            )
+        if str(fm.get("state") or "active").strip().lower() == "archived":
+            raise ValueError(f"Note {uid} is already archived; nothing was changed.")
+        paths[uid] = p
+        contents[uid] = (fm, body)
+    archived_at = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    writes: dict = {}
+    notes: list = []
+    for uid in note_uids:
+        fm, body = contents[uid]
+        fm["state"] = "archived"
+        fm["archived_at"] = archived_at
+        writes[paths[uid]] = _bump_and_serialize(fm, body)
+        notes.append({
+            "uid": uid,
+            "path": str(paths[uid]),
+            "state": "archived",
+            "archived_at": archived_at,
+        })
+    out = {
+        "kind": "archive",
+        "answer": answer,
+        "archived": True,
+        "note_uids": list(note_uids),
+        "notes": notes,
+    }
+    _commit_note_writes(writes, f"Archive {len(note_uids)} closed note(s)", out)
+    return out
 
 
 def _canonical_answer(kind: str, answer: str) -> str:
@@ -2111,35 +2295,46 @@ def _relation_candidates(target_uid: Optional[str], note_uids: list = None) -> d
 def review_list(offset: int = 0, limit: int = 5) -> dict:
     """
     Every open review question, flattened from the notes' `needs_user_review`
-    lists. relation/duplicate items are deduplicated across notes: two notes
-    carrying the same question (same target uid and reason) become one entry
-    whose `notes` list holds both notes, so Loci asks once and corrects all of
-    them. task/node items carry no target uid, so they are never merged across
-    notes: each note's item is its own entry, and answering "Delete" removes
-    exactly that one note.
+    lists, plus the derived `archive` entries for closed notes old enough to
+    offer for archiving. relation/duplicate items are deduplicated across
+    notes: two notes carrying the same question (same target uid and reason)
+    become one entry whose `notes` list holds both notes, so Loci asks once and
+    corrects all of them. task/node items carry no target uid, so they are never
+    merged across notes: each note's item is its own entry, and answering
+    "Delete" removes exactly that one note.
 
     Read from a direct frontmatter walk (not the graph), so it always sees the
     files as they are; notes in any lifecycle state are included — a pending
     question does not disappear when its note is archived.
 
+    An `archive` entry is never stored in `needs_user_review`: it is derived for
+    an active note that is closed (a status-ish field holds a terminal value —
+    done, cancelled, duplicate, completed, abandoned, finished — or a timeline
+    has ended, an event whose end_at/start_at is in the past) and has been
+    closed and untouched for ARCHIVE_AFTER_DAYS, with no parent task (via
+    belongs-to / is-part-of or the inverse parent-of) still todo/in-progress.
+    Its `reason` reads e.g. "Done 2026-04-28 (247 days ago)"; `target` is None,
+    `notes` its single note, and the answers are Archive / Keep.
+
     Returns {entries, total, offset, limit, next_offset}. `entries` is the page
     of at most `limit` items from `offset`; `next_offset` is None on the last
     page. Each entry:
         {kind, question, reason, added, target, notes, answers}
-    - kind: relation | duplicate | task | node
+    - kind: relation | duplicate | task | node | archive
     - question: the English question the item asks (see REVIEW_QUESTIONS); a
       `node` item's question is chosen by its note's type (task/project vs. any
       other type)
     - reason, added: the item's reason and date-only `added` (the earliest across
-      the merged notes)
+      the merged notes; for archive, the closure date)
     - target: {uid, title, type, subtype} of the existing node a relation/duplicate
       item points at, else None
     - notes: [{uid, title, type, subtype}] of the notes carrying this question
     - answers: the answer labels for the kind
 
-    Order: by how many other notes use the item first (a relation/duplicate's
-    target, or a task/node's own note), descending; then by `added` (oldest
-    first), then reason, then kind.
+    Order: the stored questions first — by how many other notes use the item
+    first (a relation/duplicate's target, or a task/node's own note),
+    descending; then by `added` (oldest first), then reason, then kind —
+    followed by the archive entries, oldest closed first.
     """
     if not isinstance(offset, int) or offset < 0:
         raise ValueError("offset must be a non-negative integer")
@@ -2147,9 +2342,12 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
         raise ValueError("limit must be a positive integer")
 
     root = _vault_root()
+    now = datetime.now(timezone.utc)
     nodes: dict = {}            # uid -> {uid, title, type}
     refs: dict = {}             # target uid -> set of note uids that link to it
     groups: dict = {}           # key -> [(added, uid)]; relation/duplicate key on target, task/node on note
+    meta: dict = {}             # uid -> closure/state info for archive candidates
+    parents: dict = {}          # child uid -> set of parent uids (structural edges)
 
     for md_file in sorted(root.rglob("*.md")):
         if (
@@ -2182,7 +2380,21 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
         if isinstance(relations, list):
             for rel in relations:
                 if isinstance(rel, dict) and rel.get("uid"):
-                    refs.setdefault(str(rel["uid"]), set()).add(uid)
+                    target_uid = str(rel["uid"])
+                    refs.setdefault(target_uid, set()).add(uid)
+                    rel_type = str(rel.get("type") or "")
+                    if rel_type in ("belongs-to", "is-part-of"):
+                        parents.setdefault(uid, set()).add(target_uid)
+                    elif rel_type == "parent-of":
+                        parents.setdefault(target_uid, set()).add(uid)
+        statuses = _status_values(fm)
+        closed_label, anchor = _closed_moment(fm, now)
+        meta[uid] = {
+            "state": str(fm.get("state") or "active").strip().lower(),
+            "closed_label": closed_label,
+            "anchor": anchor,
+            "open_work": any(s in ARCHIVE_OPEN_PARENT_STATUSES for s in statuses),
+        }
         value = fm.get("needs_user_review")
         if isinstance(value, dict):
             review_items = [value]
@@ -2247,6 +2459,25 @@ def review_list(offset: int = 0, limit: int = 5) -> dict:
     entries.sort(key=sort_key)
     for entry in entries:
         entry.pop("_ref_count", None)
+
+    # Derived archive entries follow the stored questions, oldest closed first.
+    archive_entries = []
+    for uid in meta:
+        candidate = _archive_candidate(uid, meta, parents, now)
+        if candidate is None:
+            continue
+        reason, added = candidate
+        archive_entries.append({
+            "kind": "archive",
+            "question": REVIEW_QUESTIONS["archive"],
+            "reason": reason,
+            "added": added,
+            "target": None,
+            "notes": [nodes[uid]],
+            "answers": list(REVIEW_ANSWERS["archive"]),
+        })
+    archive_entries.sort(key=lambda e: (e["added"], e["notes"][0]["uid"]))
+    entries.extend(archive_entries)
 
     total = len(entries)
     page = entries[offset:offset + limit]
@@ -3175,7 +3406,7 @@ def apply_review_answer(
     MCP tool requires user_confirmed=True; the writes here are one commit.
 
     Signature (the contract the review card and web page depend on):
-        kind        one of relation | duplicate | task | node
+        kind        one of relation | duplicate | task | node | archive
         target_uid  the uid a relation/duplicate item points at, else None
         answer      one of the labels review_list returned in `answers`
         note_uids   the uids of the entry's notes (all of them, in one call)
@@ -3225,13 +3456,20 @@ def apply_review_answer(
                                         or return the edit to apply
                   "Delete"              delete the note (the item goes with it);
                                         single-note
+        archive   "Archive"             patch state: archived + archived_at: now
+                                        on every note in `note_uids` — one commit.
+                                        A derived kind: no stored review item
+                                        exists on the note; refuses a note that
+                                        is not closed, already archived, or gone
+                  "Keep"                write nothing: the entry stays on the
+                                        review list and returns on the next review
 
     Any other answer raises ValueError.
     """
     kind = str(kind or "").strip().lower()
     if kind not in REVIEW_ANSWERS:
         raise ValueError(
-            f"Unknown review kind {kind!r}; expected one of relation, duplicate, task, node."
+            f"Unknown review kind {kind!r}; expected one of relation, duplicate, task, node, archive."
         )
     normalized = _canonical_answer(kind, answer)
 
@@ -3240,6 +3478,11 @@ def apply_review_answer(
     if not isinstance(note_uids, (list, tuple)) or not note_uids:
         raise ValueError("note_uids must be a non-empty list of note uids.")
     note_uids = [str(uid) for uid in note_uids]
+
+    # Archive is derived: there is no stored review item to match, so the
+    # answer applies to the notes themselves.
+    if kind == "archive":
+        return _apply_archive_answer(normalized, note_uids)
 
     # Resolve every note and find its matching item before writing anything, so a
     # no-match on any note leaves every note untouched.
