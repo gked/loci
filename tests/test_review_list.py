@@ -2448,6 +2448,16 @@ def test_an_extreme_timestamp_is_skipped_not_fatal(tmp_vault):
     assert [e["notes"][0]["uid"] for e in entries] == [good["uid"]]
 
 
+def test_an_unparseable_end_at_is_not_closed_by_its_start_at(tmp_vault):
+    """A present but unconvertible end_at ('TBD', or an overflowing sentinel)
+    must not silently fall back to start_at and offer the event as Ended."""
+    for end_at in ("TBD", "9999-12-31T23:00:00-01:00"):
+        note = _save(f"Bad end {end_at[:6]}", type="event", extra={"start_at": _ago(300)})
+        _rewrite(note["uid"], start_at=_ago(300), end_at=end_at, updated_at=_ago(250))
+
+    assert vault_api.review_list()["total"] == 0
+
+
 def test_offset_event_end_shows_the_local_date_as_written(tmp_vault):
     """An end_at with a negative offset ends 2026-09-01 locally although its
     UTC instant is 2026-09-02; the shown date is the one on the note."""

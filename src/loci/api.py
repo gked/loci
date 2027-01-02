@@ -2072,9 +2072,13 @@ def _closed_moment(fm: dict, now: datetime) -> tuple[Optional[str], Optional[dat
         if label:
             return label, updated, updated, _local_date(fm.get("updated_at"))
         return None, None, None, None
-    end_field = fm.get("end_at")
-    end = _parse_moment(end_field)
-    if end is None:
+    raw_end = fm.get("end_at")
+    if raw_end is not None and str(raw_end).strip():
+        # A present end_at decides: if it cannot be parsed the event is not
+        # treated as ended (never fall back to start_at under a bad end date).
+        end_field = raw_end
+        end = _parse_moment(raw_end)
+    else:
         end_field = fm.get("start_at")
         end = _parse_moment(end_field)
     if end is None or end > now:
