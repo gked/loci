@@ -17,7 +17,12 @@ domains:
 summary: |
   Configure a continuous integration pipeline using GitHub Actions that runs
   the test suite on every push and pull request.
-relations: []
+# Its parent is the open task aaa00001 so the derived archive-candidate review
+# entry (closed + untouched >= 90 days, no active parent task) never matches
+# this static, long-done fixture note and shifts review_list totals in tests.
+relations:
+- type: belongs-to
+  uid: aaa00001
 references: []
 ---
 

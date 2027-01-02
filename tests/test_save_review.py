@@ -1345,6 +1345,15 @@ def test_the_review_list_view_translates_answer_labels_and_kinds():
     ):
         assert en in html, en
         assert ru in html, ru
+    # Exact table entries: the archive answer labels and kind must be their own
+    # map entries, not merely substrings (since "Архивировать" already appears
+    # in the question and "Оставить" in "Оставить оба").
+    for snippet in (
+        '"Archive": "Архивировать"',
+        '"Keep": "Оставить"',
+        'archive: "архив"',
+    ):
+        assert snippet in html, snippet
 
 
 def test_the_review_list_view_translates_the_questions():
@@ -1359,6 +1368,7 @@ def test_the_review_list_view_translates_the_questions():
     ):
         assert en in html, en
         assert ru in html, ru
+    assert '"Archive this completed item?": "Архивировать завершённый элемент?"' in html
 
 
 def test_the_review_list_view_fills_the_answer_type_from_the_subtype():

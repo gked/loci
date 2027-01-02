@@ -123,11 +123,23 @@ const ru = {
   "Someone else": "Кто-то ещё",
   "more": "ещё",
   "saved — the daily run applies it": "сохранено — ежедневный прогон применит это",
+  "kept — stays on the review list": "оставлено — остаётся в списке проверки",
   "no note to answer": "нечего отвечать — нет заметки",
   "What does it belong to?": "К чему это относится?",
   "Do I already have it?": "Это у меня уже есть?",
   "Do you want this task or project?": "Хотите эту задачу или проект?",
   "Do you want to keep this note?": "Хотите оставить эту заметку?",
+  "Archive this completed item?": "Архивировать завершённый элемент?",
+  // The closure word an archive entry's derived reason starts with, and the
+  // reason template it fills. English uses the server's reason text verbatim.
+  "Done": "Готово",
+  "Cancelled": "Отменено",
+  "Duplicate": "Дубликат",
+  "Completed": "Завершено",
+  "Abandoned": "Заброшено",
+  "Finished": "Завершено",
+  "Ended": "Завершилось",
+  "{label} {date} ({days} days ago)": "{label} {date} ({days} дн. назад)",
 
   // Review — the kind badge and the answer labels. The English label is the key
   // and what is sent to the server; only the display is translated. "Another
@@ -137,6 +149,7 @@ const ru = {
   "duplicate": "дубликат",
   "task": "задача",
   "node": "заметка",
+  "archive": "архив",
   "Yes": "Да",
   "Another <type>": "Другой <type>",
   "Remove the link": "Убрать связь",
@@ -147,6 +160,8 @@ const ru = {
   "Delete": "Удалить",
   "Yes, it is this type": "Да, это этот тип",
   "Change type": "Сменить тип",
+  "Archive": "Архивировать",
+  "Keep": "Оставить",
 
   // Graph
   "{nodes} nodes · {edges} edges": "узлов: {nodes} · связей: {edges}",

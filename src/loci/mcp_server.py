@@ -777,6 +777,7 @@ _REVIEW_QUESTION_RU = {
     "Do I already have it?": "Это у меня уже есть?",
     "Do you want this task or project?": "Хотите эту задачу или проект?",
     "Do you want to keep this note?": "Хотите оставить эту заметку?",
+    "Archive this completed item?": "Архивировать завершённый элемент?",
 }
 
 
@@ -785,6 +786,31 @@ def _question_text(question: str, lang: str) -> str:
     if lang == "ru-RU":
         return _REVIEW_QUESTION_RU.get(question, question)
     return question
+
+
+# The closure word an archive entry's derived reason starts with, in Russian.
+_ARCHIVE_LABEL_RU = {
+    "Done": "Готово",
+    "Cancelled": "Отменено",
+    "Duplicate": "Дубликат",
+    "Completed": "Завершено",
+    "Abandoned": "Заброшено",
+    "Finished": "Завершено",
+    "Ended": "Завершилось",
+}
+
+
+def _entry_reason_text(entry: dict, lang: str) -> str:
+    """An entry's reason for display. An archive entry's reason is derived by
+    the server (the server ignores the reason echoed back with an archive
+    answer), so it is shown translated in Russian; a stored kind's reason is
+    matched verbatim, so it is always printed exactly as stored."""
+    reason = str(entry.get("reason") or "")
+    info = entry.get("archive")
+    if lang == "ru-RU" and entry.get("kind") == "archive" and isinstance(info, dict):
+        label = _ARCHIVE_LABEL_RU.get(str(info.get("label") or ""), str(info.get("label") or ""))
+        return f"{label} {info.get('date', '')} ({info.get('days', '')} дн. назад)"
+    return reason
 
 
 def _fill_answer_type(entry: dict, answer: str) -> str:
@@ -823,9 +849,10 @@ def _review_list_text(result: dict) -> str:
     for i, entry in enumerate(entries, 1):
         kind = entry.get("kind", "")
         question = _question_text(str(entry.get("question") or ""), lang)
-        # The reason is matched verbatim by the server, so print it exactly —
-        # JSON-quoted, whitespace and newlines intact — never stripped.
-        reason = str(entry.get("reason") or "")
+        # For stored kinds the reason is matched verbatim by the server, so
+        # print it exactly — JSON-quoted, whitespace and newlines intact — never
+        # stripped. An archive entry's derived reason is shown localized.
+        reason = _entry_reason_text(entry, lang)
         reason_text = json.dumps(reason, ensure_ascii=False) if reason else "(no reason)"
         target = entry.get("target")
         notes = entry.get("notes") or []
@@ -863,10 +890,16 @@ def review_list(offset: int = 0, limit: int = 5, ctx: Context = None) -> CallToo
     card, or as plain text where no card can be shown. Writes nothing.
 
     Each entry is one question the vault is holding: a relation that may point
-    at the wrong node, a duplicate title, a task the user was unsure about, or a
-    node whose type is in doubt. `reason` is the question; `notes` are the notes
+    at the wrong node, a duplicate title, a task the user was unsure about, a
+    node whose type is in doubt, or an `archive` entry — a closed note (a task
+    done, a finished reading log, an ended event, …) untouched for 90 days
+    with no parent task still todo or in-progress, asking whether to archive it
+    (Archive / Keep).
+    `reason` is the question; `notes` are the notes
     it affects; `target` is the node a relation/duplicate item points at (else
-    null); `answers` are the answer labels.
+    null); `answers` are the answer labels. An `archive` entry is derived, not
+    stored on the note: Archive patches state: archived + archived_at, Keep
+    writes nothing and the entry returns on the next review.
 
     On a client that can render the card, the card lists every question with its
     answers as buttons and a text box for the free-form answers ("Edit", "Change
@@ -1417,7 +1450,7 @@ def apply_review_answer(
     said yes. Without it nothing is written and an error says why.
 
     Args:
-        kind: relation | duplicate | task | node (from the entry).
+        kind: relation | duplicate | task | node | archive (from the entry).
         target_uid: The uid a relation/duplicate entry points at, else None.
         answer: One of the answer labels the entry's `answers` returned.
         note_uids: The uids of the entry's notes — pass them all in one call.
@@ -1427,6 +1460,11 @@ def apply_review_answer(
                entity's name. task "Edit" — the edit text. node "Change
                type" — the requested type. Omitted otherwise.
         user_confirmed: Must be true. Callers refuse without it.
+
+    An `archive` entry is derived (no stored review item): "Archive" patches
+    state: archived and archived_at on every note in `note_uids` in one commit —
+    several uids in one call archives them all at once; "Keep" writes nothing and
+    the entry returns on the next review.
 
     An edit answer ("Edit", "Change type", "Someone else", "Another <type>" with
     a name) is not stored here: the call returns {"edit": ..., "apply": true,

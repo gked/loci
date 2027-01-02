@@ -169,13 +169,13 @@ style-driven markup, so text selectors break on every design pass.
 | `graph-node` | `GraphView.jsx` | `data-uid`, `data-selected` |
 | `api-error` | `App.jsx` | — |
 | `review-list` | `ReviewList.jsx` | — |
-| `review-entry` | `ReviewList.jsx` | one per open question; `data-kind` (relation/duplicate/task/node) |
+| `review-entry` | `ReviewList.jsx` | one per open question; `data-kind` (relation/duplicate/task/node/archive) |
 | `review-kind`, `review-question`, `review-reason`, `review-notes` | `ReviewList.jsx` | the question's kind, the kind's question, its reason and the affected notes (with their types) |
 | `review-target` | `ReviewList.jsx` | the target of a relation/duplicate question; `data-uid` |
 | `review-answer` | `ReviewList.jsx` | one per answer label; `data-answer` is the canonical label sent to the API, `data-active` |
 | `review-freeform-input`, `review-freeform-apply`, `review-freeform-cancel` | `ReviewList.jsx` | the free-form text box for "Edit"/"Change type", its apply and cancel buttons |
 | `review-candidates`, `review-candidate`, `review-no-candidates` | `ReviewList.jsx` | the relation "Another <type>" picker; candidate carries `data-uid` |
-| `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit" confirmation |
+| `review-entry-error`, `review-notice` | `ReviewList.jsx` | the server's refusal; a "stored edit" or "kept — stays on the review list" confirmation |
 | `review-error`, `review-empty`, `review-more` | `ReviewList.jsx` | the list-level fetch error; the empty state; the pagination "more" button |
 | `settings-page` | `Settings.jsx` | — |
 | `settings-automatic-toggle` | `Settings.jsx` | a checkbox: `automatic_saving`; unchecked + disabled when `review_forced` is true |

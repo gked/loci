@@ -137,6 +137,26 @@ cannot see your "yes" in chat, so the card is the stronger confirmation. The car
 layer over `write_vault`: it runs the same checks as a save through chat. If the
 assistant does not react after you click Save, tell it in the chat that you saved.
 
+### The review list
+
+Open questions a note carries in `needs_user_review` — a doubtful link, a
+duplicate title, a task the agent was unsure about, a type in doubt — wait in
+the review list for your answer. The web app shows them on the Review page, the
+review card (`review_list`) and the daily summary show the same list; an answer
+is one undoable change (or, for **Keep**, no change at all).
+
+The list also offers to archive a note that is closed and has been for a while.
+Anything with a status or a timeline counts: a task done, cancelled or
+duplicate, a project completed or abandoned, a log or reading log
+finished, an event whose date has passed. Once such a note has been closed and
+untouched for 90 days, and no parent task of it is still todo or in progress, it
+appears with the question "Archive this completed item?" and two answers:
+**Archive** sets `state: archived` and `archived_at` — the note drops out of
+default searches and can be restored by setting `state` back to `active` and
+`archived_at` to `null` — while
+**Keep** writes nothing, so the question stays on the list. A parent project,
+topic or entity that is still active does not block archiving.
+
 ### Querying
 
 Same rule when reading back:

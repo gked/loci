@@ -15,6 +15,7 @@ const KIND_COLOR = {
   duplicate: "#c062b8",
   task: "#ff8a00",
   node: "#1fa050",
+  archive: "#5c6f8a",
 };
 const colorOf = (kind) => KIND_COLOR[kind] || "#bab0ac";
 
@@ -105,6 +106,11 @@ function ReviewEntry({ entry, onResolved }) {
         setValue("");
         return;
       }
+      if (result?.kept) {
+        // "Keep" wrote nothing: the entry stays on the review list.
+        setNotice(t("kept — stays on the review list"));
+        return;
+      }
       // Resolved, removed, unlinked, relinked or deleted: the entry is gone.
       onResolved();
     } catch (e) {
@@ -192,7 +198,13 @@ function ReviewEntry({ entry, onResolved }) {
         fontFamily: "var(--font-display)", fontWeight: 500, fontSize: 17, lineHeight: 1.3,
         color: "var(--t-fg)", marginBottom: 8, overflowWrap: "anywhere",
       }}>
-        {entry.reason}
+        {entry.kind === "archive" && entry.archive
+          ? t("{label} {date} ({days} days ago)", {
+              label: t(entry.archive.label),
+              date: entry.archive.date,
+              days: entry.archive.days,
+            })
+          : entry.reason}
       </div>
 
       <div className="tel" style={{ display: "flex", flexWrap: "wrap", gap: "4px 14px", marginBottom: 12 }}>

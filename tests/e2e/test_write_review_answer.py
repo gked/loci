@@ -11,11 +11,15 @@ undo — the same ordering rule test_write_conflicts.py follows (name it after
 "test_smoke").
 """
 
+import json
 import shutil
+import urllib.request
 from pathlib import Path
 
 import pytest
 from playwright.sync_api import expect
+
+from conftest import E2E_API_TOKEN
 
 import vault_facts as vf
 
@@ -189,3 +193,98 @@ def test_merge_answer_folds_the_duplicate_into_the_target(app_page, restore_merg
     expect(target_row).to_be_visible()
     target_row.click()
     expect(app_page.locator("[data-testid='node-body']")).to_contain_text("Body for E2E Review Merge Duplicate")
+
+
+_OLD_TASK_UID = "e2e00099"
+
+
+@pytest.fixture
+def old_finished_task(e2e_vault):
+    """A done task last changed long ago, written straight into the e2e vault:
+    review_list walks files (not the graph), so the review page derives an
+    archive entry for it. The graph may re-index the file while it exists; the
+    file is removed afterwards and the fixture-composition counts recover."""
+    path = e2e_vault / "e2e-old-finished-task.md"
+    path.write_text(
+        "---\n"
+        f"uid: {_OLD_TASK_UID}\n"
+        "type: task\n"
+        "subtype: chore\n"
+        "title: E2E Old Finished Task\n"
+        "author: self\n"
+        "state: active\n"
+        "created_at: '2025-01-01T00:00:00Z'\n"
+        "updated_at: '2025-01-01T00:00:00Z'\n"
+        "archived_at: null\n"
+        "status: done\n"
+        "tags: []\n"
+        "domains: []\n"
+        "summary: A done task from long ago, for the archive review entry.\n"
+        "relations: []\n"
+        "references: []\n"
+        "---\n\nDone long ago.\n",
+        encoding="utf-8",
+    )
+    yield _OLD_TASK_UID
+    path.unlink(missing_ok=True)
+
+
+def test_archive_entry_keep_stays_on_the_review_page(app_page, old_finished_task):
+    """The React review page renders a derived archive entry; Keep writes
+    nothing, shows a notice, and leaves the entry on the list and answerable."""
+    _open_review(app_page)
+
+    entry = _note_entry(app_page, old_finished_task)
+    expect(entry).to_have_attribute("data-kind", "archive")
+    expect(entry.locator("[data-testid='review-question']")).to_contain_text("Archive this completed item?")
+    expect(entry.locator("[data-testid='review-reason']")).to_contain_text("Done 2025-01-01")
+    for answer in ("Archive", "Keep"):
+        expect(entry.locator(f"[data-testid='review-answer'][data-answer='{answer}']")).to_be_visible()
+
+    entry.locator("[data-testid='review-answer'][data-answer='Keep']").click()
+
+    expect(entry.locator("[data-testid='review-notice']")).to_contain_text("stays on the review list")
+    expect(app_page.locator(f"[data-testid='review-notes'][title='{old_finished_task}']")).to_have_count(1)
+    expect(entry.locator("[data-testid='review-answer'][data-answer='Archive']")).to_be_enabled()
+
+
+def test_archive_answer_archives_from_the_review_page(app_page, base_url, e2e_vault):
+    """The web Review page's Archive answer writes state: archived through
+    /api/review/answer. Uses an existing fixture task (aaa00001): made a long-done
+    candidate directly on disk (review_list walks files), archived in the UI,
+    then undone through /api/undo so the fixture node and its counts are back."""
+    path = e2e_vault / "task-build-test-suite.md"
+    original = path.read_text(encoding="utf-8")
+    edited = original.replace("status: todo", "status: done", 1)
+    lines = [
+        "updated_at: '2025-01-01T00:00:00Z'\n" if line.startswith("updated_at:") else line
+        for line in edited.splitlines(keepends=True)
+    ]
+    path.write_text("".join(lines), encoding="utf-8")
+    try:
+        _open_review(app_page)
+        entry = _note_entry(app_page, "aaa00001")
+        expect(entry).to_have_attribute("data-kind", "archive")
+        expect(entry.locator("[data-testid='review-answer'][data-answer='Archive']")).to_be_visible()
+
+        entry.locator("[data-testid='review-answer'][data-answer='Archive']").click()
+
+        expect(app_page.locator("[data-testid='review-notes'][title='aaa00001']")).to_have_count(0)
+        node = json.load(urllib.request.urlopen(f"{base_url}/api/nodes/aaa00001"))
+        assert node["frontmatter"]["state"] == "archived"
+        assert app_page.evaluate("""async (token) => {
+            const last = await (await fetch('/api/history/last')).json();
+            const res = await fetch('/api/undo?commit=' + encodeURIComponent(last.commit), {
+                method: 'POST', headers: {'x-loci-token': token},
+            });
+            if (!res.ok) throw new Error('undo failed: ' + res.status);
+            const body = await res.json();
+            if (!body.undone || body.undone_commit !== last.commit) {
+                throw new Error('undo did not restore the archive change');
+            }
+            return true;
+        }""", E2E_API_TOKEN)
+        node = json.load(urllib.request.urlopen(f"{base_url}/api/nodes/aaa00001"))
+        assert node["frontmatter"]["state"] == "active"
+    finally:
+        path.write_text(original, encoding="utf-8")
