@@ -85,7 +85,7 @@ loci/
 
   scripts/
     release.py                      ← make release / release-bump / release-publish
-    release_notes.py                ← the "Upgrading" section of a release's notes
+    release_notes.py                ← the preface and "Upgrading" section of a release's notes
     run_preflight.py                ← config checks make run does before starting
 
   docs/
@@ -216,9 +216,13 @@ pulls `main`, and pushes the tag — so it blocks for as long as the e2e suite
 runs. `main` is still never written to by hand: the version change lands as a
 PR like every other change. What is automated is the waiting and the merge.
 
-It starts from a clean, up-to-date `main` and refuses otherwise, and it needs
-`gh` installed and authenticated. `BUMP` has no default, because whether a
-release is a patch or a minor is the one judgement the script leaves to you.
+It starts from a clean, up-to-date `main` and refuses otherwise — the one
+exception is the untracked preface file you pass as `PREFACE=`, and
+`release-publish` ignores untracked files altogether. A preface left in the
+checkout blocks the next bump that does not pass it again, so keep it outside
+the checkout or delete it once the release is out. It needs `gh` installed and
+authenticated. `BUMP` has no default, because whether a release is a patch or
+a minor is the one judgement the script leaves to you.
 
 **The wait is not a formality.** GitHub protects `main` with a ruleset: a PR
 is required, and the `Python unit tests`, `Browser e2e tests` and `cla` checks
@@ -291,6 +295,15 @@ make wheel          # dist/*.whl, with app/ compiled into src/loci/static/
 ```
 
 #### What the notes call out
+
+A release can carry a short **preface** — a couple of sentences on what it is
+about, in any language. Write it to a Markdown file and pass it when cutting
+the release (`make release BUMP=minor PREFACE=notes.md`, or
+`--preface-file notes.md` to `scripts/release.py`); the bump commits it as
+`RELEASE_PREFACE.md` and the workflow prints it at the top of the notes, above
+the upgrade section and the PR list. Without one no preface appears, and the
+bump removes the previous release's file so it cannot linger; an empty preface
+file is refused rather than silently dropping the preface.
 
 `release_notes.py` diffs the release against the previous tag and opens the
 notes with anything the user has to know about:

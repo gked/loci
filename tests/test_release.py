@@ -23,6 +23,17 @@ sys.path.insert(0, str(REPO_ROOT))
 
 from scripts import release  # noqa: E402  (must follow sys.path insert)
 from scripts import release_notes  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _sandbox_release_preface(tmp_path, monkeypatch):
+    """Point RELEASE_PREFACE at tmp and never let a test touch the repo's own."""
+    real = release.RELEASE_PREFACE
+    before = real.read_text(encoding="utf-8") if real.exists() else None
+    monkeypatch.setattr(release, "RELEASE_PREFACE", tmp_path / "RELEASE_PREFACE.md")
+    yield
+    after = real.read_text(encoding="utf-8") if real.exists() else None
+    assert after == before, "a test touched the repository's RELEASE_PREFACE.md"
 from scripts.release import (  # noqa: E402
     ReleaseError,
     bump_version,
@@ -220,6 +231,17 @@ def test_a_procedure_edit_alone_is_not_an_upgrade_step():
     assert release_notes.parse_skill_frontmatter("no frontmatter\n") is None
 
 
+def test_a_preface_is_trimmed_and_followed_by_a_blank_line():
+    assert release_notes.preface_block("\n  This release does things.  \n") == (
+        "This release does things.\n\n"
+    )
+
+
+def test_no_preface_prints_nothing_not_a_boilerplate_one():
+    assert release_notes.preface_block(None) == ""
+    assert release_notes.preface_block("   \n") == ""
+
+
 # ---------------------------------------------------------------------------
 # Opening the bump PR
 # ---------------------------------------------------------------------------
@@ -260,7 +282,8 @@ def fake_repo(tmp_path, monkeypatch):
 
     monkeypatch.setattr(release, "PYPROJECT", recorder.pyproject)
     monkeypatch.setattr(release, "UV_LOCK", recorder.lock)
-    monkeypatch.setattr(release, "require_clean_main", lambda: None)
+    monkeypatch.setattr(release, "RELEASE_PREFACE", tmp_path / "RELEASE_PREFACE.md")
+    monkeypatch.setattr(release, "require_clean_main", lambda **_kw: None)
     monkeypatch.setattr(release, "last_tag", lambda: "v0.4.1")
     monkeypatch.setattr(release, "changes_since", lambda tag: ["fix: a thing"])
     monkeypatch.setattr(release, "time", _NoSleep())
@@ -288,7 +311,7 @@ def test_a_failed_gh_pr_create_says_what_is_left_half_done(tmp_path, monkeypatch
 
     monkeypatch.setattr(release, "PYPROJECT", pyproject)
     monkeypatch.setattr(release, "UV_LOCK", tmp_path / "uv.lock")
-    monkeypatch.setattr(release, "require_clean_main", lambda: None)
+    monkeypatch.setattr(release, "require_clean_main", lambda **_kw: None)
     monkeypatch.setattr(release, "git", lambda *args, **kwargs: "")
     monkeypatch.setattr(release, "uv_lock", lambda: None)
     monkeypatch.setattr(
@@ -337,6 +360,163 @@ def test_the_bump_locks_and_commits_both_files(fake_repo):
     assert len(added) == 1
     assert str(fake_repo.pyproject) in added[0]
     assert str(fake_repo.lock) in added[0]
+
+
+def test_a_preface_file_lands_in_the_bump_commit(fake_repo, tmp_path):
+    preface = tmp_path / "preface.md"
+    preface.write_text("\nThis release is about skill additions.\n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 0
+
+    assert release.RELEASE_PREFACE.read_text(encoding="utf-8") == (
+        "This release is about skill additions.\n"
+    )
+    added = [args for args in fake_repo.git if args[0] == "add"]
+    assert str(release.RELEASE_PREFACE) in added[0]
+
+
+def test_a_bump_without_a_preface_removes_the_previous_one(fake_repo):
+    release.RELEASE_PREFACE.write_text("old preface\n", encoding="utf-8")
+
+    assert release.main(["bump", "patch", "--yes"]) == 0
+
+    assert not release.RELEASE_PREFACE.exists()
+    assert ("add", "-A", "--", str(release.RELEASE_PREFACE)) in fake_repo.git
+
+
+def test_a_new_preface_replaces_the_previous_one(fake_repo, tmp_path):
+    release.RELEASE_PREFACE.write_text("old preface\n", encoding="utf-8")
+    preface = tmp_path / "new.md"
+    preface.write_text("new preface\n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 0
+
+    assert release.RELEASE_PREFACE.read_text(encoding="utf-8") == "new preface\n"
+
+
+def test_an_untracked_preface_in_the_checkout_is_not_a_dirty_tree(tmp_path, monkeypatch):
+    monkeypatch.setattr(release, "REPO_ROOT", tmp_path)
+    preface = tmp_path / "release" / "notes.md"
+    preface.parent.mkdir()
+
+    assert release.dirty_entries(
+        "?? release/notes.md\0?? other.md\0", preface
+    ) == ["?? other.md"]
+    assert release.dirty_entries(" M pyproject.toml\0", preface) == [" M pyproject.toml"]
+    assert release.dirty_entries("?? release/notes.md\0") == ["?? release/notes.md"]
+    # with -z a non-ASCII name is raw, not quoted/escaped
+    assert release.dirty_entries("?? ноты.md\0", tmp_path / "ноты.md") == []
+    # a rename carries its source path in the next field, which is not an entry
+    assert release.dirty_entries(
+        "R  new.md\0old.md\0 M other.md\0"
+    ) == ["R  new.md", " M other.md"]
+
+
+def test_require_clean_main_sees_a_single_character_dirty_file(tmp_path, monkeypatch):
+    """git() strips stdout; a leading-space status line (" M a\\0") must survive."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a").write_text("one\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "a")
+    _git(repo, "commit", "-qm", "first")
+    (repo / "a").write_text("two\n")
+    monkeypatch.setattr(release, "REPO_ROOT", repo)
+
+    with pytest.raises(release.ReleaseError, match="dirty"):
+        release.require_clean_main()
+
+    assert release.dirty_entries(
+        release.git_raw("status", "--porcelain", "-z", "-uall")
+    ) == [" M a"]
+
+
+def test_an_empty_preface_file_is_rejected(fake_repo, tmp_path, capsys):
+    preface = tmp_path / "empty.md"
+    preface.write_text("  \n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 1
+
+    assert "is empty" in capsys.readouterr().err
+    assert not [args for args in fake_repo.git if args[:1] == ("switch",)]
+
+
+def test_an_unreadable_preface_file_is_a_release_error(tmp_path, monkeypatch, capsys):
+    raw = tmp_path / "bad.md"
+    raw.write_bytes(b"\xff\xfe not utf-8")
+    monkeypatch.setattr(release, "require_clean_main", lambda **_kw: None)
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(raw)]) == 1
+
+    assert "cannot read preface file" in capsys.readouterr().err
+
+
+def test_a_preface_file_with_a_bom_loses_it(tmp_path):
+    bom = tmp_path / "bom.md"
+    bom.write_bytes("\ufeff## What changed\n".encode("utf-8"))
+
+    assert release.read_preface_file(str(bom)) == "## What changed\n"
+
+
+def test_bump_and_release_pass_the_preface_as_the_clean_tree_exception(
+    fake_repo, tmp_path, monkeypatch
+):
+    calls = []
+    monkeypatch.setattr(release, "require_clean_main", lambda **kw: calls.append(kw))
+    preface = tmp_path / "notes.md"
+    preface.write_text("hi\n")
+
+    assert release.main(["bump", "patch", "--yes", "--preface-file", str(preface)]) == 0
+    assert calls[-1] == {"ignore": preface}
+
+    assert release.main(["release", "patch", "--yes", "--preface-file", str(preface)]) == 0
+    assert calls[-1] == {"ignore": preface}
+
+
+def test_publish_allows_untracked_files(fake_repo, monkeypatch):
+    calls = []
+    monkeypatch.setattr(release, "require_clean_main", lambda **kw: calls.append(kw))
+
+    assert release.main(["publish", "--yes"]) == 0
+
+    assert calls == [{"allow_untracked": True}]
+
+
+def test_require_clean_main_honours_its_exceptions(tmp_path, monkeypatch):
+    origin = tmp_path / "origin.git"
+    _git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "a").write_text("one\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", "a")
+    _git(repo, "commit", "-qm", "first")
+    _git(repo, "remote", "add", "origin", str(origin))
+    _git(repo, "push", "-q", "-u", "origin", "main")
+    monkeypatch.setattr(release, "REPO_ROOT", repo)
+    notes = repo / "notes.md"
+    notes.write_text("hi\n")
+
+    release.require_clean_main(ignore=notes)
+    release.require_clean_main(allow_untracked=True)
+
+    (repo / "other.md").write_text("x\n")
+    with pytest.raises(release.ReleaseError, match="dirty"):
+        release.require_clean_main(ignore=notes)
+    (repo / "other.md").unlink()
+
+    (repo / "a").write_text("two\n")
+    with pytest.raises(release.ReleaseError, match="dirty"):
+        release.require_clean_main(allow_untracked=True)
+
+
+def test_a_missing_preface_file_stops_before_branching_or_asking(fake_repo, tmp_path):
+    assert release.main(
+        ["bump", "patch", "--preface-file", str(tmp_path / "nope.md")]
+    ) == 1
+
+    assert not [args for args in fake_repo.git if args[:1] == ("switch",)]
+    assert not release.RELEASE_PREFACE.exists()
 
 
 def test_a_failing_uv_lock_stops_the_release(fake_repo, monkeypatch, capsys):
@@ -488,6 +668,24 @@ def test_snapshot_of_history_composes_the_real_section(history):
     assert "meta version 9 → 10" in section
     assert "`loci-save`" in section
     assert "Run `loci skills`" in section
+
+
+def test_read_preface_reads_the_file_from_the_release_commit(history, capsys):
+    assert release_notes.read_preface("v0.1.0") == ""
+
+    (history / "RELEASE_PREFACE.md").write_text(
+        "\nЧто в этом выпуске.\n", encoding="utf-8"
+    )
+    _git(history, "add", "RELEASE_PREFACE.md")
+    _git(history, "commit", "-qm", "preface")
+
+    # the file is in HEAD's tree, not in HEAD~1 — the old tag must stay silent
+    assert release_notes.read_preface("v0.1.0") == ""
+    assert release_notes.read_preface("HEAD") == "Что в этом выпуске.\n\n"
+
+    assert release_notes.main(["v0.1.0", "HEAD"]) == 0
+    out = capsys.readouterr().out
+    assert out.index("Что в этом выпуске.") < out.index("## Upgrading")
 
 
 def test_empty_previous_ref_is_the_first_release(history):

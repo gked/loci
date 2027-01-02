@@ -45,6 +45,10 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 PYPROJECT = REPO_ROOT / "pyproject.toml"
 UV_LOCK = REPO_ROOT / "uv.lock"
+# This release's preface: committed in the bump PR, read by release_notes.py at
+# the tag and printed at the top of the notes. The bump writes it when given
+# --preface-file and removes an older one otherwise.
+RELEASE_PREFACE = REPO_ROOT / "RELEASE_PREFACE.md"
 MAIN_BRANCH = "main"
 PARTS = ("major", "minor", "patch")
 
@@ -127,6 +131,7 @@ def check_tag(tag: str, pyproject_text: str) -> str:
 def git(*args: str, check: bool = True) -> str:
     result = subprocess.run(
         ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
     )
     if check and result.returncode != 0:
         raise ReleaseError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
@@ -137,13 +142,66 @@ def current_branch() -> str:
     return git("rev-parse", "--abbrev-ref", "HEAD")
 
 
-def require_clean_main() -> None:
-    """Both phases start from an up-to-date main with nothing uncommitted."""
+def git_raw(*args: str) -> str:
+    """Like git(), but stdout exactly as written — no strip().
+
+    `git status --porcelain -z` starts with a significant space for a
+    worktree-only change (" M path\\0"); stripping it shifts the XY/path split."""
+    result = subprocess.run(
+        ["git", *args], cwd=REPO_ROOT, capture_output=True, text=True,
+        encoding="utf-8", errors="replace",
+    )
+    if result.returncode != 0:
+        raise ReleaseError(f"git {' '.join(args)} failed:\n{result.stderr.strip()}")
+    return result.stdout
+
+
+def dirty_entries(status: str, ignore: Path | None = None) -> list[str]:
+    """Dirty paths from `git status --porcelain -z -uall` output, minus `ignore`
+    when it is an untracked file the release is about to commit (the preface).
+
+    NUL-separated with -uall so an untracked directory is listed per file and
+    non-ASCII names are raw, not quoted; a rename's next field is its source."""
+    entries = []
+    records = status.split("\0")
+    index = 0
+    while index < len(records):
+        record = records[index]
+        index += 1
+        if len(record) < 4:
+            continue
+        xy, path = record[:2], record[3:]
+        if xy[0] in "RC" and index < len(records):
+            index += 1  # the following field is the rename's source path
+        if (
+            ignore is not None
+            and xy == "??"
+            and (REPO_ROOT / path).resolve() == ignore.resolve()
+        ):
+            continue
+        entries.append(f"{xy} {path}")
+    return entries
+
+
+def require_clean_main(ignore: Path | None = None, allow_untracked: bool = False) -> None:
+    """Both phases start from an up-to-date main with nothing uncommitted.
+
+    `ignore` is a preface file the release is about to commit: the user writes
+    it into the checkout and points --preface-file at it, so it shows up as an
+    untracked file and must not count as a dirty tree. `allow_untracked` is for
+    tagging, where untracked files cannot enter the tag at all — it lets the
+    preface stay in the checkout after the documented release-bump flow."""
     branch = current_branch()
     if branch != MAIN_BRANCH:
         raise ReleaseError(f"on branch {branch} — releases start from {MAIN_BRANCH}")
 
-    if git("status", "--porcelain"):
+    if allow_untracked:
+        status = git_raw("status", "--porcelain", "-z", "--untracked-files=no")
+        dirty = dirty_entries(status)
+    else:
+        status = git_raw("status", "--porcelain", "-z", "-uall")
+        dirty = dirty_entries(status, ignore)
+    if dirty:
         raise ReleaseError("working tree is dirty — commit or stash first")
 
     git("fetch", "origin", MAIN_BRANCH)
@@ -271,14 +329,55 @@ def announce(current: str, new: str, part: str) -> None:
     print(f"\n{current} → {new}  ({part})")
 
 
-def open_bump_pr(new: str, tag: str) -> tuple[str, str]:
-    """Branch, bump both files, push, open the PR. Returns (branch, pr url)."""
+def read_preface_file(path: str | None) -> str | None:
+    """The preface text from a file the caller passed, or None."""
+    if not path:
+        return None
+    preface_path = Path(path).expanduser()
+    if not preface_path.is_file():
+        raise ReleaseError(f"preface file {path} does not exist")
+    try:
+        text = preface_path.read_text(encoding="utf-8-sig")  # drops a BOM
+    except (OSError, UnicodeDecodeError) as error:
+        raise ReleaseError(f"cannot read preface file {path}: {error}") from error
+    if not text.strip():
+        raise ReleaseError(
+            f"preface file {path} is empty — omit --preface-file to release without one"
+        )
+    return text
+
+
+def write_preface(preface: str | None) -> bool:
+    """Put this release's preface in RELEASE_PREFACE.md; returns True when an
+    older preface was removed instead.
+
+    The notes read the file from the release commit, so a preface written for
+    the previous release must not linger into one that did not write its own."""
+    if preface and preface.strip():
+        RELEASE_PREFACE.write_text(
+            preface.strip() + "\n", encoding="utf-8", newline="\n"
+        )
+        return False
+    if RELEASE_PREFACE.exists():
+        RELEASE_PREFACE.unlink()
+        return True
+    return False
+
+
+def open_bump_pr(new: str, tag: str, preface: str | None = None) -> tuple[str, str]:
+    """Branch, bump both files, commit this release's preface, push, open the PR."""
     branch = f"release/{tag}"
     git("switch", "-c", branch)
 
     PYPROJECT.write_text(set_version(PYPROJECT.read_text(), new))
     uv_lock()
-    git("add", str(PYPROJECT), str(UV_LOCK))
+    removed_preface = write_preface(preface)
+    paths = [str(PYPROJECT), str(UV_LOCK)]
+    if RELEASE_PREFACE.exists():
+        paths.append(str(RELEASE_PREFACE))
+    git("add", *paths)
+    if removed_preface:
+        git("add", "-A", "--", str(RELEASE_PREFACE))
     git("commit", "-m", f"chore: release {tag}")
     git("push", "-u", "origin", branch)
 
@@ -312,7 +411,10 @@ def open_bump_pr(new: str, tag: str) -> tuple[str, str]:
 
 def cmd_bump(args: argparse.Namespace) -> int:
     """Half one on its own: leave the PR open for a human to merge."""
-    require_clean_main()
+    require_clean_main(
+        ignore=Path(args.preface_file).expanduser() if args.preface_file else None
+    )
+    preface = read_preface_file(args.preface_file)
     current, new, tag = plan_bump(args.part)
     announce(current, new, args.part)
 
@@ -320,8 +422,10 @@ def cmd_bump(args: argparse.Namespace) -> int:
         print("Nothing done.")
         return 1
 
-    open_bump_pr(new, tag)
+    open_bump_pr(new, tag, preface)
     print(f"\nNext: merge the PR, then `git checkout main && git pull && make release-publish`.")
+    if not preface:
+        print("No preface: pass --preface-file <file.md> to put one at the top of the notes.")
     return 0
 
 
@@ -337,7 +441,10 @@ def cmd_release(args: argparse.Namespace) -> int:
     has no branch protection, so nothing server-side would stop a tag from
     being cut on a failing build. That gate is this function.
     """
-    require_clean_main()
+    require_clean_main(
+        ignore=Path(args.preface_file).expanduser() if args.preface_file else None
+    )
+    preface = read_preface_file(args.preface_file)
     current, new, tag = plan_bump(args.part)
     announce(current, new, args.part)
 
@@ -349,7 +456,7 @@ def cmd_release(args: argparse.Namespace) -> int:
         print("Nothing done.")
         return 1
 
-    branch, url = open_bump_pr(new, tag)
+    branch, url = open_bump_pr(new, tag, preface)
     pr = url or branch
 
     print(f"\nWaiting for checks on {pr} …")
@@ -381,7 +488,7 @@ def cmd_release(args: argparse.Namespace) -> int:
 # ---------------------------------------------------------------------------
 
 def cmd_publish(args: argparse.Namespace) -> int:
-    require_clean_main()
+    require_clean_main(allow_untracked=True)
     return tag_and_push(read_version(PYPROJECT.read_text()), assume_yes=args.yes)
 
 
@@ -421,11 +528,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     release = sub.add_parser("release", help="Bump, PR, wait, merge, tag — in one.")
     release.add_argument("part", choices=PARTS)
+    release.add_argument(
+        "--preface-file", metavar="PATH",
+        help="Markdown file with this release's preface, put at the top of the notes.",
+    )
     release.add_argument("-y", "--yes", action="store_true")
     release.set_defaults(func=cmd_release)
 
     bump = sub.add_parser("bump", help="Open the version-bump PR and stop.")
     bump.add_argument("part", choices=PARTS)
+    bump.add_argument(
+        "--preface-file", metavar="PATH",
+        help="Markdown file with this release's preface, put at the top of the notes.",
+    )
     bump.add_argument("-y", "--yes", action="store_true")
     bump.set_defaults(func=cmd_bump)
 

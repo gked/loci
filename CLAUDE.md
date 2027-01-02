@@ -276,6 +276,11 @@ against the previous tag:
   `~/.claude/skills/` is stale until they run `loci skills`. A change to the
   procedure below the frontmatter is served live and is not reported.
 
+The same script prints a release's **preface** above those: an optional short
+Markdown text passed as `--preface-file <file>` (or `make release BUMP=… PREFACE=file.md`)
+and committed as `RELEASE_PREFACE.md` in the bump PR. No file means no preface;
+the bump deletes the previous release's file so it never carries over.
+
 Nothing has to be done by hand for that, but it is the reason `META_VERSION`
 must be bumped in the same PR as the change it describes.
 
